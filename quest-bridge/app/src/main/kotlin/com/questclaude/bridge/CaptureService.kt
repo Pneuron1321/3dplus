@@ -124,6 +124,7 @@ class CaptureService : Service() {
     private fun klipUpr(q: Map<String, String>): String {
         q["rezhim"]?.takeIf { it in setOf("otdelno", "efir", "vykl") }?.let { File(filesDir, KLIP_REZHIM).writeText(it) }
         val primeneno = if (KlipNastroyki.upr(q)) primenitKlip() else ""     // 2.8.13: kachestvo= most3= kamera=
+        KlipNastroyki.uprDop(q)                                                // 2.8.19: sek= | min=, tiho=
         val k = klipShlem
         return "{${KlipNastroyki.json()},\"primeneno\":${FrameServer.json(primeneno)}," +
             "\"rezhim\":\"${klipRezhim()}\",\"sejchas\":\"${when { k != null && k.kachestvo -> "kachestvo"; k != null -> "otdelno"; efir?.klipVideo == true -> "efir"; else -> "net" }}\"," +
@@ -134,8 +135,13 @@ class CaptureService : Service() {
     /** «Клип клип клип» по [sekZapros] с (2.8.12: 2,5 мин; до 5) в «Фильмы/Plus», на одно и то же время. 2.8.13 — что
      *  сохранять, решает KlipNastroyki: клип шлема (высокое качество или копия эфира), чистая игра из Моста 3 (его круг),
      *  камера телефона (по умолчанию выкл). Ответ — {"efir":{…},"most3":{…},"kamera":{…},"sinhron":…}; выключенного нет. */
-    private fun klipKlip(sekZapros: Int = KLIP_SEK): String {
-        val sek = sekZapros.coerceIn(10, KlipMp4.MAKS_SEK - 5)
+    private fun klipKlip(sekZapros: Int = KlipNastroyki.sek, vse: Boolean = false): String {
+        val t0 = System.currentTimeMillis()                                 // конец клипа — миг просьбы
+        val sek0 = sekZapros.coerceIn(10, KlipMp4.MAKS_SEK - 5)
+        // 2.8.19: без повторов на диске — пересекается с прошлым клипом, сохраняем только новое (KlipPovtor); vse — целиком
+        val zanyato = if (vse) null else KlipPovtor.vzyat(sek0, t0)
+            ?: return "{\"uzhe\":true,\"sek_nazad\":${KlipPovtor.sekNazad(t0)},\"zaprosheno\":$sek0}"
+        val sek = zanyato?.first ?: sek0
         val vremya = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         // Мост 3 сохраняет свой круг сам (отдельное приложение) — параллельно, пока мы собираем свои
         var most3: String? = null
@@ -167,6 +173,11 @@ class CaptureService : Service() {
         m3?.join(90_000)
         most3?.let { chasti["most3"] = it }
         chasti["sinhron"] = sinhron.toString()
+        chasti["sek"] = sek.toString()
+        chasti["zaprosheno"] = sek0.toString()
+        val vyshlo = chasti.values.any { it.contains("\"ok\":true") }
+        if (zanyato == null && vyshlo) KlipPovtor.zapomnit(sek, t0)          // целиком (vse) — тоже в покрытие
+        if (zanyato != null && !vyshlo) KlipPovtor.vernut(zanyato.second)     // не сохранился — отрезок свободен
         return chasti.entries.joinToString(",", "{", "}") { "\"${it.key}\":${it.value}" }
     }
 
@@ -286,7 +297,7 @@ class CaptureService : Service() {
         }
         Hub.micTapy += rechYa
         // 2.7.8: «клип клип клип» — два клипа по 3 минуты: камера телефона и эфир (что в очках, со слоями), без пережатия
-        Hub.klipKlip = { sek -> klipKlip(sek) }
+        Hub.klipKlip = { sek, vse -> klipKlip(sek, vse) }
         Hub.klipUpr = { q -> klipUpr(q) }
         Hub.klipPrimenit = { primenitKlip() }
         Hub.opoveshchenie = Opoveshchenie(this) { razvilka }

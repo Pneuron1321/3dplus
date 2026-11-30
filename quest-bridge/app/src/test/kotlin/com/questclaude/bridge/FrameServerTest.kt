@@ -434,7 +434,7 @@ class FrameServerTest {
     @Test fun earKlipSlovoISlyshal() {             // 2.8.17
         KlipSlovo.zanovo()
         try {
-            assertEquals("{\"slovo\":\"sks\",\"fraza\":\"кс-кс-кс\",\"primanki\":true,\"izmeneno\":false}",
+            assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true,\"izmeneno\":false}",
                 String(get("/ear/klip").body, Charsets.UTF_8))
             assertEquals("{\"slovo\":\"klip\",\"fraza\":\"клип клип клип\",\"primanki\":true,\"izmeneno\":true}",
                 String(get("/ear/klip?slovo=klip").body, Charsets.UTF_8))

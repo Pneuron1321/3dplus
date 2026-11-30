@@ -10,20 +10,50 @@ import java.io.File
  *    клип = копия эфира;
  *  - most3 — вместе с ним чистая игра из Моста 3 (его круг: 16 Мбит/с, 60 к/с, без оформления);
  *  - kamera — клип камеры телефона (как пришёл), по умолчанию выкл.
- * Файл klip-nastroyki: «kachestvo most3 kamera» нулями и единицами. Обычная JVM — KlipNastroykiTest.
+ * 2.8.19 (Александр 30.11): sek — длина клипа по голосу (по умолчанию 150 с; 60–300), tiho — голос не говорит, что клип
+ * сохранён (сигнал остаётся, об ошибке скажет).
+ * Файл klip-nastroyki: «kachestvo most3 kamera sek tiho» (старый — из трёх). Обычная JVM — KlipNastroykiTest.
  */
 object KlipNastroyki {
     @Volatile var kachestvo = true; private set
     @Volatile var most3 = true; private set
     @Volatile var kamera = false; private set
+    @Volatile var sek = SEK; private set
+    @Volatile var tiho = false; private set
+    const val SEK = 150
+    const val SEK_MIN = 30
+    const val SEK_MAKS = 300
+    /** Длины для кнопки «⏱»: 1, 2,5, 3,5, 5 мин. */
+    val DLINY = listOf(60, 150, 210, 300)
     @Volatile private var dir: File? = null
     const val FAJL = "klip-nastroyki"
 
     fun zagruzit(d: File) {
         dir = d
         val p = try { File(d, FAJL).readText().trim().split(' ') } catch (e: Exception) { emptyList() }
-        if (p.size == 3) { kachestvo = p[0] == "1"; most3 = p[1] == "1"; kamera = p[2] == "1" }
+        if (p.size >= 3) { kachestvo = p[0] == "1"; most3 = p[1] == "1"; kamera = p[2] == "1" }
+        if (p.size >= 5) { sek = p[3].toIntOrNull()?.coerceIn(SEK_MIN, SEK_MAKS) ?: SEK; tiho = p[4] == "1" }
     }
+
+    private fun zapisat() { dir?.let { try { File(it, FAJL).writeText(stroka()) } catch (e: Exception) { } } }
+
+    /** 2.8.19: sek= (секунды) или min= (минуты, «2.5»/«2,5»), tiho= (1|0|vkl|vykl). true — поменялось. Применять к
+     *  записи ничего не надо: длину берёт следующий клип, тишину — следующий ответ ушей. */
+    fun uprDop(q: Map<String, String>): Boolean {
+        val b = sek to tiho
+        val s = q["sek"]?.toIntOrNull() ?: q["min"]?.replace(',', '.')?.toDoubleOrNull()?.let { (it * 60).toInt() }
+        if (s != null) sek = s.coerceIn(SEK_MIN, SEK_MAKS)
+        da(q["tiho"])?.let { tiho = it }
+        val izm = b != (sek to tiho)
+        if (izm) zapisat()
+        return izm
+    }
+
+    /** Кнопка «⏱»: следующая длина из DLINY. */
+    fun dalsheDlina(): Int { val i = DLINY.indexOfFirst { it > sek }; uprDop(mapOf("sek" to DLINY[if (i < 0) 0 else i].toString())); return sek }
+
+    /** Длина по-человечески: «2,5 мин», «1 мин». */
+    fun dlinaSlovami(s: Int = sek) = (if (s % 60 == 0) "${s / 60}" else "%.1f".format(java.util.Locale.ROOT, s / 60.0).replace('.', ',')) + " мин"
 
     private fun da(v: String?): Boolean? = when (v?.lowercase()) {
         "1", "vkl", "da", "true", "on" -> true; "0", "vykl", "net", "false", "off" -> false; else -> null }
@@ -35,7 +65,7 @@ object KlipNastroyki {
         da(q["most3"])?.let { most3 = it }
         da(q["kamera"])?.let { kamera = it }
         val izm = b != listOf(kachestvo, most3, kamera)
-        if (izm) dir?.let { try { File(it, FAJL).writeText(stroka()) } catch (e: Exception) { } }
+        if (izm) zapisat()
         return izm
     }
 
@@ -43,10 +73,10 @@ object KlipNastroyki {
         upr(listOfNotNull(kachestvo?.let { "kachestvo" to (if (it) "1" else "0") }, most3?.let { "most3" to (if (it) "1" else "0") },
             kamera?.let { "kamera" to (if (it) "1" else "0") }).toMap())
 
-    fun stroka() = listOf(kachestvo, most3, kamera).joinToString(" ") { if (it) "1" else "0" }
+    fun stroka() = listOf(kachestvo, most3, kamera).joinToString(" ") { if (it) "1" else "0" } + " $sek " + (if (tiho) "1" else "0")
 
-    fun json() = "\"kachestvo\":$kachestvo,\"most3\":$most3,\"kamera\":$kamera"
+    fun json() = "\"kachestvo\":$kachestvo,\"most3\":$most3,\"kamera\":$kamera,\"sek\":$sek,\"tiho\":$tiho"
 
     /** Для тестов: как при первом запуске. */
-    internal fun zanovo() { kachestvo = true; most3 = true; kamera = false; dir = null }
+    internal fun zanovo() { kachestvo = true; most3 = true; kamera = false; sek = SEK; tiho = false; dir = null }
 }

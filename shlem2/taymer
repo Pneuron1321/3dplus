@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""taymer — таймеры Плюса, которые переживают перезапуск (30.11, Александр: «таймеры живут 30 минут и перезаводятся
+вручную, после перезапуска не включаются — сделай»). Раньше Плюс заводил их в своей сессии Claude Code: заход жил до
+30 минут и пропадал с перезапуском. Теперь тикают уши (ushi, демон шлема) — раз в 5 с зовут tik(): срок подошёл и миг
+тихий (на экране нет вопроса, Плюс не работает и молчит, Александр молчит TISHINA с) — Плюсу уходит «(служебное)
+(таймер ИМЯ) ТЕКСТ». Тихого мига нет OKNO с после срока — этот раз пропускаем, без очереди.
+
+Таймер: imya, sek (раз во сколько), tekst (что Плюсу сделать), sek_tiho (два раза подряд Александр не отозвался —
+реже: раз в sek_tiho; отозвался — снова sek), efir (только пока идёт эфир), vkl. Срок следующего раза Плюс может
+назначить сам (умный таймер) — `taymer sled ИМЯ МИН`.
+Конфиг /root/.taymery.json (пишет Плюс командами ниже), состояние /root/.taymery-sost.json (сроки, счёт).
+
+  taymer                                  — список: что, раз во сколько, когда следующий
+  taymer dobavit ИМЯ СЕК [ТИХО_СЕК] [efir] ТЕКСТ… — завести или заменить
+  taymer udalit ИМЯ | vkl ИМЯ | vykl ИМЯ
+  taymer sled ИМЯ МИН                     — следующий раз через МИН минут (умный таймер)
+  taymer seychas ИМЯ                      — в ближайший тихий миг
+  taymer pauza МИН | taymer pauza snyat   — все молчат МИН минут
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+KONF = os.environ.get('TAYMER_KONF', '/root/.taymery.json')
+SOST = os.environ.get('TAYMER_SOST', '/root/.taymery-sost.json')
+MOST = os.environ.get('TAYMER_MOST', 'http://localhost:8766')
+OKNO = 120          # с после срока: тихого мига нет — пропуск
+TISHINA = 8         # с молчания Александра перед ходом таймера
+SEK_MIN = 60        # чаще раза в минуту — нет: лимит и эфир
+BEZ_OTKLIKA = 2     # столько раз подряд без отклика — реже (sek_tiho)
+
+
+def chitat(put, pusto):
+    try:
+        with open(put, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return pusto
+
+
+def pisat(put, d):
+    tmp = put + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, put)
+
+
+def taymery():
+    return [t for t in chitat(KONF, {}).get('taymery', []) if t.get('imya')]
+
+
+def efir_idyot():
+    try:
+        with urllib.request.urlopen(MOST + '/efir', timeout=1) as r:
+            return json.loads(r.read()).get('state') == 'efir'
+    except (OSError, ValueError):
+        return False
+
+
+def interval(t, s):
+    if t.get('sek_tiho') and s.get('bez_otklika', 0) >= BEZ_OTKLIKA:
+        return max(SEK_MIN, int(t['sek_tiho']))
+    return max(SEK_MIN, int(t.get('sek') or 780))
+
+
+def tik(now, otpravit, mozhno, alex_posl, efir=efir_idyot):
+    """Один шаг (уши, раз в 5 с). otpravit(текст) → True, если вписали Плюсу; mozhno() — тихий миг; alex_posl() — когда
+    Александр говорил последний раз (с). За шаг — не больше одного таймера. Вернёт имя сработавшего или None."""
+    ts = [t for t in taymery() if t.get('vkl', True)]
+    if not ts:
+        return None
+    sost = chitat(SOST, {})
+    izm = False
+    if sost.get('_pauza', 0) > now:
+        return None
+    for t in sorted(ts, key=lambda t: sost.get(t['imya'], {}).get('sled', 0)):
+        s = sost.setdefault(t['imya'], {})
+        sled = s.get('sled')
+        if sled is None or now - sled > OKNO * 3:          # новый или проспали (шлем спал, уши не шли) — с этого мига
+            s['sled'] = now + interval(t, s)
+            izm = True
+            continue
+        if now < sled:
+            continue
+        if t.get('efir') and not efir():
+            s['sled'] = now + 60                            # эфира нет — заглянем через минуту
+            izm = True
+            continue
+        if not mozhno():
+            if now - sled > OKNO:                           # тихого мига не нашлось — этот раз мимо
+                s['propusk'] = s.get('propusk', 0) + 1
+                s['sled'] = now + interval(t, s)
+                izm = True
+            continue
+        tekst = '(таймер %s) %s' % (t['imya'], t.get('tekst') or 'твой ход по таймеру')
+        if not otpravit(tekst):
+            continue
+        posl = s.get('posl')
+        if posl is not None:
+            s['bez_otklika'] = 0 if alex_posl() > posl else s.get('bez_otklika', 0) + 1
+        s['posl'] = now
+        s['raz'] = s.get('raz', 0) + 1
+        s['sled'] = now + interval(t, s)
+        pisat(SOST, sost)
+        return t['imya']
+    if izm:
+        pisat(SOST, sost)
+    return None
+
+
+def mmss(sek):
+    sek = int(max(0, sek))
+    return '%d:%02d' % (sek // 60, sek % 60) if sek < 3600 else '%d ч %02d мин' % (sek // 3600, sek % 3600 // 60)
+
+
+def spisok(now=None):
+    now = time.time() if now is None else now
+    sost = chitat(SOST, {})
+    ts = taymery()
+    if not ts:
+        return ['Таймеров нет. Завести: taymer dobavit ИМЯ СЕК [ТИХО_СЕК] [efir] ТЕКСТ.']
+    out = []
+    if sost.get('_pauza', 0) > now:
+        out.append('Пауза всех ещё %s.' % mmss(sost['_pauza'] - now))
+    for t in ts:
+        s = sost.get(t['imya'], {})
+        raz = 'раз в %s' % mmss(interval(t, s))
+        if t.get('sek_tiho'):
+            raz += ' (отклика нет %d раз подряд → раз в %s)' % (BEZ_OTKLIKA, mmss(t['sek_tiho']))
+        sled = s.get('sled')
+        kogda = 'выключен' if not t.get('vkl', True) else (
+            'следующий через %s' % mmss(sled - now) if sled and sled > now else 'ждёт тихого мига')
+        out.append('%s: %s%s, %s; сработал %d, пропущено %d, без отклика подряд %d. «%s»' % (
+            t['imya'], raz, ', только в эфире' if t.get('efir') else '', kogda, s.get('raz', 0), s.get('propusk', 0),
+            s.get('bez_otklika', 0), (t.get('tekst') or '')[:120]))
+    return out
+
+
+def glavnaya(a, now=None):
+    now = time.time() if now is None else now
+    if not a:
+        return 0, spisok(now)
+    c = a[0]
+    konf = chitat(KONF, {})
+    ts = konf.setdefault('taymery', [])
+    sost = chitat(SOST, {})
+    najti = lambda imya: next((t for t in ts if t['imya'] == imya), None)
+    if c == 'dobavit' and len(a) >= 4 and a[2].isdigit():
+        imya, sek, ost = a[1], int(a[2]), a[3:]
+        t = {'imya': imya, 'sek': max(SEK_MIN, sek), 'vkl': True}
+        if ost and ost[0].isdigit():
+            t['sek_tiho'] = max(SEK_MIN, int(ost[0]))
+            ost = ost[1:]
+        if ost and ost[0] == 'efir':
+            t['efir'] = True
+            ost = ost[1:]
+        t['tekst'] = ' '.join(ost).strip()
+        if not t['tekst']:
+            return 1, ['Нужен текст: что сделать по таймеру.']
+        ts[:] = [x for x in ts if x['imya'] != imya] + [t]
+        pisat(KONF, konf)
+        sost[imya] = {'sled': now + t['sek']}
+        pisat(SOST, sost)
+        return 0, ['Таймер «%s» заведён: раз в %s, первый через %s. Переживает перезапуск — заводить снова не надо.' % (
+            imya, mmss(t['sek']), mmss(t['sek']))]
+    if c in ('udalit', 'vkl', 'vykl', 'sled', 'seychas') and len(a) >= 2:
+        t = najti(a[1])
+        if not t:
+            return 1, ['Таймера «%s» нет. Есть: %s.' % (a[1], ', '.join(x['imya'] for x in ts) or 'никаких')]
+        if c == 'udalit':
+            ts.remove(t)
+            sost.pop(a[1], None)
+            msg = 'Таймер «%s» удалён.' % a[1]
+        elif c in ('vkl', 'vykl'):
+            t['vkl'] = c == 'vkl'
+            if t['vkl']:
+                sost.setdefault(a[1], {})['sled'] = now + interval(t, sost.get(a[1], {}))
+            msg = 'Таймер «%s» %s.' % (a[1], 'включён' if t['vkl'] else 'выключен')
+        elif c == 'sled':
+            try:
+                m = float(a[2].replace(',', '.'))
+            except (IndexError, ValueError):
+                return 1, ['taymer sled ИМЯ МИН — через сколько минут следующий раз.']
+            sost.setdefault(a[1], {})['sled'] = now + max(SEK_MIN, m * 60)
+            msg = 'Таймер «%s»: следующий раз через %s.' % (a[1], mmss(max(SEK_MIN, m * 60)))
+        else:
+            sost.setdefault(a[1], {})['sled'] = now
+            msg = 'Таймер «%s» сработает в ближайший тихий миг.' % a[1]
+        pisat(KONF, konf)
+        pisat(SOST, sost)
+        return 0, [msg]
+    if c == 'pauza' and len(a) >= 2:
+        if a[1] == 'snyat':
+            sost.pop('_pauza', None)
+            msg = 'Пауза снята.'
+        else:
+            try:
+                m = float(a[1].replace(',', '.'))
+            except ValueError:
+                return 1, ['taymer pauza МИН | taymer pauza snyat']
+            sost['_pauza'] = now + m * 60
+            msg = 'Все таймеры молчат %s.' % mmss(m * 60)
+        pisat(SOST, sost)
+        return 0, [msg]
+    return 1, [__doc__.split('\n\n')[-1].strip()]
+
+
+if __name__ == '__main__':
+    k, out = glavnaya(sys.argv[1:])
+    print('\n'.join(out))
+    sys.exit(k)

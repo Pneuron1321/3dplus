@@ -1000,6 +1000,21 @@ def pole_zanyato(nizh):
 def kompakt_moment(now, el):
     """Подходящий ли миг для подготовки к компакту (05.11, Плюс 2.0): Плюс не работает и молчит, Александр не
     говорит хотя бы 20 с, на экране нет вопроса. К 45-й минуте — уже без ожидания тишины Александра."""
+    return tihij_mig(now, 20, el >= KOMPAKT_DO)
+
+
+def alex_posl():
+    """Когда Александр говорил последний раз (с, по журналу соведущей); 0 — не знаем."""
+    try:
+        hv = open(VED_DIALOG, 'rb').read()[-4000:].decode('utf-8', 'replace').splitlines()
+        return max((json.loads(l).get('t', 0) for l in hv if '"alex"' in l), default=0)
+    except (OSError, ValueError):
+        return 0
+
+
+def tihij_mig(now, tishina=20, ne_zhdat_ego=False):
+    """Тихий миг для служебного (компакт, таймеры): Плюс не работает и молчит, на экране нет вопроса, поле ввода пусто,
+    голос не говорит, Александр молчит [tishina] с (ne_zhdat_ego — не ждать его)."""
     try:
         nizh = ekran()
     except Exception:
@@ -1013,14 +1028,40 @@ def kompakt_moment(now, el):
             return False                    # голос ещё говорит или ждёт
     except OSError:
         pass
-    if el >= KOMPAKT_DO:
+    if ne_zhdat_ego:
         return True
+    return now - alex_posl() >= tishina
+
+
+# Таймеры Плюса (30.11): живут в ушах, не в его сессии — переживают перезапуск. Логика — в скрипте taymer (свои
+# тесты); уши раз в 5 с зовут taymer.tik. Нет скрипта (старая установка) — молчим.
+TAYMER = {'mod': None, 'mtime': 0}
+
+
+def taymer_modul():
+    put = shutil.which('taymer') or '/usr/local/bin/taymer'
     try:
-        hv = open(VED_DIALOG, 'rb').read()[-4000:].decode('utf-8', 'replace').splitlines()
-        alex = max((json.loads(l).get('t', 0) for l in hv if '"alex"' in l), default=0)
-    except (OSError, ValueError):
-        alex = 0
-    return now - alex >= 20
+        mt = os.path.getmtime(put)
+    except OSError:
+        return None
+    if TAYMER['mod'] is None or mt != TAYMER['mtime']:          # obnovi поставил новый — перечитать
+        import importlib.machinery
+        import importlib.util
+        lo = importlib.machinery.SourceFileLoader('taymer', put)
+        spec = importlib.util.spec_from_loader('taymer', lo)
+        mod = importlib.util.module_from_spec(spec)
+        lo.exec_module(mod)
+        TAYMER['mod'], TAYMER['mtime'] = mod, mt
+    return TAYMER['mod']
+
+
+def taymery_tik(now):
+    tm = taymer_modul()
+    if tm is None:
+        return
+    imya = tm.tik(now, lambda t: v_plus(t, '(служебное) '), lambda: tihij_mig(time.time(), tm.TISHINA), alex_posl)
+    if imya:
+        print(time.strftime('%H:%M:%S'), 'таймер:', imya, flush=True)
 
 
 def kompakt_avto(now=None):
@@ -2905,7 +2946,7 @@ def main():
     st, alive = stamp(), plus_alive()
     nst = nastroyki_st()
     sled = dict(alive=0, retr=0, golos=0, stamp=0, zhdut=0,
-                pamyat=0, kompakt=0)
+                pamyat=0, kompakt=0, taymer=0)
     vyzov = None       # Ава на паузе с этого времени
     podyom = 0.0       # когда подняли после убийства
     chat = Chat(plus_alive)
@@ -2932,6 +2973,12 @@ def main():
                 kompakt_avto(now)
             except Exception as e:
                 print(time.strftime('%H:%M:%S'), 'компакт сам:', type(e).__name__, flush=True)
+        if now > sled['taymer'] and alive:
+            sled['taymer'] = now + 5
+            try:
+                taymery_tik(now)
+            except Exception as e:
+                print(time.strftime('%H:%M:%S'), 'таймеры:', type(e).__name__, e, flush=True)
         if now > sled['pamyat']:
             sled['pamyat'] = now + 30
             try:

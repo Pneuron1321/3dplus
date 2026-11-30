@@ -18,7 +18,7 @@ package com.questclaude.bridge
  *   wake:chek    «чек чек плюс» — плёнка 7 кадров и 1,5 с речи после команды (CHEK_MS)
  *   wake:joy     «плюс джой» — как «плюс плюс», но фраза — Джою (2.8.14)
  *   klip         «клип клип клип» — клип (если слово клипа — «клип», KlipSlovo)
- *   klip:sks     «кс-кс-кс» — клип (2.8.17/2.8.18, слово по умолчанию): правило, не фраза (Seriya)
+ *   klip:sks     «кс-кс-кс» — клип (2.8.17–2.8.19): правило, не фраза (Seriya); «клип клип» — тоже klip (Povtor)
  *
  * commands — короткие команды в начале фразы после вызова («в ухо», «компакт»): ранний вызов
  * будит на «плюс плюс» + следующее слово, и команда уже часть фразы — исполняем её сразу,
@@ -36,28 +36,58 @@ class Triggers(
     val earlyChunks: Int = 3,
     val bareWaitChunks: Int = 5,
     val seriya: Map<String, Seriya> = emptyMap(),
+    val povtory: Map<String, List<Povtor>> = emptyMap(),
 ) {
 
     /**
-     * Клип одной фразой «кс-кс-кс» (2.8.18; 2.8.17 ждал три «скскс» подряд — Александр 26.11: «заморочено, сделай
-     * одно кс-кс-кс»). Таких слов нет в словаре модели ушей (Vosk small-ru): его живое «кс-кс-кс» 26.11 она услышала
-     * как «скс» (0,79), «скс кс» (1,00 0,67), «скс» (1,00) — одно-два слова, всегда со «скс». Правило [check]: итог
-     * грамматики целиком из [slova] ([unk] не считается), в нём есть уверенное слово из [glavnoe], средняя
-     * уверенность — от minConf. Отдельное «кс» — нет: так модель слышит английские «six», «sucks», «next», «fix».
-     * [primanki] — слова-приманки только для этого правила: без них одно «скс» давали «скажи», «скорее», «сколько»
-     * (пробы голосами piper ×4 + en, 26.11: ложных 27 из 252; с приманками — 3: «кис-кис-кис», «kiss kiss»).
-     * Приманки можно выключить без сборки (KlipSlovo.primanki), если начнут перебивать его «кс-кс-кс».
+     * Клип словом «кс-кс-кс» (2.8.17–2.8.19). Таких слов нет в словаре модели ушей (Vosk small-ru); его живой голос она
+     * слышит так: 26.11 — «скс» 0,79, «скс кс» 1,00 0,67, «скс» 1,00; 29.11 — «скс клик скс» (2.8.18 не взял: «клик»),
+     * «скс» трижды подряд; с приманками «сикс», «сокс» — «сикс сокс» (их больше нет). Правило [seriya]: в итоге ищем
+     * отрезки подряд из [slova] и [vstavki] («клик»: так ему слышится середина) — отрезок клип, если в нём уверенное
+     * слово из [glavnoe] («скс») и ещё одно уверенное из [slova], либо весь итог — этот отрезок со средней уверенностью
+     * от minConf (одно «скс» само по себе). Отдельное «кс» — нет: так модель слышит английские «six», «sucks», «next».
+     * Работает и посреди фразы (после «плюс плюс»): там нужно два уверенных слова.
+     * [primanki] — приманки только для этого правила: без них «скс» давали «скажи», «скорее», «сколько» (пробы
+     * голосами 26.11: ложных 27 из 252, с приманками — 3). Выключаются без сборки (KlipSlovo.primanki).
      */
-    class Seriya(val slova: Set<String>, val glavnoe: Set<String>, val primanki: List<String>, val action: String)
+    class Seriya(val slova: Set<String>, val glavnoe: Set<String>, val primanki: List<String>, val action: String,
+                 val vstavki: Set<String> = emptySet())
 
-    /** Итог грамматики [words] — «кс-кс-кс»? Hit со средней уверенностью; иначе null. */
+    /** Итог грамматики [words] — «кс-кс-кс»? Hit (уверенность — средняя по словам отрезка); иначе null. */
     fun seriya(lang: String, words: List<Word>): Hit? {
         val s = seriya[lang] ?: return null
         val w = words.filter { it.word != "[unk]" }
-        if (w.isEmpty() || w.any { it.word !in s.slova }) return null
-        if (w.none { it.word in s.glavnoe && it.conf >= minConf }) return null
-        val sr = w.sumOf { it.conf } / w.size
-        return if (sr >= minConf) Hit(s.action, lang, sr) else null
+        fun svoe(x: Word) = x.word in s.slova || x.word in s.vstavki
+        var i = 0
+        while (i < w.size) {
+            if (!svoe(w[i])) { i++; continue }
+            var j = i
+            while (j < w.size && svoe(w[j])) j++
+            val sl = w.subList(i, j).filter { it.word in s.slova }
+            val sr = if (sl.isEmpty()) 0.0 else sl.sumOf { it.conf } / sl.size
+            val glav = sl.any { it.word in s.glavnoe && it.conf >= minConf }
+            if (glav && (sl.count { it.conf >= minConf } >= 2 || (j - i == w.size && sr >= minConf))) return Hit(s.action, lang, sr)
+            i = j
+        }
+        return null
+    }
+
+    /**
+     * Клип повтором слова (2.8.19, Александр 29.11: «двойной вызов — по любой фразе должен сохраняться клип»): [skolko]
+     * уверенных [slovo] подряд где угодно в итоге — «клип клип», «клип клип клип», и посреди фразы.
+     */
+    class Povtor(val slovo: String, val skolko: Int, val action: String)
+
+    fun povtor(lang: String, words: List<Word>): Hit? {
+        for (p in povtory[lang].orEmpty()) {
+            var n = 0
+            for (x in words) {
+                if (x.word == "[unk]") continue
+                n = if (x.word == p.slovo && x.conf >= minConf) n + 1 else 0
+                if (n >= p.skolko) return Hit(p.action, lang, x.conf)
+            }
+        }
+        return null
     }
 
     class Hit(val action: String, val lang: String, val conf: Double)
@@ -120,7 +150,7 @@ class Triggers(
     /** [sSeriej] — слова «кс-кс-кс» в грамматике (слово клипа sks), [sPrimankami] — и их приманки. */
     fun grammar(lang: String, sSeriej: Boolean = true, sPrimankami: Boolean = true): String =
         (phrases[lang].orEmpty().keys + commands[lang].orEmpty().keys +
-            (if (sSeriej) seriya[lang]?.slova.orEmpty() else emptySet()) +
+            (if (sSeriej) seriya[lang]?.slova.orEmpty().plus(seriya[lang]?.vstavki.orEmpty()) else emptySet()) +
             (if (sSeriej && sPrimankami) seriya[lang]?.primanki.orEmpty() else emptyList()) +
             decoys[lang].orEmpty() + "[unk]").distinct()
             .joinToString(",", "[", "]") { FrameServer.json(it) }

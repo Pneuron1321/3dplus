@@ -71,6 +71,8 @@ class EarService : Service() {
          *  вызова («с плюсом»). Точная фраза «плюс плюс в ухо» — вызов, «в ухо» уходит фразой, а Termux
          *  меняет режим, только если и Whisper услышал «плюс плюс» и «ухо»/«уши». */
         private const val UHO = "rezhim:uho"
+        /** 2.8.19: один зов клипа — один клип: второй итог того же «кс-кс-кс» (модель режет его на «скс | кс») — мимо. */
+        private const val KLIP_ODIN_ZOV_MS = 3000L
 
         @Volatile var running = false
         @Volatile var status = "Уши выключены."
@@ -95,7 +97,8 @@ class EarService : Service() {
         startForeground(2, notification("Уши: «плюс плюс», «зум зум»"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         Pamyat.start(this)
         Pamyat.zapis("уши: включены")
-        KlipSlovo.zagruzit(filesDir)                      // 2.8.17: слово клипа — «кс-кс-кс» или «клип клип клип»
+        KlipSlovo.zagruzit(filesDir)                      // 2.8.17: слово клипа; 2.8.19: обе команды по умолчанию
+        KlipNastroyki.zagruzit(filesDir)                  // 2.8.19: длина клипа и тихий режим
         try {
             if (Hub.say == null) Hub.say = Golos(cacheDir)
             if (Hub.fon == null) Hub.fon = Fon(cacheDir, java.io.File(filesDir, "fon-nastroyki"))
@@ -129,7 +132,7 @@ class EarService : Service() {
     }
 
     private fun grammarRecognizer(m: Model, triggers: Triggers, lang: String) =
-        Recognizer(m, RATE.toFloat(), triggers.grammar(lang, KlipSlovo.slovo == KlipSlovo.SKS, KlipSlovo.primanki))
+        Recognizer(m, RATE.toFloat(), triggers.grammar(lang, KlipSlovo.ks(), KlipSlovo.primanki))
             .also { it.setWords(true); it.setPartialWords(true) }
 
     private fun listen() {
@@ -263,6 +266,8 @@ class EarService : Service() {
             stopPending = false
             var cmdNow: Triggers.Hit? = null
             for (g in feedGrammar(pre, ears)) {         // итоги внутри кольца — не теряем
+                Hub.ear.zapomnit(g.text, g.confs, fraza = true)
+                klipIzItoga(triggers, g.lang, slovaIz(g))?.let { zapustitKlip(it, "фраза") }   // 2.8.19
                 val (c, st) = grammarPart(g)
                 if (c != null && cmdNow == null) cmdNow = c
                 if (st) stopPending = true
@@ -312,16 +317,16 @@ class EarService : Service() {
                             val heard = heardOf(e.lang, json)
                             val words = wordsOf(json, "result")
                             Hub.ear.zapomnit(heard.text, heard.confs)
-                            val h0 = triggers.match(e.lang, heard.text, heard.confs)
-                                ?: triggers.seriya(e.lang, words)?.takeIf { KlipSlovo.slovo == KlipSlovo.SKS }   // 2.8.18: «кс-кс-кс»
+                            val tochno = triggers.match(e.lang, heard.text, heard.confs)
+                            // 2.8.19: клип — «кс-кс-кс» или «клип клип» где угодно в итоге (и «плюс плюс … клип клип» —
+                            // и клип, и вызов); сам по себе, мимо выбора вызова ниже
+                            (klipIzItoga(triggers, e.lang, words) ?: tochno?.takeIf { it.action == "klip" && KlipSlovo.klip() })
+                                ?.let { zapustitKlip(it, "уши") }
+                            val h0 = tochno?.takeIf { it.action != "klip" }
                             // «плюс плюс в ухо» — вызов, а «в ухо» — уже фраза после него (для Whisper)
                             val uho = h0?.action == UHO
                             val h = if (uho) Triggers.Hit("wake", e.lang, h0!!.conf) else h0
-                            // 2.8.17: клип зовут одним словом — «кс-кс-кс» или «клип клип клип» (KlipSlovo); другое молчит
-                            if (h != null && !KlipSlovo.beret(h.action)) {
-                                status = "Уши: слышу «${KlipSlovo.fraza(if (h.action == "klip") KlipSlovo.KLIP else KlipSlovo.SKS)}», " +
-                                    "а клип сейчас — «${KlipSlovo.fraza()}» (кнопка в «🎬 КЛИПЫ»)."
-                            } else if (h != null) {
+                            if (h != null) {
                                 if (h.action != "stop") hits += h          // «копи копи» — только внутри фразы
                                 if (h.action == "wake" && !uho) bare += h
                                 if (h.action == "wake" || h.action == Triggers.CHEK || h.action == Triggers.JOY) {
@@ -440,17 +445,6 @@ class EarService : Service() {
                             Hub.ear.post("plenka", h.action.removePrefix("plenka:"))
                             status = "Уши: плёнка ${h.action.removePrefix("plenka:")} кадров."
                         }
-                        h.action == "klip" || h.action == Triggers.SKS -> {   // 2.7.8: «клип клип клип», 2.8.18: «кс-кс-кс»
-                            beep(Signal.Kind.KLIP)
-                            status = "Уши: клип — сохраняю (${"%.1f".format(CaptureService.KLIP_SEK / 60.0)} мин)…"
-                            val fraza = KlipSlovo.fraza()
-                            kotlin.concurrent.thread(name = "klip-klip", isDaemon = true) {
-                                val r = try { Hub.klipKlip?.invoke(CaptureService.KLIP_SEK) ?: "{\"oshibka\":\"захват не идёт — клипов нет\"}" }
-                                    catch (e: Exception) { "{\"oshibka\":${FrameServer.json(e.message ?: "клип не вышел")}}" }
-                                Hub.ear.post("klip", r)
-                                Pamyat.zapis("$fraza: $r")
-                            }
-                        }
                         h.action == "tiho" -> {
                             Hub.say?.stop()
                             beep(Signal.Kind.TIHO)
@@ -486,7 +480,12 @@ class EarService : Service() {
                     var cmd: Triggers.Hit? = null
                     val byGrammar = ears.map { e ->
                         if (!e.keyword.acceptWaveForm(buf, n)) return@map false
-                        val (c, st) = grammarPart(heardOf(e.lang, e.keyword.result))
+                        val json = e.keyword.result
+                        val g = heardOf(e.lang, json)
+                        Hub.ear.zapomnit(g.text, g.confs, fraza = true)
+                        // 2.8.19: «кс-кс-кс» / «клип клип» посреди фразы после «плюс плюс» — клип, фраза идёт дальше
+                        klipIzItoga(triggers, e.lang, wordsOf(json, "result"))?.let { zapustitKlip(it, "фраза") }
+                        val (c, st) = grammarPart(g)
                         if (c != null && cmd == null) cmd = c
                         st
                     }
@@ -615,6 +614,12 @@ class EarService : Service() {
         }
     } catch (e: Exception) { emptyList() }
 
+    /** 2.8.19: слова итога без времени (из кольца у нас только текст и уверенности) — для правил клипа. */
+    private fun slovaIz(h: Triggers.Heard): List<Triggers.Word> {
+        val t = h.text.trim().split(' ').filter { it.isNotEmpty() }
+        return if (t.size != h.confs.size) emptyList() else t.mapIndexed { i, w -> Triggers.Word(w, 0.0, 0.0, h.confs[i]) }
+    }
+
     /** Результат Vosk: текст и уверенность каждого слова. */
     private fun heardOf(lang: String, json: String): Triggers.Heard = try {
         val o = JSONObject(json)
@@ -633,6 +638,7 @@ class EarService : Service() {
         val stopOne = mutableMapOf<String, Set<String>>()
         val commands = mutableMapOf<String, Map<String, String>>()
         val seriya = mutableMapOf<String, Triggers.Seriya>()
+        val povtory = mutableMapOf<String, List<Triggers.Povtor>>()
         val assetsByLang = linkedMapOf<String, String>()
         val present = assets.list("")?.toSet() ?: emptySet()
         for (lang in models.keys()) {
@@ -650,7 +656,11 @@ class EarService : Service() {
             m.optJSONObject("seriya")?.let { sr ->                 // 2.8.18: «кс-кс-кс» — правило, не фраза
                 fun spisok(k: String) = sr.optJSONArray(k).let { a -> (0 until (a?.length() ?: 0)).map { a!!.getString(it) } }
                 seriya[lang] = Triggers.Seriya(spisok("slova").toSet(), spisok("glavnoe").toSet(), spisok("primanki"),
-                    sr.optString("action", Triggers.SKS))
+                    sr.optString("action", Triggers.SKS), spisok("vstavki").toSet())
+            }
+            m.optJSONArray("povtory")?.let { pa ->                 // 2.8.19: «клип клип» где угодно
+                povtory[lang] = (0 until pa.length()).map { pa.getJSONObject(it) }
+                    .map { Triggers.Povtor(it.getString("slovo"), it.optInt("skolko", 2), it.optString("action", "klip")) }
             }
             val asset = m.getString("asset")
             if (asset in present) assetsByLang[lang] = asset
@@ -658,7 +668,7 @@ class EarService : Service() {
         val bonus = o.optJSONObject("phraseBonus")
         val phraseBonus = bonus?.keys()?.asSequence()?.associateWith { bonus.getDouble(it) } ?: emptyMap()
         return Triggers(o.optDouble("minConf", 0.6), phrases, decoys, phraseBonus, stop, stopOne, commands,
-            o.optInt("earlyChunks", 3), o.optInt("bareWaitChunks", 5), seriya) to assetsByLang
+            o.optInt("earlyChunks", 3), o.optInt("bareWaitChunks", 5), seriya, povtory) to assetsByLang
     }
 
     private fun text(json: String, key: String = "text"): String =
@@ -673,6 +683,47 @@ class EarService : Service() {
     }
 
     /** Свой сигнал через AudioTrack: системный ToneGenerator на Quest не звучал. */
+    /** 2.8.19: в итоге грамматики — клип? «кс-кс-кс» (Triggers.seriya) и «клип клип» (Triggers.povtor), как велит KlipSlovo. */
+    private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? =
+        (if (KlipSlovo.ks()) t.seriya(lang, words) else null) ?: (if (KlipSlovo.klip()) t.povtor(lang, words) else null)
+
+    @Volatile private var klipBylMs = 0L
+
+    /**
+     * 2.8.19: клип по голосу. Один зов — один клип (второй итог того же зова за KLIP_ODIN_ZOV_MS — мимо). Момент уже в
+     * прошлом клипе (KlipPovtor) — короткий сигнал «уже», не сохраняем. Иначе сигнал «сохраняю», клип длиной
+     * KlipNastroyki.sek без повторов; не вышло — сигнал вниз и уши Termux скажут почему; вышло — скажут, что сохранил,
+     * если не включён тихий режим (KlipNastroyki.tiho).
+     */
+    private fun zapustitKlip(h: Triggers.Hit, gde: String) {
+        if (Hub.gostiZvuchat) return                  // голос гостя из динамиков — не его зов (как и вызов, 2.5.0)
+        val now = SystemClock.uptimeMillis()
+        if (now - klipBylMs < KLIP_ODIN_ZOV_MS) return
+        klipBylMs = now
+        val sek = KlipNastroyki.sek
+        if (KlipPovtor.skolko(sek) == null) {
+            beep(Signal.Kind.KLIP_UZHE)
+            status = "Уши: этот момент уже в прошлом клипе (${KlipPovtor.sekNazad()} с назад)."
+            Pamyat.zapis("клип ($gde, ${h.action}): уже в прошлом клипе")
+            return
+        }
+        beep(Signal.Kind.KLIP)
+        status = "Уши: клип — сохраняю (до ${KlipNastroyki.dlinaSlovami(sek)})…"
+        thread(name = "klip-klip", isDaemon = true) {
+            val r = try { Hub.klipKlip?.invoke(sek, false) ?: "{\"oshibka\":\"захват не идёт — клипов нет\"}" }
+                catch (e: Exception) { "{\"oshibka\":${FrameServer.json(e.message ?: "клип не вышел")}}" }
+            val uzhe = r.contains("\"uzhe\":true")
+            val ok = r.contains("\"ok\":true")
+            when {
+                uzhe -> beep(Signal.Kind.KLIP_UZHE)
+                !ok -> { beep(Signal.Kind.KLIP_NET); Hub.ear.post("klip", r) }
+                !KlipNastroyki.tiho -> Hub.ear.post("klip", r)
+            }
+            status = when { uzhe -> "Уши: этот момент уже в прошлом клипе."; ok -> "Уши: клип сохранён."; else -> "Уши: клип не сохранился." }
+            Pamyat.zapis("клип ($gde, ${h.action}): $r")
+        }
+    }
+
     private fun beep(kind: Signal.Kind) {
         val pcm = Signal.pcm(kind)
         try {

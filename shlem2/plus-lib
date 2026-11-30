@@ -373,11 +373,29 @@ def efir(a):
             k, out = 0, [('Качество эфира: SSIM %s (худший кадр %s), PSNR %s дБ — %s. Замер %s с, %s пар кадров, '
                          '%s, поток %s кбит/с, кусок %s.' % (d.get('ssim'), d.get('ssim_min'), d.get('psnr'), slovo,
                                                             d.get('sek'), d.get('par'), d.get('razmer'), d.get('kbps'), d.get('kusok')))]
+    elif c == 'klip' and len(a) > 1 and a[1] in ('dlina', 'tiho'):
+        # 2.8.19: длина клипа по голосу (минуты: 1, 2.5, 3.5, 5 — от 0,5 до 5) и тихие клипы (голос не говорит, что сохранил)
+        if a[1] == 'dlina':
+            m = a[2].replace(',', '.') if len(a) > 2 else ''
+            q = '?min=' + m if re.fullmatch(r'\d+(?:\.\d+)?', m) else ''
+        else:
+            q = '?tiho=' + ('1' if a[2] == 'vkl' else '0') if len(a) > 2 and a[2] in ('vkl', 'vykl') else ''
+        r = zapros(U, '/klip/upr' + q, 10)
+        d = razobrat(r[1]) if r else None
+        if r is None:
+            k, out = 1, [MOLCHIT]
+        elif not d or 'sek' not in d:
+            k, out = 1, ['Длина и тихие клипы: нужен мост 2.8.19 (обнови приложение).']
+        else:
+            s_ = int(d.get('sek') or 150)
+            k, out = 0, ['Клип по голосу — %s мин. Тихие клипы %s.' % (
+                ('%g' % (s_ / 60)).replace('.', ','), 'включены: о сохранении молчу, сигнал есть'
+                if d.get('tiho') else 'выключены: уши говорят, что сохранили')]
     elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki'):
-        # 2.8.17: слово клипа — «кс-кс-кс» (sks, по умолчанию) | «клип клип клип» (klip); slyshal — что слышат уши;
-        # 2.8.18: primanki vkl|vykl — приманки правила «кс-кс-кс» («скажи», «скорее»…)
+        # 2.8.17: слово клипа; 2.8.19: oba (по умолчанию: «кс-кс-кс» и «клип клип») | sks | klip; slyshal — что слышат
+        # уши; 2.8.18: primanki vkl|vykl — приманки правила «кс-кс-кс» («скажи», «скорее»…)
         if a[1] == 'slovo':
-            q = '?slovo=' + a[2] if len(a) > 2 and a[2] in ('sks', 'klip') else ''
+            q = '?slovo=' + a[2] if len(a) > 2 and a[2] in ('oba', 'sks', 'klip') else ''
             r = zapros(U, '/ear/klip' + q, 5)
         elif a[1] == 'primanki':
             q = '?primanki=' + ('1' if a[2] == 'vkl' else '0') if len(a) > 2 and a[2] in ('vkl', 'vykl') else ''
@@ -393,14 +411,16 @@ def efir(a):
             k, out = 1, ['Слово клипа: непонятный ответ приложения.']
         elif a[1] in ('slovo', 'primanki'):
             pr = '' if 'primanki' not in d else (' Приманки «кс-кс-кс» %s.' % ('включены' if d.get('primanki') else 'выключены'))
-            k, out = 0, ['Клип сейчас — «%s»%s.%s Переключить: efir klip slovo sks|klip (кнопка — в «🎬 КЛИПЫ»).'
+            k, out = 0, ['Клип сейчас — «%s»%s.%s Переключить: efir klip slovo oba|sks|klip (кнопка — в «🎬 КЛИПЫ»).'
                          % (d.get('fraza'), ' (только что)' if d.get('izmeneno') else '', pr)]
         else:
             itogi = d.get('itogi') or []
-            sl = ['%s %s (%s)' % (time.strftime('%H:%M:%S', time.localtime(i.get('ms', 0) / 1000)), i.get('t'),
-                                  ' '.join('%.2f' % x for x in i.get('c', []))) for i in itogi[-12:]]
-            k, out = 0, ['Клип — «%s». Уши слышали (слова грамматики и уверенность; клип «кс-кс-кс» — фраза только '
-                         'из скс/кс, в ней «скс» от 0,75, средняя от 0,75):' % (d.get('klip') or {}).get('fraza')] + (sl or ['— пока ничего.'])
+            sl = ['%s %s (%s)%s' % (time.strftime('%H:%M:%S', time.localtime(i.get('ms', 0) / 1000)), i.get('t'),
+                                    ' '.join('%.2f' % x for x in i.get('c', [])), ' — в фразе' if i.get('fraza') else '')
+                  for i in itogi[-12:]]
+            k, out = 0, ['Клип — «%s». Уши слышали (слова грамматики и уверенность; «кс-кс-кс» — «скс» от 0,75 и рядом ещё '
+                         'одно уверенное скс/кс (между ними можно «клик»), или «скс» одно отдельной фразой; «клип клип» — два '
+                         'уверенных подряд):' % (d.get('klip') or {}).get('fraza')] + (sl or ['— пока ничего.'])
     elif c == 'klip':                                   # 2.7.9: клип шлема — otdelno (без окна камеры) | efir | vykl
         r = a[1] if len(a) > 1 and a[1] in ('otdelno', 'efir', 'vykl') else None
         q = '?rezhim=' + r if r else ''

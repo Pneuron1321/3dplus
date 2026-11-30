@@ -443,14 +443,18 @@ class FrameServer(
             }
             "/klip/upr" -> {                              // 2.7.9: как писать клип шлема — otdelno | efir | vykl
                 val f = Hub.klipUpr
-                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"захват не идёт\"}".toByteArray())
+                if (f == null) {                          // 2.8.19: длину и тишину можно и без захвата
+                    KlipNastroyki.uprDop(query)
+                    reply(out, 200, "application/json; charset=utf-8",
+                        "{${KlipNastroyki.json()},\"zahvat\":false}".toByteArray(Charsets.UTF_8))
+                }
                 else reply(out, 200, "application/json; charset=utf-8", f(query).toByteArray(Charsets.UTF_8))
             }
-            "/klip" -> {                                  // 2.7.8: «клип клип клип» — камера и эфир (2.8.6: 5 минут или ?sek=)
+            "/klip" -> {                                  // 2.7.8: клип (?sek=; 2.8.19: без повторов, &vse=1 — целиком)
                 val f = Hub.klipKlip
                 if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"захват не идёт\"}".toByteArray())
                 else reply(out, 200, "application/json; charset=utf-8",
-                    f(query["sek"]?.toIntOrNull() ?: CaptureService.KLIP_SEK).toByteArray(Charsets.UTF_8))
+                    f(query["sek"]?.toIntOrNull() ?: KlipNastroyki.sek, query["vse"] == "1").toByteArray(Charsets.UTF_8))
             }
             "/kamera", "/kamera/vid", "/kamera/stranica", "/kamera/klip" -> {
                 val k = kamera()

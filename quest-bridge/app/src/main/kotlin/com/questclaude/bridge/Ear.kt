@@ -95,12 +95,13 @@ class Ear(private val keep: Int = 20, private val keepAudio: Int = 3) {
      *  слышит «скскс» и другие слова вызова голосом Александра — /ear/slyshal, у Плюса `efir klip slyshal`. */
     private val slyshal = ArrayDeque<String>()
 
-    fun zapomnit(text: String, confs: List<Double>, ms: Long = System.currentTimeMillis()) {
+    fun zapomnit(text: String, confs: List<Double>, ms: Long = System.currentTimeMillis(), fraza: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty() || t.split(' ').all { it == "[unk]" }) return
         val c = confs.joinToString(",") { "%.2f".format(java.util.Locale.US, it) }
         lock.withLock {
-            slyshal.addLast("{\"ms\":$ms,\"t\":\"${t.replace("\\", "").replace("\"", "")}\",\"c\":[$c]}")
+            slyshal.addLast("{\"ms\":$ms,\"t\":\"${t.replace("\\", "").replace("\"", "")}\",\"c\":[$c]" +
+                (if (fraza) ",\"fraza\":true}" else "}"))       // 2.8.19: итог посреди фразы после «плюс плюс»
             while (slyshal.size > SLYSHAL) slyshal.removeFirst()
         }
     }
