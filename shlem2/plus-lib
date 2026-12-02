@@ -549,6 +549,17 @@ def efir(a):
         if len(novye) > 3:
             return 1, ['Больше трёх площадок сразу нельзя.'], None
         k, out = efir_pusk(U, novye, False)
+    elif c == 'perehod':                                        # 2.8.25: игра ↔ вид шлема — порталом света
+        v = a[1] if len(a) > 1 else ''
+        r = zapros(U, '/efir/perehod' + ('?v=' + v if v in ('svet', 'net', 'proba') else ''), 5)
+        if r is None:
+            return 1, [MOLCHIT], None
+        d = razobrat(r[1]) or {}
+        if r[0] != 200 or 'perehod' not in d:
+            return 1, ['Световой переход: нужен мост 2.8.25 (обнови приложение).'], None
+        if v == 'proba':
+            return 0, ['Портал света прогнан в кадре эфира (0,9 с) — видно в эфире и клипе.'], None
+        return 0, ['Переход игра ↔ шлем в эфире: %s.' % ('порталом света (0,9 с)' if d['perehod'] == 'svet' else 'рывком, без света')], None
     elif c in ('igra', 'shlem', 'osnova', 'avto'):              # Струны (2.6.7): основа эфира — игра с Моста 3 или вид шлема
         r = zapros(U, '/efir/osnova' + ('' if c == 'osnova' else '?v=' + c), 5)
         if r is None:
@@ -1197,6 +1208,17 @@ def most3(a):
         if d.get('oshibka_pokaza'):
             out += ' Ошибка показа: ' + d['oshibka_pokaza']
         return 0, [out], None
+    if c == 'svet':                                             # 3.3.3: свет входа в игру — портал / дыхание
+        v = a[1] if len(a) > 1 else ''
+        r = zapros(U, '/svet' + ('?v=' + v if v in ('vkl', 'vykl', 'proba') else ''), 5)
+        if r is None:
+            return 1, [MOST3_MOLCHIT], None
+        d = razobrat(r[1]) or {}
+        if r[0] != 200 or 'svet' not in d:
+            return 1, ['Свет входа: нужен Мост 3 3.3.3 (обнови приложение).'], None
+        if v == 'proba':
+            return 0, ['Портал света прогнан в окне Моста 3 (0,9 с).'], None
+        return 0, ['Свет входа в игру: %s.' % ('включён — портал при входе, дыхание при возврате в окно' if d['svet'] else 'выключен')], None
     if c == 'zvuk':
         a2 = a[1] if len(a) > 1 else ''
         potolok = False

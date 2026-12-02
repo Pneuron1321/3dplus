@@ -27,6 +27,9 @@ import javax.microedition.khronos.opengles.GL10
  */
 class Pokaz(private val polka: Polka) : GLSurfaceView.Renderer {
     private var progYuy2 = 0; private var progNv12 = 0; private var progRgba = 0; private var progP010 = 0
+    /** 3.3.3: свет входа в игру (SvetPerehod) поверх окна; первый кадр после создания поверхности — портал. */
+    private var progSvet = 0
+    private var pervyjKadr = true
     private var kartaEst = false                             // крошка уже снята — местной ночи есть на что смотреть
     private val tek = IntArray(3)
     private var vao = 0
@@ -53,6 +56,7 @@ class Pokaz(private val polka: Polka) : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         progYuy2 = programma(Shader.FRAG_YUY2); progNv12 = programma(Shader.FRAG_NV12); progRgba = programma(Shader.FRAG_RGBA)
         progP010 = programma(Shader.FRAG_P010)
+        progSvet = programma(FRAG_SVET); pervyjKadr = true
         glGenTextures(3, tek, 0)
         for (t in tek) {
             glBindTexture(GL_TEXTURE_2D, t)
@@ -123,10 +127,29 @@ class Pokaz(private val polka: Polka) : GLSurfaceView.Renderer {
         // окно: чистка только в «До|После» (справа — ровно то, что уйдёт в эфир), иначе окно как было
         risovat(prog, n, polka.avtoTeni, syroe = false, oknoW = vw, oknoH = vh, sravnit = Most.sravnenie,
             chistka = if (Most.sravnenie) n.chistka else 0f)
+        svet()                                                 // 3.3.3: свет входа — только окно (до клипа и эфира)
         if (novyj) { zapisat(prog, n); vEfir(prog, n) }
 
         kadrovPokaz++
         if (t - t0 >= 1_000_000_000L) { polka.pokazFps = kadrovPokaz * 1e9f / (t - t0); kadrovPokaz = 0; t0 = t }
+    }
+
+    /** 3.3.3: свет поверх всего окна (и полей): портал или дыхание, пока идёт; иначе ничего не рисуем. */
+    private fun svet() {
+        val now = System.currentTimeMillis()
+        if (pervyjKadr) { pervyjKadr = false; SvetMost3.pervyjKadr(now) }
+        val t = SvetMost3.tajmer.t(now) ?: return
+        if (progSvet == 0) return
+        glViewport(0, 0, ekranW, ekranH)
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        glUseProgram(progSvet)
+        glUniform1f(glGetUniformLocation(progSvet, "uT"), t)
+        glUniform1f(glGetUniformLocation(progSvet, "uVid"), SvetMost3.tajmer.vid.toFloat())
+        glUniform1f(glGetUniformLocation(progSvet, "uAspekt"), ekranW.toFloat() / maxOf(1, ekranH))
+        glUniform2f(glGetUniformLocation(progSvet, "uRazmer"), ekranW.toFloat(), ekranH.toFloat())
+        glBindVertexArray(vao)
+        glDrawArrays(GL_TRIANGLES, 0, 3)
+        glDisable(GL_BLEND)
     }
 
     /** Кадр — в кодировщик записи игры: переключиться на его поверхность, нарисовать, отметить время, вернуться. */
@@ -371,5 +394,18 @@ class Pokaz(private val polka: Polka) : GLSurfaceView.Renderer {
         const val KW = 32; const val KH = 18
         /** Потоков MJPEG: на XR2 Gen 2 шесть ядер; два оставить игре звука, приёму и GL. */
         val POTOKOV = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 4)
+        /** 3.3.3: свет поверх окна — старого нет (в шлеме до игры — темнота): цвет = свет, покрытие — темнота. */
+        val FRAG_SVET = """
+            #version 300 es
+            precision highp float;
+            in vec2 vUv;
+            out vec4 fragColor;
+            uniform float uT;
+            uniform float uVid;
+            uniform float uAspekt;
+            uniform vec2 uRazmer;
+        """.trimIndent() + "\n" + SvetPerehod.GLSL + """
+            void main() { vec4 s = svet(gl_FragCoord.xy / uRazmer, uAspekt, uT, uVid); fragColor = vec4(s.rgb, s.a); }
+        """.trimIndent()
     }
 }

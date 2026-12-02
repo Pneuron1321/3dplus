@@ -417,7 +417,10 @@ class MainActivity : Activity() {
     override fun onPause() { super.onPause(); gl.onPause(); ui.removeCallbacks(obnovit) }
     // 3.2.3: эфир берёт игру, только пока окно Моста 3 активно (режим «fokus») — ушёл к другому окну или свернул —
     // мост 2 через секунду показывает вид шлема
-    override fun onWindowFocusChanged(est: Boolean) { super.onWindowFocusChanged(est); Struny.oknoAktivno = est }
+    override fun onWindowFocusChanged(est: Boolean) {
+        super.onWindowFocusChanged(est); Struny.oknoAktivno = est
+        SvetMost3.fokus(est, System.currentTimeMillis())             // 3.3.3: вернулся в окно — свет входа
+    }
     override fun onStop() { super.onStop(); Struny.oknoAktivno = false }
 
     override fun onDestroy() {

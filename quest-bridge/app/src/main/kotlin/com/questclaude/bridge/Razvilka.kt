@@ -60,6 +60,13 @@ class Razvilka(private val w: Int, private val h: Int) {
     private var pbuf: EGLSurface = EGL14.EGL_NO_SURFACE
     private var tex = 0
     private var program = 0
+    /** 2.8.25: световой переход игра ↔ вид шлема (SvetPerehod); 0 — шейдер не собрался, переходы без света. */
+    private var svetProg = 0
+    private var svetT = -1; private var svetVid = -1; private var svetAspekt = -1
+    private var svetAPos = 0; private var svetATex = 0; private var svetUMtx = 0
+    private val perehod = SvetPerehod.Tajmer()
+    private var bazaIgra: Boolean? = null
+    private var perehodIzIgry = false
     private var aPos = 0
     private var aTex = 0
     private var uMtx = 0
@@ -456,6 +463,12 @@ class Razvilka(private val w: Int, private val h: Int) {
             uFon = GLES20.glGetUniformLocation(shKamera.p, "uFon")
             uObrez = GLES20.glGetUniformLocation(shKamera.p, "uObrez")
         } catch (e: Exception) { shKamera = Sh(0, 0, 0, 0, 0, 0) }
+        try {                                         // 2.8.25: свет — не собрался, переходы как раньше (рывком)
+            svetProg = program(VERTEX_PLITKA, FRAGMENT_SVET)
+            svetAPos = GLES20.glGetAttribLocation(svetProg, "aPos"); svetATex = GLES20.glGetAttribLocation(svetProg, "aTex")
+            svetUMtx = GLES20.glGetUniformLocation(svetProg, "uMtx"); svetT = GLES20.glGetUniformLocation(svetProg, "uT")
+            svetVid = GLES20.glGetUniformLocation(svetProg, "uVid"); svetAspekt = GLES20.glGetUniformLocation(svetProg, "uAspekt")
+        } catch (e: Exception) { svetProg = 0 }
         tex = oesTexture()
         st = SurfaceTexture(tex)
         st.setDefaultBufferSize(w, h)
@@ -517,6 +530,12 @@ class Razvilka(private val w: Int, private val h: Int) {
 
     private fun risovat(ts0: Long, tolkoSloi: Boolean, bezSloev: Boolean = false) {
         val igra = igraIdyot()
+        val seychasMs = System.currentTimeMillis()
+        val bylo = bazaIgra
+        if (bylo != null && bylo != igra && EfirPerehod.vkl && svetProg != 0) { perehod.start(seychasMs, SvetPerehod.VHOD); perehodIzIgry = bylo }
+        if (EfirPerehod.proba && svetProg != 0) { EfirPerehod.proba = false; perehod.start(seychasMs, SvetPerehod.VHOD); perehodIzIgry = igra }
+        bazaIgra = igra
+        val pt = perehod.t(seychasMs)
         val snimokDlya = if (snimokZakaz.get() != null) celSnimka() else null
         for (o in outs) {
             if (tolkoSloi && !o.sloi) continue
@@ -531,8 +550,10 @@ class Razvilka(private val w: Int, private val h: Int) {
             if (o.sloi && !o.bezKamery && vid.rezhim == "krupno" && kameraVidna()) {
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            } else if (o.sloi && igra) kvadrat(itex, imtx)
-            else kvadrat(tex, mtx)
+            } else {
+                if (o.sloi && igra) kvadrat(itex, imtx) else kvadrat(tex, mtx)
+                if (o.sloi && pt != null) svetNa(o, pt, if (perehodIzIgry) itex else tex, if (perehodIzIgry) imtx else mtx)
+            }
             if (o.sloi) {
                 for (u in RAMKA) sloi[u]?.let { plashkaNa(o, u, it) }      // скобы визора — под всем
                 if (!o.bezKamery) okno(o)                                    // клип шлема (2.7.9) — без окна камеры
@@ -560,6 +581,26 @@ class Razvilka(private val w: Int, private val h: Int) {
             if (o.stamp) EGLExt.eglPresentationTimeANDROID(display, o.egl, ts)
             EGL14.eglSwapBuffers(display, o.egl)
         }
+    }
+
+    /** 2.8.25: портал света — старая основа [t] снаружи кольца, новая (уже нарисована) — внутри, свет — поверх. */
+    private fun svetNa(o: Out, t01: Float, t: Int, m: FloatArray) {
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(svetProg)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, t)
+        GLES20.glUniformMatrix4fv(svetUMtx, 1, false, m, 0)
+        GLES20.glUniform1f(svetT, t01); GLES20.glUniform1f(svetVid, perehod.vid.toFloat())
+        GLES20.glUniform1f(svetAspekt, o.w.toFloat() / maxOf(1, o.h))
+        quad.position(0)
+        GLES20.glVertexAttribPointer(svetAPos, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(svetAPos)
+        quad.position(2)
+        GLES20.glVertexAttribPointer(svetATex, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(svetATex)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
     private fun kvadrat(t: Int, m: FloatArray) {
@@ -1067,6 +1108,19 @@ class Razvilka(private val w: Int, private val h: Int) {
                 return clamp(0.5 - d, 0.0, 1.0);
             }
         """
+        /** 2.8.25: световой переход (SvetPerehod.GLSL): старое снаружи кольца, свет поверх; смешение ONE, ONE_MINUS_SRC_ALPHA. */
+        private val FRAGMENT_SVET = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+            varying vec2 vTex;
+            varying vec2 vUv;
+            uniform samplerExternalOES sTex;
+            uniform float uT;
+            uniform float uVid;
+            uniform float uAspekt;
+        """.trimIndent() + "\n" + SvetPerehod.GLSL + """
+            void main() { vec4 s = svet(vUv, uAspekt, uT, uVid); gl_FragColor = vec4(texture2D(sTex, vTex).rgb * s.a + s.rgb, s.a); }
+        """.trimIndent()
         private val FRAGMENT_PLITKA = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;

@@ -379,6 +379,7 @@ object Most {
             z.getOrNull(1)?.toFloatOrNull()?.let { gromkost = it }
         } catch (e: Exception) { }
         try { File(d, "efir-rezhim").readText().trim().takeIf { it in Struny.REZHIMY }?.let { Struny.rezhim = it } } catch (e: Exception) { }
+        SvetMost3.zagruzit(d)                                    // 3.3.3: свет входа в игру — вкл/выкл
     }
 
     private fun sohranit() {
@@ -390,7 +391,7 @@ object Most {
 
     const val PORT = 8767
     /** = versionName в app/build.gradle.kts (сборка сверяет). */
-    const val VERSIYA = "3.3.2"
+    const val VERSIYA = "3.3.3"
 }
 
 /**

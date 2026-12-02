@@ -98,6 +98,7 @@ import kotlin.concurrent.thread
  *                              все звуки, POST /studiya/pak?imya=ПАК (pack.json, страж лицензий), POST /studiya/pak/fayl?pak=&imya=
  *                              (WAV), /studiya/paki, /studiya/pak?imya=&udalit=1, /studiya/sobrat[?krugov=N&petlya=1] — трек в
  *                              «Музыка/Plus-treki» с паспортом
+ *   GET /efir/perehod[?v=svet|net|proba] -> световой переход основы эфира игра ↔ шлем (2.8.25): {"perehod":"svet|net"}
  *   GET /dj/zapis[?start=1&golos=1|stop=1] -> запись пульта (2.8.21): микс в «Музыка/Plus/plus-miks-….m4a» —
  *                              {"idet","sek","golos","imya","sohranen","papka"}
  *   GET /snimok[?aifon=0]    -> «снимок» (2.8.20, Snimok): кадр эфира целиком (что видят зрители; без эфира — вид шлема)
@@ -445,6 +446,8 @@ class FrameServer(
                 reply(out, 200, "application/json; charset=utf-8", Oformlenie.fonUpr(query).toByteArray(Charsets.UTF_8))
             "/efir/lico" ->                        // лицо в эфире: plus | zver (живой рисунок зверя)
                 reply(out, 200, "application/json; charset=utf-8", Oformlenie.licoUpr(query["v"]).toByteArray(Charsets.UTF_8))
+            "/efir/perehod" ->                     // 2.8.25: игра ↔ шлем — порталом света: ?v=svet|net|proba
+                reply(out, 200, "application/json; charset=utf-8", EfirPerehod.ustanovit(query["v"]).toByteArray(Charsets.UTF_8))
             "/efir/osnova" ->                      // Струны: основа эфира — igra (Мост 3) или shlem
                 reply(out, 200, "application/json; charset=utf-8", Struny.ustanovit(query["v"]).toByteArray(Charsets.UTF_8))
             "/efir", "/efir/start", "/efir/stop", "/efir/mic", "/efir/nastroyki", "/efir/adres" -> {

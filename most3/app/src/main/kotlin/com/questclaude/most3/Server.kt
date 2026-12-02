@@ -77,6 +77,7 @@ class Server(private val port: Int) {
             200 to (Most.zvuk?.status() ?: "{\"idyot\":false,\"vkl\":${Most.zvukVkl}}")
         }
         "/karta/ruchki" -> 200 to ruchki(q)
+        "/svet" -> 200 to SvetMost3.upr(q["v"], System.currentTimeMillis())   // 3.3.3: свет входа — vkl | vykl | proba
         "/efir" -> {                                        // 3.2.3: что берёт эфир — fokus | vsegda | shlem
             val o = q["rezhim"]?.let { Most.efirRezhim(it) } ?: Most.efirRezhimOpisanie()
             200 to "{\"rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"otdayu\":${Struny.otdavat()},\"otvet\":${Json.str(o)}}"

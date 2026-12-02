@@ -335,6 +335,7 @@ class CaptureService : Service() {
         val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
         val gruppa = wifi?.createMulticastLock("plus-kamera")?.apply { setReferenceCounted(false) }
         Struny.zagruzit(filesDir)                       // основа эфира: игра (Мост 3) или вид шлема
+        EfirPerehod.zagruzit(filesDir)                  // 2.8.25: игра ↔ шлем — порталом света
         Oformlenie.zagruzit(filesDir)                   // стиль плашек эфира: viz | staryj (2.7.0)
         KlipNastroyki.zagruzit(filesDir)                // 2.8.13: что сохраняет «клип клип клип»
         kamera = Kamera(filesDir, { on -> if (on) gruppa?.acquire() else if (gruppa?.isHeld == true) gruppa.release() },
