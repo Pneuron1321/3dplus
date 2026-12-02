@@ -15,16 +15,17 @@ import kotlin.concurrent.thread
  */
 object DekaZagruzka {
     /** Загрузить [uri] на [deka] в фоне; [gotovo] — когда кончили (null — удачно, иначе почему нет). */
-    fun zagruzit(ctx: Context, uri: Uri, nazvanie: String, id: Long, deka: DekaZvuk, gotovo: (String?) -> Unit = {}) {
+    fun zagruzit(ctx: Context, uri: Uri, nazvanie: String, id: Long, deka: DekaZvuk, gotovo: (String?) -> Unit = {},
+                 poz0: Double = 0.0, cue0: Long = 0L, igrat: Boolean = false) {
         thread(name = "deka-${deka.imya}", isDaemon = true) {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            val o = try { raskodirovat(ctx, uri, nazvanie, id, deka) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
+            val o = try { raskodirovat(ctx, uri, nazvanie, id, deka, poz0, cue0, igrat) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
             if (o != null) { deka.oshibka = o; Pamyat.zapis("дека ${deka.imya}: «$nazvanie» не загрузилась — $o") }
             gotovo(o)
         }
     }
 
-    private fun raskodirovat(ctx: Context, uri: Uri, nazvanie: String, id: Long, deka: DekaZvuk): String? {
+    private fun raskodirovat(ctx: Context, uri: Uri, nazvanie: String, id: Long, deka: DekaZvuk, poz0: Double, cue0: Long, igrat: Boolean): String? {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, uri, null)
@@ -34,7 +35,8 @@ object DekaZagruzka {
             val f = ex.getTrackFormat(tr)
             val dlitUs = if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
             if (dlitUs > DekaZvuk.MAKS_SEK * 1_000_000L) return "длиннее ${DekaZvuk.MAKS_SEK / 60} минут — на деку не помещаю"
-            val v = deka.nachat(nazvanie, id, (if (dlitUs > 0) dlitUs * DekaZvuk.RATE / 1_000_000 else DekaZvuk.RATE * 300L) + DekaZvuk.RATE)
+            val v = deka.nachat(nazvanie, id, (if (dlitUs > 0) dlitUs * DekaZvuk.RATE / 1_000_000 else DekaZvuk.RATE * 300L) + DekaZvuk.RATE,
+                poz0, cue0, igrat)
             val dec = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)!!)
             try {
                 dec.configure(f, null, null, 0)

@@ -323,4 +323,20 @@ class DjPultTest {
         assertTrue(log.contains("zagruzit 14 Трек 2"))
         assertEquals(-1, p.spisokDlya)
     }
+
+    @Test fun otpechatokMenyaetsyaTolkoOtVidimogo() {
+        p.stranica = DjPult.MIKS
+        val a = p.otpechatok()
+        assertEquals(a, p.otpechatok())
+        p.st.shag = 5                                                    // студия не видна — кадр не нужен
+        assertEquals(a, p.otpechatok())
+        p.znach["filtr"] = 0.3f
+        assertTrue(a != p.otpechatok())
+        p.stranica = DjPult.STUDIYA
+        val b = p.otpechatok(); p.st.shag = 6
+        assertTrue(b != p.otpechatok())
+        assertFalse(p.zhivoe())
+        p.st.igraet = true
+        assertTrue(p.zhivoe())
+    }
 }

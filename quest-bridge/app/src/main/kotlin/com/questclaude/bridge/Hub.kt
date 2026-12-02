@@ -45,6 +45,8 @@ object Hub {
     @Volatile var klipKlip: ((Int, Boolean) -> String)? = null   // секунд, целиком (2.8.19: иначе без повторов — KlipPovtor)
     /** 2.8.21: запись DJ-пульта (DjZapis) — одна на мост; нужен Context (ставит первая служба). */
     @Volatile var djZapis: DjZapis? = null
+    /** 2.8.23: окно DJ-пульта видно (рисует кадры) — без него деки, что стоят, выгружают звук из памяти. */
+    @Volatile var djOknoVidno = false
     @Synchronized fun djZapisDai(): DjZapis? = djZapis ?: app?.let { DjZapis(it).also { z -> djZapis = z } }
 
     /** 2.8.20 «снимок» (Snimok): кадр эфира целиком в «Изображения/Plus»; ставит служба глаз. Ответ — JSON. */

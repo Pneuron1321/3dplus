@@ -50,18 +50,19 @@ class Studiya(val zvuki: StudiyaZvuki, proekt: StudiyaProekt = StudiyaProekt()) 
     private var osnova = 0.0              // где ровный (без свинга) шаг
     private var sledSobytie = 0.0
     private var hvost = HVOST_BLOKOV
-
-    init { sverit() }
+    /** 2.8.23: инструменты собраны (лениво — при первом «▶» или пробе; до того студия не занимает ни памяти, ни времени). */
+    @Volatile var gotova = false
+        private set
 
     // ---- команды (из пальцев/HTTP; звук применяет в начале куска) ----
-    fun pusk() { komandy.add(PUSK) }
+    fun pusk() { if (!gotova) sverit(); komandy.add(PUSK) }
     fun stop() { komandy.add(STOP) }
-    fun pereklyuchit() { komandy.add(if (igraet) STOP else PUSK) }
+    fun pereklyuchit() { if (!gotova) sverit(); komandy.add(if (igraet) STOP else PUSK) }
     /** Послушать строку [r] (касание клетки, выбор звука). */
-    fun proba(r: Int) { if (r in 0 until StudiyaProekt.STROK) komandy.add(PROBA + r) }
+    fun proba(r: Int) { if (!gotova) sverit(); if (r in 0 until StudiyaProekt.STROK) komandy.add(PROBA + r) }
 
     /** Новый проект целиком (JSON уже разобран) — каналы подтянут звуки. */
-    fun zamenitProekt(p: StudiyaProekt) { proekt = p; sverit() }
+    fun zamenitProekt(p: StudiyaProekt) { proekt = p; if (gotova) sverit() }
 
     /**
      * Сверить звуки каналов с проектом: где поменялся — собрать инструмент (не в потоке звука) и отдать каналу.
@@ -83,11 +84,12 @@ class Studiya(val zvuki: StudiyaZvuki, proekt: StudiyaProekt = StudiyaProekt()) 
             k.zvukId = p.stroki[r].zvuk
             k.novyj = ist
         }
+        gotova = true
         return z
     }
 
     /** Описание звука строки (для экрана и паспорта). */
-    fun zvukStroki(r: Int): StudiyaZvuki.Zvuk? = (kanaly[r].novyj ?: kanaly[r].ist)?.zvuk
+    fun zvukStroki(r: Int): StudiyaZvuki.Zvuk? = (kanaly[r].novyj ?: kanaly[r].ist)?.zvuk ?: zvuki.opisanie(proekt.stroki[r].zvuk, proekt)
 
     fun zvuchit(): Boolean = igraet || komandy.isNotEmpty() || hvost < HVOST_BLOKOV
 
@@ -345,7 +347,7 @@ class Studiya(val zvuki: StudiyaZvuki, proekt: StudiyaProekt = StudiyaProekt()) 
 
     companion object {
         const val BLOK = FonMiks.BLOK
-        const val VERSIYA = "2.8.22"
+        const val VERSIYA = "2.8.23"
         /** Перед шиной: 8 каналов вместе не должны сразу упираться в лимитер. */
         const val PRED = 0.72f
         private const val HVOST_BLOKOV = 120           // ~2,5 с тишины после звука — поток музыки можно гасить

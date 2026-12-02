@@ -58,6 +58,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     private var tikId = -1
     @Volatile private var zhivo = false
     private var poslSost = 0L
+    /** 2.8.23: что было на экране в прошлый кадр, держим ли экран включённым. */
+    private var bylOtpechatok = 0L
+    private var ekranDerzhim = true
     /** 2.8.22: звуки в открытом списке строки студии (Trek.id — номер здесь). */
     private var zvukiSpisok: List<StudiyaZvuki.Zvuk> = emptyList()
     private var ehoDo = 0f
@@ -65,6 +68,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     init {
         isFocusable = true
+        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f }   // 2.8.23: как закрыли
         DjPult.PADY.forEachIndexed { i, put -> try { ctx.assets.openFd(put).use { padId[i] = zvuki.load(it, 1) } } catch (e: Exception) { } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
@@ -72,23 +76,48 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     fun zhit(da: Boolean) {
         zhivo = da
-        if (da) { sverit(true); postOnAnimation(kadr) } else {
+        Hub.djOknoVidno = da
+        if (da) { bylOtpechatok = 0L; sverit(true); postOnAnimation(kadr) } else {
             if (pult.otpustitVse()) invalidate()
-            Hub.fon?.let { if (it.studiyaIzmenenMs > 0) it.studiyaSohranit() }       // 2.8.22: проект студии — в файл
+            Hub.fon?.let { f ->
+                if (f.studiyaIzmenenMs > 0) f.studiyaSohranit()                     // 2.8.22: проект студии — в файл
+                f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f)
+                f.djSohranit()                                                      // 2.8.23: ручки, деки, вкладка
+            }
+            // 2.8.23: окно закрыто — через минуту деки, что стоят, отдадут память (поток не держим: одна отложенная проверка)
+            OTLOZHENO.removeCallbacks(VYGRUZIT); OTLOZHENO.postDelayed(VYGRUZIT, VYGRUZIT_CHEREZ_MS)
         }
     }
 
     fun osvobodit() { zhivo = false; try { zvuki.release() } catch (e: Exception) { } }
 
-    /** ~30 раз в секунду, пока окно видно: состояние моста → пульт, перерисовать. */
+    /**
+     * Пока окно видно: состояние моста → пульт. 2.8.23: что-то идёт (музыка, деки, студия, запись, палец) — 30 раз в
+     * секунду, иначе 4 раза; перерисовка — только если на экране что-то поменялось; экран шлема держим включённым, только
+     * пока что-то идёт.
+     */
     private val kadr = object : Runnable {
         private var posl = 0L
         override fun run() {
             if (!zhivo) return
             val t = System.currentTimeMillis()
-            if (t - posl >= 33) { posl = t; pult.kadr(t); sverit(false); Hub.fon?.studiyaSohranitEsliNado(t); invalidate() }
+            val zhivoe = pult.zhivoe()
+            if (t - posl >= (if (zhivoe) 33 else 250)) {
+                posl = t
+                pult.kadr(t); sverit(false); Hub.fon?.studiyaSohranitEsliNado(t)
+                val o = pult.otpechatok()
+                if (o != bylOtpechatok) { bylOtpechatok = o; invalidate() }
+                ekran(zhivoe)
+            }
             postOnAnimation(this)
         }
+    }
+
+    private fun ekran(derzhat: Boolean) {
+        if (derzhat == ekranDerzhim) return
+        ekranDerzhim = derzhat
+        val w = (context as? Activity)?.window ?: return
+        if (derzhat) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun sverit(vse: Boolean) {
@@ -229,7 +258,12 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val dk = f.miks.deki
         val d = dk.deka(n)
         when (k) {
-            "pusk" -> {
+            "pusk" -> if (d.nuzhnaZagruzka()) {                                 // 2.8.23: звук выгружен — загрузить и играть с места
+                DekaZagruzka.zagruzit(context, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, d.id), d.nazvanie,
+                    d.id, d, poz0 = d.poz, cue0 = d.cue, igrat = true)
+                f.budit()
+                if (pult.igraet) f.pult.komanda("stop")
+            } else {
                 d.pusk()
                 if (d.igraet) {
                     f.budit()
@@ -371,6 +405,10 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val RAZRESHENIE: String = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
             else android.Manifest.permission.READ_EXTERNAL_STORAGE
         const val RAZRESHENIE_KOD = 21
+        /** 2.8.23: окно закрыто минуту, деки стоят — звук дек из памяти (одна отложенная проверка, без своего потока). */
+        const val VYGRUZIT_CHEREZ_MS = 60_000L
+        private val OTLOZHENO = android.os.Handler(android.os.Looper.getMainLooper())
+        private val VYGRUZIT = Runnable { Hub.fon?.dekiVygruzitEsliProstoj() }
 
         /** Щелчок клавиши: 12 мс, 2,4 кГц с быстрым спадом (WAV 48 кГц моно, раз на установку). */
         fun tikFayl(ctx: Context): File {

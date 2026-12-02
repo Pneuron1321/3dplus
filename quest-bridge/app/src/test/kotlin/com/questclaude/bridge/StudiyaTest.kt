@@ -251,9 +251,21 @@ class StudiyaTest {
 
     @Test fun neizvestnyjZvukZamenyaetsya() {
         val p = StudiyaProekt(); p.stroki[0].zvuk = "pak:net/net.wav"
-        val z = Studiya(StudiyaZvuki(), p).sverit()
-        assertTrue(z.isEmpty())                                    // уже заменён при создании
+        val s = Studiya(StudiyaZvuki(), p)
+        assertFalse(s.gotova)                                      // 2.8.23: лениво — до первого «▶» ничего не собрано
+        assertEquals("pak:net/net.wav", p.stroki[0].zvuk)
+        val z = s.sverit()
+        assertEquals(1, z.size)
         assertEquals("sint:bochka-panch", p.stroki[0].zvuk)
+        assertTrue(s.gotova)
+    }
+
+    @Test fun studiyaLenivaya() {
+        val s = Studiya(StudiyaZvuki())
+        assertFalse(s.gotova); assertFalse(s.zvuchit())
+        assertEquals("Бочка «Панч»", s.zvukStroki(0)?.imya)          // описание есть и без инструментов
+        s.proba(0)
+        assertTrue(s.gotova); assertTrue(s.zvuchit())
     }
 
     @Test fun vFonMiksStudiyaZvuchit() {

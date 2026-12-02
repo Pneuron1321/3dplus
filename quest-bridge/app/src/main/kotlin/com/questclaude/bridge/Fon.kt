@@ -34,8 +34,30 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     /** 2.8.22 студия: проект и паки — рядом с настройками (files). */
     private val studiyaPapka = File(nastroyki.parentFile ?: dir, "studiya")
     @Volatile var studiyaIzmenenMs = 0L
+    /** 2.8.23: ручки пульта, деки (без звука) и окно — между закрытиями окна и перезапусками моста (DjSostoyanie). */
+    private val djFayl = File(nastroyki.parentFile ?: dir, "dj-sostoyanie.json")
+    @Volatile var okno = DjSostoyanie.Okno(DjPult.MIKS, true)
 
-    init { zagruzit(); studiyaZagruzit() }
+    init { zagruzit(); studiyaZagruzit(); djZagruzit() }
+
+    private fun djZagruzit() {
+        try { DjSostoyanie.primenit(djFayl.readText(), miks)?.let { okno = it } } catch (e: Exception) { }
+    }
+
+    /** Состояние пульта — в файл (окно закрылось, ручку повернули по HTTP, поток музыки затих). */
+    fun djSohranit() {
+        try {
+            val t = File(djFayl.path + ".tmp")
+            t.writeText(DjSostoyanie.json(miks, okno))
+            t.renameTo(djFayl)
+        } catch (e: Exception) { }
+    }
+
+    /** 2.8.23: окна пульта нет и ничего не играет — звук дек из памяти прочь (место, CUE, волна остаются). */
+    fun dekiVygruzitEsliProstoj() {
+        if (Hub.djOknoVidno) return
+        if (miks.deki.vygruzitStoyashchie() > 0) djSohranit()
+    }
 
     /** Полоска «сейчас играет» в кадре: просили показать и музыка звучит (или звучала меньше 3 с назад). */
     fun plashkaVidna(now: Long = System.currentTimeMillis()): Boolean =
@@ -66,7 +88,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
 
     /** 2.8.21 DJ-пульт: ручки звука (DjZvuk.upr) и что сейчас. */
     override fun dj(q: Map<String, String>): String {
-        miks.dj.upr(q)
+        if (miks.dj.upr(q)) djSohranit()
         return "{\"dj\":${miks.dj.json()},\"gromkost\":{\"shlem\":${proc(miks.gromShlem)},\"efir\":${proc(miks.gromEfir)}}," +
             "\"duck\":${okr2(miks.duck)}}"
     }
@@ -74,7 +96,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     private fun studiyaZagruzit() {
         miks.studiya.zvuki.papka = File(studiyaPapka, "paki")
         try { miks.studiya.proekt.izJson(File(studiyaPapka, "proekt.json").readText()) } catch (e: Exception) { }
-        miks.studiya.sverit()
+        // 2.8.23: инструменты студии — не здесь, а при первом «▶» или пробе (пока студией не пользуются — ни памяти, ни работы)
     }
 
     /** Проект студии — в файл (окно зовёт после правок пальцами, не чаще раза в секунду). */
@@ -203,7 +225,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                     tishina += FonMiks.BLOK * 1000L / Vstavka.RATE
                     if (tishina > TISHINA_MS) {                         // очередь пуста давно — поток прочь (новый кусок поднимет)
                         val konec = synchronized(this) { if (miks.ochered == 0 && !miks.deki.igrayut() && !miks.studiya.zvuchit()) { potok = null; true } else false }
-                        if (konec) break
+                        if (konec) { djSohranit(); dekiVygruzitEsliProstoj(); break }   // 2.8.23: затихло — сохранить, память дек
                         tishina = 0
                     }
                 }

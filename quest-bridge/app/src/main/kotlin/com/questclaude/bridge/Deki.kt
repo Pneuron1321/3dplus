@@ -32,17 +32,48 @@ class DekaZvuk(val imya: String) {
     val obzor = FloatArray(OBZOR)
     @Volatile var versiya = 0; private set
     private var pcm: ShortBuffer? = null
+    /** 2.8.23: звук выгружен из памяти (окно закрыто, дека стоит) — название, место, CUE, темп и волна остались. */
+    @Volatile var vygruzhen = false; private set
 
     /** Новый трек: [kadrov] — ожидаемая длина (по длительности); ответ — номер загрузки для [dopisat]/[zakonchit]. */
-    @Synchronized fun nachat(nazv: String, novyjId: Long, kadrov: Long): Int {
+    @Synchronized fun nachat(nazv: String, novyjId: Long, kadrov: Long, poz0: Double = 0.0, cue0: Long = 0L, igrat: Boolean = false): Int {
         igraet = false
+        val vosst = vygruzhen && novyjId == id                      // 2.8.23: тот же трек после выгрузки — волна та же
         val nado = (kadrov.coerceAtLeast(RATE.toLong()) * 2).toInt()
         val b = pcm
         pcm = if (b != null && b.capacity() >= nado) b else ByteBuffer.allocateDirect(nado * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
         nazvanie = nazv; id = novyjId; vsego = kadrov; zagruzheno = 0; gotov = false; oshibka = null
         poz = 0.0; cue = 0L
-        obzor.fill(0f)
+        if (!vosst) obzor.fill(0f)
+        vygruzhen = false
+        poz = poz0.coerceAtLeast(0.0); cue = cue0.coerceAtLeast(0L)
+        igraet = igrat
         return ++versiya
+    }
+
+    /**
+     * 2.8.23: выгрузить звук из памяти (до 138 МБ на деку), если дека стоит: остаются название, место, CUE, темп и волна —
+     * «▶» загрузит трек снова и продолжит с того же места. Ответ — выгрузил ли.
+     */
+    @Synchronized fun vygruzit(): Boolean {
+        if (igraet || pcm == null || zagruzheno == 0L) return false
+        pcm = null
+        zagruzheno = 0; gotov = false; vygruzhen = true
+        versiya++                                                  // идущая загрузка — мимо
+        return true
+    }
+
+    /** Нужно ли загрузить трек снова (выгружен или восстановлен из файла после перезапуска моста). */
+    fun nuzhnaZagruzka() = vygruzhen && id >= 0
+
+    /** 2.8.23: что было на деке до перезапуска моста — без звука (звук — по «▶»). */
+    @Synchronized fun vosstanovit(nazv: String, novyjId: Long, kadrov: Long, poz0: Long, cue0: Long, temp0: Float, volna: FloatArray?) {
+        igraet = false; pcm = null; zagruzheno = 0; gotov = false
+        nazvanie = nazv; id = novyjId; vsego = kadrov.coerceAtLeast(0); poz = poz0.coerceIn(0, vsego).toDouble()
+        cue = cue0.coerceIn(0, vsego); temp = temp0.coerceIn(-0.08f, 0.08f)
+        obzor.fill(0f); volna?.let { for (i in 0 until minOf(OBZOR, it.size)) obzor[i] = it[i] }
+        vygruzhen = novyjId >= 0
+        versiya++
     }
 
     /** Раскодированные кадры (стерео 48 кГц) — в конец; чужая (старая) загрузка — мимо. */
@@ -70,7 +101,7 @@ class DekaZvuk(val imya: String) {
         vsego = zagruzheno; gotov = true
     }
 
-    val est: Boolean get() = zagruzheno > 0
+    val est: Boolean get() = zagruzheno > 0 || vygruzhen
     val dolya: Float get() = if (vsego > 0) (poz / vsego).toFloat().coerceIn(0f, 1f) else 0f
     val pozMs: Long get() = (poz * 1000 / RATE).toLong()
     val dlitMs: Long get() = vsego * 1000 / RATE
@@ -78,11 +109,16 @@ class DekaZvuk(val imya: String) {
 
     fun pusk() { if (est) { if (gotov && poz >= vsego - 1) poz = 0.0; igraet = !igraet } }
 
+    /** Выгружена — место по доле трека; загружена — не дальше раскодированного. */
+
     /** CUE: играет — назад к точке и стоп; стоит — точка здесь. */
     fun cueNazhat() { if (igraet) { igraet = false; poz = cue.toDouble() } else cue = poz.toLong() }
 
     /** Перейти в долю трека (не дальше раскодированного). */
-    fun perejti(d: Float) { poz = (d.coerceIn(0f, 1f) * vsego).toDouble().coerceAtMost((zagruzheno - 1).coerceAtLeast(0).toDouble()) }
+    fun perejti(d: Float) {
+        poz = if (vygruzhen) (d.coerceIn(0f, 1f) * vsego).toDouble()
+            else (d.coerceIn(0f, 1f) * vsego).toDouble().coerceAtMost((zagruzheno - 1).coerceAtLeast(0).toDouble())
+    }
 
     /**
      * Добавить [n] кадров деки в [l]/[r] с множителем от [g0] до [g1] (плавно). Темп — шаг (1 + temp) с прямой между
@@ -131,6 +167,9 @@ class Deki {
     private val bylo = floatArrayOf(-1f, -1f)               // множители прошлого шага (плавность)
 
     fun igrayut() = a.igraet || b.igraet
+
+    /** 2.8.23: обе стоят — выгрузить звук из памяти. Ответ — сколько выгрузил. */
+    fun vygruzitStoyashchie(): Int = (if (a.vygruzit()) 1 else 0) + (if (b.vygruzit()) 1 else 0)
 
     fun deka(n: Int) = if (n == 0) a else b
 

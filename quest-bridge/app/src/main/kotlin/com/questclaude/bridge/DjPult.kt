@@ -532,6 +532,46 @@ class DjPult(private val d: Deystviya) {
         return true
     }
 
+    /** Палец на чём-то (держит ручку, ведёт по сетке, листает список). */
+    fun paltsyEst() = paltsy.isNotEmpty() || setkaPaltsy.isNotEmpty() || spPalec >= 0
+
+    /** Что-то идёт само: музыка, деки, студия, запись — окну нужен частый кадр (бегунки, волны, полосы). */
+    fun zhivoe(): Boolean = igraet || zapisIdet || st.igraet || st.sobiraet || deki.any { it.igraet } || paltsyEst()
+
+    /**
+     * 2.8.23: отпечаток всего, что видно на экране. Не поменялся — окно не перерисовывает (Canvas 1440×810 с
+     * градиентами — самое дорогое в пульте; без дела оно ничего не рисует).
+     */
+    fun otpechatok(): Long {
+        var h = 1125899906842597L
+        fun dl(x: Long) { h = 31 * h + x }
+        fun di(x: Int) = dl(x.toLong())
+        fun df(x: Float, k: Float) = di((x * k).toInt())
+        fun db(x: Boolean) = di(if (x) 1 else 2)
+        fun ds(x: String?) = di((x ?: "\u0000").hashCode())
+        ds(stranica); di(spisokDlya); df(spisokSdvig, 1f); ds(spisokPapka); di(treki.size); ds(spisokPusto); ds(navedeno)
+        for (id in nazhato.sorted()) ds(id)
+        for ((k, v) in znach.entries.sortedBy { it.key }) { ds(k); df(v, 1000f) }
+        if (stranica == MIKS) for (x in spektr) df(x, 24f)
+        db(igraet); ds(trek); ds(avtor); ds(pleylist); di(pleylisty.size); db(plejerZhiv); db(mostEst)
+        db(zapisIdet); dl(zapisSek); df(zapisUroven, 20f); dl(zapisSohranenMs); ds(zapisOshibka)
+        if (stranica == DEKI) for (x in deki) {
+            ds(x.nazvanie); db(x.igraet); df(x.dolya, 2000f); df(x.cue, 2000f); dl(x.pozMs / 1000); dl(x.dlitMs); df(x.gotovo, 100f); ds(x.oshibka)
+            var v = 0; for (o in x.obzor) v = 31 * v + (o * 50f).toInt(); di(v)
+        }
+        if (stranica == STUDIYA) {
+            val s = st
+            db(s.igraet); di(s.shag); di(s.uzorIgraet); di(s.uzor); di(s.bpm); db(s.tsep); ds(s.stupen); ds(s.lad); df(s.uroven, 20f); db(s.sobiraet)
+            for (r in s.setka) di(r.contentHashCode())
+            for (x in s.imena) ds(x)
+            for (x in s.vidy) ds(x)
+            for (x in s.vykl) db(x)
+            for (x in s.pustye) db(x)
+        }
+        ds(st.soobshchenie)
+        return h
+    }
+
     /** Значение от моста (ручки и громкость): не трогаем, если палец держит. */
     fun izMosta(id: String, v: Float) { if (!derzhit(id)) znach[id] = v }
 
