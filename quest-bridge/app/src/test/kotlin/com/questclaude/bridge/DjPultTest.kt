@@ -234,7 +234,7 @@ class DjPultTest {
         assertEquals(-1, p.spisokDlya)                                        // выбрал — список закрылся
         // папка «Записи пульта» — только её треки; «ЗАКРЫТЬ»
         tron(1, DjPult.VNIZ, "trek_a"); tron(1, DjPult.VVERH, "trek_a")
-        val (xp, yp) = g(DjPult.SP_X0 + 16f + 2 * (DjPult.PAPKA_W + 12f) + 30f, 250f)
+        val (xp, yp) = g(DjPult.SP_X0 + 16f + 1 * (DjPult.PAPKA_W + 12f) + 30f, 250f)   // 2.8.24: «Треки Плюса» — это «ВСЕ»
         p.kasanie(5, DjPult.VNIZ, xp, yp, 0); p.kasanie(5, DjPult.VVERH, xp, yp, 0)
         assertEquals("Записи пульта", p.spisokPapka)
         assertEquals(5, p.vidnyeTreki().size)
@@ -338,5 +338,37 @@ class DjPultTest {
         assertFalse(p.zhivoe())
         p.st.igraet = true
         assertTrue(p.zhivoe())
+    }
+
+    @Test fun muzykaPeremotkaISkorost() {                                 // 2.8.24
+        p.stranica = DjPult.MIKS
+        val e = el("muz_poz")
+        p.kasanie(1, DjPult.VNIZ, e.x + e.w / 2, e.cy, 0); p.kasanie(1, DjPult.VVERH, e.x + e.w / 2, e.cy, 0)
+        assertTrue("длина не известна — не перематывает", log.none { it.startsWith("komanda poz") })
+        p.muzDlit = 200f; p.muzPoz = 10f
+        p.kasanie(1, DjPult.VNIZ, e.x + e.w * 0.25f, e.cy, 0)
+        p.kasanie(1, DjPult.DVIG, e.x + e.w * 0.5f, e.cy, 0)
+        assertEquals(0.5f, p.muzPozTyanu!!, 1e-3f)
+        assertTrue(log.none { it.startsWith("komanda poz") })                // пока тянет — не шлёт
+        p.kasanie(1, DjPult.VVERH, e.x + e.w * 0.5f, e.cy, 0)
+        assertTrue(log.contains("komanda poz 100")); assertNull(p.muzPozTyanu)
+        tron(2, DjPult.VNIZ, "skor_p"); tron(2, DjPult.VVERH, "skor_p")
+        tron(2, DjPult.VNIZ, "skor_m"); tron(2, DjPult.VVERH, "skor_m")
+        assertTrue(log.contains("komanda skorost +") && log.contains("komanda skorost -"))
+    }
+
+    @Test fun spisokPapkiPleylistyIMetki() {                               // 2.8.24
+        p.spisokPleylisty = listOf("vice", "tekhno")
+        p.treki = listOf(DjPult.Trek(1, "A", DjPult.PAPKA_TREKOV, 1000, pl = listOf("vice"), metki = listOf(1)),
+            DjPult.Trek(2, "B", DjPult.PAPKA_TREKOV, 1000, pl = listOf("vice", "tekhno"), metki = listOf(1, 2)),
+            DjPult.Trek(3, "Mix", "Записи пульта", 1000))
+        p.spisokDlya = 0
+        assertEquals(listOf("vice", "tekhno", "Записи пульта"), p.papki())
+        assertEquals(2, p.nomerPapki("tekhno"))
+        p.spisokPapka = "tekhno"; assertEquals(listOf("B"), p.vidnyeTreki().map { it.nazvanie })
+        p.spisokPapka = "Записи пульта"; assertEquals(listOf("Mix"), p.vidnyeTreki().map { it.nazvanie })
+        p.spisokPapka = ""; assertEquals(3, p.vidnyeTreki().size)
+        p.spisokDlya = DjPult.SPISOK_STUDIYA                                // звуки студии — без плейлистов
+        assertEquals(0, p.nomerPapki("vice"))
     }
 }

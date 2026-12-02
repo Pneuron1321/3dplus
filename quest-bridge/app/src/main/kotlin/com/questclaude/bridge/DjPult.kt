@@ -53,6 +53,8 @@ class DjPult(private val d: Deystviya) {
         fun deka(n: Int, k: String, v: Float = 0f)
         /** Кроссфейдер −1 (A) … 1 (B). */
         fun kross(v: Float)
+        /** 2.8.24: «АВТО» — музыка и деки уступают громкой игре (IgraMiks). */
+        fun igraAvto(da: Boolean) {}
         /** Открыть список треков для деки [n] (окно положит [treki] и откроет). */
         fun spisok(n: Int)
         /** Трек — на деку [n]; n ≥ [SPISOK_STUDIYA] — звук в строку студии n − 10. */
@@ -65,7 +67,8 @@ class DjPult(private val d: Deystviya) {
     }
 
     /** Трек для деки: номер в MediaStore, название, папка («Plus-treki», «Plus» — записи), длительность. */
-    class Trek(val id: Long, val nazvanie: String, val papka: String, val dlitMs: Long, val pometka: String = "")
+    class Trek(val id: Long, val nazvanie: String, val papka: String, val dlitMs: Long, val pometka: String = "",
+               val pl: List<String> = emptyList(), val metki: List<Int> = emptyList())
 
     enum class Tip { RUCHKA, RUCHKA0, FADER, KNOPKA, PEREKL, PAD, DERZHAT, VKLADKA, POLOSA, GORIZ }
 
@@ -95,11 +98,15 @@ class DjPult(private val d: Deystviya) {
         El("pred", Tip.KNOPKA, "⏮", 40f, 236f, 112f, 112f),
         El("pusk", Tip.KNOPKA, "⏯", 168f, 220f, 144f, 144f),
         El("sled", Tip.KNOPKA, "⏭", 328f, 236f, 112f, 112f),
-        El("tishe", Tip.DERZHAT, "ТИШЕ", 40f, 388f, 248f, 132f),
-        El("zapis", Tip.KNOPKA, "ЗАПИСЬ", 304f, 388f, 136f, 132f),
-        El("duck", Tip.RUCHKA0, "ПОД ГОЛОС", 56f, 560f, 136f, 136f),
-        El("sbros", Tip.KNOPKA, "СБРОС ЗВУКА", 224f, 560f, 216f, 84f),
-        El("golos", Tip.PEREKL, "ГОЛОС В ЗАПИСЬ", 224f, 660f, 216f, 84f),
+        // 2.8.24: полоска трека фоновой музыки (тяни — перемотка) и скорость «− 1× +»
+        El("muz_poz", Tip.POLOSA, "", 40f, 376f, 400f, 72f),
+        El("skor_m", Tip.KNOPKA, "−", 40f, 460f, 96f, 72f),
+        El("skor_p", Tip.KNOPKA, "+", 344f, 460f, 96f, 72f),
+        El("tishe", Tip.DERZHAT, "ТИШЕ", 40f, 548f, 248f, 104f),
+        El("zapis", Tip.KNOPKA, "ЗАПИСЬ", 304f, 548f, 136f, 104f),
+        El("duck", Tip.RUCHKA0, "ПОД ГОЛОС", 56f, 664f, 136f, 136f),
+        El("sbros", Tip.KNOPKA, "СБРОС ЗВУКА", 224f, 664f, 216f, 72f),
+        El("golos", Tip.PEREKL, "ГОЛОС В ЗАПИСЬ", 224f, 744f, 216f, 72f),
         // звук: фильтр, эхо, три полосы и «убрать»
         El("filtr", Tip.RUCHKA, "ФИЛЬТР", 488f, 214f, 250f, 250f),
         El("eho", Tip.RUCHKA0, "ЭХО", 790f, 254f, 170f, 170f),
@@ -122,8 +129,11 @@ class DjPult(private val d: Deystviya) {
         El("pad6", Tip.PAD, "НАРУШЕНИЕ", 1254f, 652f, 154f, 132f),
         El("eho_udar", Tip.DERZHAT, "ЭХО-УДАР", 1420f, 652f, 154f, 132f),
     ) + deka(0, 24f) + deka(1, 960f) + listOf(
-        El("kanal_a", Tip.FADER, "A", 676f, 214f, 96f, 420f, DEKI, 1f),
-        El("kanal_b", Tip.FADER, "B", 828f, 214f, 96f, 420f, DEKI, 1f),
+        El("kanal_a", Tip.FADER, "A", 668f, 214f, 80f, 340f, DEKI, 1f),
+        El("kanal_b", Tip.FADER, "B", 760f, 214f, 80f, 340f, DEKI, 1f),
+        // 2.8.24 сведение со звуком шлема: ИГРА — громкость игры в эфире, АВТО — музыка и деки уступают громкой игре
+        El("igra", Tip.FADER, "ИГРА", 852f, 214f, 80f, 340f, DEKI),
+        El("igra_avto", Tip.PEREKL, "АВТО: УСТУПАТЬ ИГРЕ", 668f, 612f, 264f, 76f, DEKI),
         El("kross", Tip.GORIZ, "КРОССФЕЙДЕР", 668f, 704f, 264f, 92f, DEKI),
     ) + studiyaEl()
 
@@ -159,6 +169,10 @@ class DjPult(private val d: Deystviya) {
             El("uho_$s", Tip.PEREKL, "В УХО", x0 + 296f, 424f, 140f, 104f, DEKI),
             El("trek_$s", Tip.KNOPKA, "ТРЕК", x0 + 452f, 424f, 148f, 104f, DEKI),
             El("temp_$s", Tip.GORIZ, "ТЕМП", x0 + 16f, 584f, 584f, 92f, DEKI),
+            // 2.8.24 (Александр 02.12: «нужна кнопка, которая бы могла сводить звук»): темп и доля — под другую деку;
+            // переход — кроссфейдер сам к этой деке за 8 с (сведя доли), другая — стоп
+            El("svesti_$s", Tip.KNOPKA, "СВЕСТИ", x0 + 16f, 704f, 284f, 88f, DEKI),
+            El("perehod_$s", Tip.KNOPKA, "ПЕРЕХОД СЮДА", x0 + 316f, 704f, 284f, 88f, DEKI),
         )
     }
     private val poId = elementy.associateBy { it.id }
@@ -242,6 +256,7 @@ class DjPult(private val d: Deystviya) {
                             e.id == "tik" -> if (v > 0.5f) d.tik()
                             e.id == "golos" -> { tik(); d.golosVZapis(v > 0.5f) }
                             e.id.startsWith("uho_") -> { tik(); d.deka(nomer(e), "uho", v) }
+                            e.id == "igra_avto" -> { tik(); d.igraAvto(v > 0.5f) }
                             e.id == "tsep" -> { tik(); st.tsep = v > 0.5f; d.studiya("tsep", v = v.toInt()) }
                             e.id == "sving" -> { tik(); d.studiya("sving", v = if (v > 0.5f) SVING_VKL else 50) }
                             e.id.startsWith("mt") -> { tik(); val r = e.id.last() - '0'; st.vykl[r] = v > 0.5f; d.studiya("vykl", r, 0, v.toInt()) }
@@ -249,7 +264,8 @@ class DjPult(private val d: Deystviya) {
                         }
                     }
                     Tip.VKLADKA -> { if (stranica != e.str2()) { tik(); stranica = e.str2() } }
-                    Tip.POLOSA -> d.deka(nomer(e), "poz", ((px - e.r.x) / e.r.w).coerceIn(0f, 1f))
+                    Tip.POLOSA -> if (e.id == "muz_poz") { if (muzDlit > 0f) muzPozTyanu = ((px - e.r.x) / e.r.w).coerceIn(0f, 1f) }
+                        else d.deka(nomer(e), "poz", ((px - e.r.x) / e.r.w).coerceIn(0f, 1f))
                     Tip.PAD -> { tik(); d.pad(e.id.last() - '0') }
                     Tip.DERZHAT -> if (e.id.startsWith("bpm_")) { tik(); bpmShag(e.id); povtorOt = t + POVTOR_POSLE_MS } else { tik(); d.derzhat(e.id, true) }
                     Tip.KNOPKA -> tik()
@@ -280,7 +296,11 @@ class DjPult(private val d: Deystviya) {
                         postavit(e, p.v0 + (px - p.x0) / (e.r.w * 0.9f) * 2f)
                         return true
                     }
-                    Tip.POLOSA -> { d.deka(nomer(e), "poz", ((px - e.r.x) / e.r.w).coerceIn(0f, 1f)); return true }
+                    Tip.POLOSA -> {
+                        if (e.id == "muz_poz") { if (muzDlit > 0f) muzPozTyanu = ((px - e.r.x) / e.r.w).coerceIn(0f, 1f) }
+                        else d.deka(nomer(e), "poz", ((px - e.r.x) / e.r.w).coerceIn(0f, 1f))
+                        return true
+                    }
                     Tip.KNOPKA -> {
                         val na = e.r.v(px, py)
                         if (na != p.na) { p.na = na; if (na) nazhato += e.id else nazhato -= e.id; return true }
@@ -297,6 +317,10 @@ class DjPult(private val d: Deystviya) {
                     Tip.KNOPKA -> if (chto == VVERH && e.r.v(px, py)) nazhat(e.id)
                     Tip.DERZHAT -> if (paltsy.values.none { it.el === e } && !e.id.startsWith("bpm_")) d.derzhat(e.id, false)
                     Tip.FADER -> if (!e.id.startsWith("kanal_")) d.gromkost(e.id, znach[e.id] ?: 1f, true)
+                    Tip.POLOSA -> if (e.id == "muz_poz") muzPozTyanu?.let { f ->                 // 2.8.24: отпустил — перемотка
+                        muzPozTyanu = null
+                        if (chto == VVERH && muzDlit > 0f) { tik(); muzPoz = f * muzDlit; d.komanda("poz", (f * muzDlit).toInt().toString()) }
+                    }
                     else -> {}
                 }
                 return true
@@ -345,8 +369,12 @@ class DjPult(private val d: Deystviya) {
                 if (n < 0) d.komanda("vse") else d.komanda("pleylist", pleylisty[n])
             }
             "zapis" -> d.zapis()
+            "skor_m" -> d.komanda("skorost", "-")                     // 2.8.24: скорость фоновой музыки
+            "skor_p" -> d.komanda("skorost", "+")
             "pusk_a", "pusk_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "pusk")
             "cue_a", "cue_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "cue")
+            "svesti_a", "svesti_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "svesti")
+            "perehod_a", "perehod_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "perehod")
             "trek_a", "trek_b" -> { val n = if (id.endsWith("b")) 1 else 0; spisokPapka = ""; spisokSdvig = 0f; d.spisok(n) }
             "st_pusk" -> { st.igraet = !st.igraet; d.studiya("pusk") }
             "uz0", "uz1", "uz2", "uz3" -> { st.uzor = id.last() - '0'; d.studiya("uzor", st.uzor) }
@@ -367,6 +395,13 @@ class DjPult(private val d: Deystviya) {
     }
 
     // ---- что прислал мост (окно обновляет, пока палец не держит) ----
+    /** 2.8.24: фоновая музыка — слышимая секунда (−1 — не известна), длина, скорость; тянут полоску — доля 0…1. */
+    @Volatile var muzPoz = -1f
+    @Volatile var muzDlit = 0f
+    @Volatile var muzSkorost = 1f
+    @Volatile var muzPozTyanu: Float? = null
+    /** 2.8.24: плейлисты из каталога muzyka — папки списка треков (номер = метка-степень). */
+    @Volatile var spisokPleylisty: List<String> = emptyList()
     @Volatile var igraet = false
     @Volatile var trek = ""
     @Volatile var avtor = ""
@@ -393,8 +428,23 @@ class DjPult(private val d: Deystviya) {
         @Volatile var dlitMs = 0L
         @Volatile var gotovo = 0f
         @Volatile var oshibka: String? = null
+        @Volatile var bpm = 0f                       // 2.8.24: темп трека с темпом деки (0 — ритм не найден)
         val obzor = FloatArray(DekaZvuk.OBZOR)
     }
+
+    /** 2.8.24: сколько музыки сейчас из-за громкой игры (АВТО), 1 — не уступает. */
+    @Volatile var igraMuz = 1f
+
+    /** 2.8.24: строка внизу окна — что вышло («СВЕСТИ», «ПЕРЕХОД»); гаснет через [SOOBSHCHENIE_MS]. */
+    @Volatile var soobshchenie = ""
+        private set
+    @Volatile var soobshchenieMs = 0L
+        private set
+
+    fun soobshchit(t: String, now: Long = System.currentTimeMillis()) { soobshchenie = t; soobshchenieMs = now }
+
+    fun soobshchenieSeychas(now: Long = System.currentTimeMillis()): String =
+        if (soobshchenie.isNotEmpty() && now - soobshchenieMs < SOOBSHCHENIE_MS) soobshchenie else ""
     val deki = arrayOf(DekaVid(), DekaVid())
 
     // ---- список треков (поверх страницы) ----
@@ -410,8 +460,12 @@ class DjPult(private val d: Deystviya) {
     private var spSdvig0 = 0f
     private var spDvigal = false
 
-    fun papki(): List<String> = treki.map { it.papka }.distinct().take(3)
-    fun vidnyeTreki(): List<Trek> = treki.filter { spisokPapka.isEmpty() || it.papka == spisokPapka }
+    /** Папки списка: плейлисты (2.8.24) и другие места (записи пульта), не больше 5. */
+    fun papki(): List<String> = if (spisokDlya >= SPISOK_STUDIYA) treki.map { it.papka }.distinct().take(5)      // звуки студии — по источникам
+        else (spisokPleylisty + treki.map { it.papka }.filter { it != PAPKA_TREKOV }).distinct().take(5)
+    fun vidnyeTreki(): List<Trek> = treki.filter { spisokPapka.isEmpty() || it.papka == spisokPapka || spisokPapka in it.pl }
+    /** Номер плейлиста для метки (с 1), 0 — не плейлист. */
+    fun nomerPapki(p: String) = if (spisokDlya >= SPISOK_STUDIYA) 0 else spisokPleylisty.indexOf(p) + 1
 
     /** Где строки списка: верх, высота строки (сетка). */
     private fun gx(px: Float) = (px - sdvigX) / masshtab
@@ -557,8 +611,10 @@ class DjPult(private val d: Deystviya) {
         db(zapisIdet); dl(zapisSek); df(zapisUroven, 20f); dl(zapisSohranenMs); ds(zapisOshibka)
         if (stranica == DEKI) for (x in deki) {
             ds(x.nazvanie); db(x.igraet); df(x.dolya, 2000f); df(x.cue, 2000f); dl(x.pozMs / 1000); dl(x.dlitMs); df(x.gotovo, 100f); ds(x.oshibka)
+            df(x.bpm, 10f)
             var v = 0; for (o in x.obzor) v = 31 * v + (o * 50f).toInt(); di(v)
         }
+        if (stranica == DEKI) df(igraMuz, 20f)
         if (stranica == STUDIYA) {
             val s = st
             db(s.igraet); di(s.shag); di(s.uzorIgraet); di(s.uzor); di(s.bpm); db(s.tsep); ds(s.stupen); ds(s.lad); df(s.uroven, 20f); db(s.sobiraet)
@@ -568,7 +624,8 @@ class DjPult(private val d: Deystviya) {
             for (x in s.vykl) db(x)
             for (x in s.pustye) db(x)
         }
-        ds(st.soobshchenie)
+        ds(st.soobshchenie); ds(soobshchenieSeychas())
+        df(muzPoz, 1f); df(muzDlit, 1f); df(muzSkorost, 100f); df(muzPozTyanu ?: -1f, 400f); di(spisokPleylisty.hashCode())
         return h
     }
 
@@ -604,7 +661,10 @@ class DjPult(private val d: Deystviya) {
         const val SP_VERH = 308f
         const val SP_NIZ = 832f
         const val STROKA = 88f
-        const val PAPKA_W = 260f
+        const val PAPKA_W = 170f
+        /** Папка треков дек «Музыка/Plus-treki» — отдельной папкой не показываем (это все треки). */
+        const val PAPKA_TREKOV = "Треки Плюса"
+        const val SOOBSHCHENIE_MS = 6000L
         const val ZAKRYT_W = 190f
         /** Пэды: звук из assets (0…6). */
         val PADY = listOf("zvuki/donat.mp3", "zvuki/folover.mp3", "zvuki/chat-soobshchenie.mp3", "zvuki/chat-otvet.mp3",

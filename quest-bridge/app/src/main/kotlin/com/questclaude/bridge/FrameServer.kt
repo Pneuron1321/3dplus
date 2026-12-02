@@ -243,6 +243,10 @@ class FrameServer(
         /** 2.8.22 студия: put — /studiya, /studiya/proekt, /studiya/zvuki, /studiya/pak, /studiya/pak/fayl, /studiya/paki,
          *  /studiya/sobrat; telo — тело POST (JSON проекта или пака, WAV), null — GET. */
         fun studiya(put: String, q: Map<String, String>, telo: ByteArray?): String = "{\"oshibka\":\"студии нет\"}"
+        /** 2.8.24: каталог треков от muzyka (POST — сохранить, null — отдать): список «как файлы» с метками плейлистов. */
+        fun katalog(json: String?): String = "{}"
+        /** 2.8.24: деки для Плюса (Fon.deki). */
+        fun deki(q: Map<String, String>): String = "{\"ok\":false,\"oshibka\":\"дек нет\"}"
     }
 
     /** Гости эфира (Gosti; в тестах — подделка). Ответы — JSON; ключи и адрес туннеля сюда не попадают. */
@@ -261,7 +265,7 @@ class FrameServer(
         /** Громкость голоса по умолчанию (Efir.Opts.MIC; здесь — без Android). */
         const val MIC_EFIR = 3f
         /** Что умеет это приложение сверх 2.3.8 — /status «umeet» (скрипты проверяют перед новым). */
-        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\"]"
+        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\"]"
         /** Как умеет звучать голос — /say/status «rezhimy» (голос-демон: «oba» — «вслух» через приложение). */
         const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\"]"
 
@@ -499,6 +503,11 @@ class FrameServer(
                     reply(out, 200, "application/json; charset=utf-8", f.studiya(path, query, telo).toByteArray(Charsets.UTF_8))
                 }
             }
+            "/deki" -> {                                  // 2.8.24: деки — Плюсу (поставить трек, играть, место, кроссфейдер)
+                val f = fon()
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
+                else reply(out, 200, "application/json; charset=utf-8", f.deki(query).toByteArray(Charsets.UTF_8))
+            }
             "/dj" -> {                                    // 2.8.21: DJ-пульт — ручки звука музыки (окно «Плюс · DJ» — то же)
                 val f = fon()
                 if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"музыки нет — мост не запущен\"}".toByteArray())
@@ -700,6 +709,20 @@ class FrameServer(
                     }
                     val t = String(ByteArray(got) { chars[it].code.toByte() }, Charsets.UTF_8)   // ISO-8859-1: символ = байт
                     reply(out, 200, "application/json; charset=utf-8", f.pleer(t).toByteArray(Charsets.UTF_8))
+                }
+            }
+            "/fon/katalog" -> {                           // 2.8.24: каталог треков (muzyka) — шторка и пульт
+                val f = fon()
+                if (f == null) reply(out, 404, "application/json", "{\"ok\":false}".toByteArray())
+                else if (length > 2_000_000) reply(out, 413, "application/json", "{\"ok\":false}".toByteArray())
+                else if (length <= 0) reply(out, 200, "application/json; charset=utf-8", f.katalog(null).toByteArray(Charsets.UTF_8))
+                else {
+                    val chars = CharArray(length)
+                    var got = 0
+                    c.soTimeout = 5000
+                    while (got < length) { val k = reader.read(chars, got, length - got); if (k < 0) break; got += k }
+                    reply(out, 200, "application/json; charset=utf-8",
+                        f.katalog(String(ByteArray(got) { chars[it].code.toByte() }, Charsets.UTF_8)).toByteArray(Charsets.UTF_8))
                 }
             }
             "/fon/komanda" -> {

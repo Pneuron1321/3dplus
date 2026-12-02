@@ -79,6 +79,7 @@ object DekaZagruzka {
                             if (st.isNotEmpty() && !deka.dopisat(v, st, st.size / 2)) {
                                 dec.releaseOutputBuffer(o, false)
                                 deka.zakonchit(v)                          // не влез (длиннее, чем обещал файл) — сколько есть
+                                deka.ritm(v)
                                 return null
                             }
                         }
@@ -87,6 +88,7 @@ object DekaZagruzka {
                     }
                 }
                 deka.zakonchit(v)
+                deka.ritm(v)                                               // 2.8.24: темп и доли — для «СВЕСТИ»
                 return null
             } finally {
                 try { dec.stop() } catch (e: Exception) { }

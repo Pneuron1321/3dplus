@@ -19,9 +19,11 @@ object DjSostoyanie {
     fun json(m: FonMiks, okno: Okno): String {
         val d = m.deki
         fun deka(x: DekaZvuk) = "{\"id\":${x.id},\"trek\":${FrameServer.json(x.nazvanie)},\"vsego\":${x.vsego},\"poz\":${x.poz.toLong()}," +
-            "\"cue\":${x.cue},\"temp\":${f(x.temp)},\"volna\":\"${volna(x.obzor)}\"}"
+            "\"cue\":${x.cue},\"temp\":${f(x.temp)},\"volna\":\"${volna(x.obzor)}\",\"bpm\":${f(x.bpm.toFloat())},\"dolya0\":${x.dolya0.toLong()}}"
         return "{\"dj\":${m.dj.json()},\"deki\":{\"a\":${deka(d.a)},\"b\":${deka(d.b)},\"kross\":${f(d.kross)},\"kanal_a\":${f(d.kanalA)}," +
-            "\"kanal_b\":${f(d.kanalB)},\"uho_a\":${d.uhoA},\"uho_b\":${d.uhoB}},\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
+            "\"kanal_b\":${f(d.kanalB)},\"uho_a\":${d.uhoA},\"uho_b\":${d.uhoB}}," +
+            "\"igra\":{\"gromkost\":${f(IgraMiks.gromkost)},\"avto\":${IgraMiks.avto},\"glubina\":${f(IgraMiks.glubina)}}," +
+            "\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
             "\"tik\":${okno.tik}}}"
     }
 
@@ -42,13 +44,19 @@ object DjSostoyanie {
                 val id = s.num("id")?.toLong() ?: -1L
                 if (id < 0 || x.igraet || x.est) continue
                 x.vosstanovit(s.str("trek").orEmpty(), id, s.num("vsego")?.toLong() ?: 0L, s.num("poz")?.toLong() ?: 0L,
-                    s.num("cue")?.toLong() ?: 0L, s.num("temp")?.toFloat() ?: 0f, s.str("volna")?.let { izVolny(it) })
+                    s.num("cue")?.toLong() ?: 0L, s.num("temp")?.toFloat() ?: 0f, s.str("volna")?.let { izVolny(it) },
+                    s.num("bpm") ?: 0.0, s.num("dolya0") ?: 0.0)                 // 2.8.24: ритм — без пересчёта
             }
             dk.num("kross")?.let { m.deki.kross = it.toFloat().coerceIn(-1f, 1f) }
             dk.num("kanal_a")?.let { m.deki.kanalA = it.toFloat().coerceIn(0f, 1f) }
             dk.num("kanal_b")?.let { m.deki.kanalB = it.toFloat().coerceIn(0f, 1f) }
             dk.bool("uho_a")?.let { m.deki.uhoA = it }
             dk.bool("uho_b")?.let { m.deki.uhoB = it }
+        }
+        o.obj("igra")?.let { g ->                                           // 2.8.24: сведение со звуком шлема
+            g.num("gromkost")?.let { IgraMiks.gromkost = it.toFloat().coerceIn(0f, 1.5f) }
+            g.bool("avto")?.let { IgraMiks.avto = it }
+            g.num("glubina")?.let { IgraMiks.glubina = it.toFloat().coerceIn(0f, 0.9f) }
         }
         val ok = o.obj("okno")
         return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true)

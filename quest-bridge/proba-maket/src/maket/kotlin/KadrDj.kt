@@ -42,6 +42,7 @@ fun kadryDj(out: File) {
         p.znach["filtr"] = -0.45f; p.znach["eho"] = 0.3f; p.znach["nizkie"] = 0.25f; p.znach["vysokie"] = -0.4f
         p.znach["kill1"] = 1f; p.znach["shlem"] = 1f; p.znach["efir"] = 0.72f
         if (imya == "dj-pult") { p.zapisIdet = true; p.zapisSek = 754; p.zapisUroven = 0.62f; p.znach["golos"] = 1f }
+        p.muzDlit = 245f; p.muzPoz = 103f; p.muzSkorost = 1.25f                  // 2.8.24: полоска трека и скорость
         if (imya == "dj-pult") {
             p.kasanie(1, DjPult.VNIZ, p.el("pad0").r.cx, p.el("pad0").r.cy, 1000)       // пэд под пальцем
             p.navesti(p.el("sled").r.cx, p.el("sled").r.cy)                             // наведение — кайма
@@ -49,12 +50,22 @@ fun kadryDj(out: File) {
         if (imya.startsWith("dj-deki")) {
             p.stranica = DjPult.DEKI
             val volna = { sid: Int -> FloatArray(DekaZvuk.OBZOR) { i -> (0.35f + 0.4f * kotlin.math.abs(kotlin.math.sin(i * 0.11f + sid)) * (0.6f + 0.4f * kotlin.math.sin(i * 0.013f))).coerceIn(0f, 1f) } }
-            p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; dolya = 0.42f; cue = 0.18f; pozMs = 103_000; dlitMs = 245_000; gotovo = 1f; volna(0).copyInto(obzor) }
-            p.deki[1].apply { nazvanie = "Neon Highway (Kevin MacLeod)"; igraet = false; dolya = 0.05f; cue = 0.05f; pozMs = 12_000; dlitMs = 231_000; gotovo = 0.64f; volna(2).copyInto(obzor) }
+            p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; dolya = 0.42f; cue = 0.18f; pozMs = 103_000; dlitMs = 245_000; gotovo = 1f; bpm = 128f; volna(0).copyInto(obzor) }
+            p.deki[1].apply { nazvanie = "Neon Highway (Kevin MacLeod)"; igraet = false; dolya = 0.05f; cue = 0.05f; pozMs = 12_000; dlitMs = 231_000; gotovo = 0.64f; bpm = 125f; volna(2).copyInto(obzor) }
+            if (imya == "dj-deki") p.soobshchit("B под A: 128,0 BPM (темп +2,4 %), доли вместе")
+            if (imya == "dj-deki") { p.znach["igra"] = 0.8f; p.znach["igra_avto"] = 1f; p.igraMuz = 0.72f }
             p.znach["kross"] = -0.35f; p.znach["temp_a"] = 0.25f; p.znach["kanal_a"] = 0.9f; p.znach["kanal_b"] = 0.7f; p.znach["uho_b"] = 1f
             if (imya == "dj-deki-spisok") {
+                p.spisokPleylisty = listOf("vice", "pixel", "tekhno", "novye")    // 2.8.24: плейлисты — папки и метки
+                val pl = listOf(listOf("vice", "tekhno"), listOf("vice"), listOf("pixel"), listOf("tekhno", "novye"), listOf("pixel", "vice"),
+                    listOf("novye"), emptyList())
                 p.treki = listOf("Vice City Nights", "Neon Highway", "Pixel Rush", "Midnight Drive", "Arcade Hearts", "Retro Sunset",
-                    "Chrome Dreams").mapIndexed { i, t -> DjPult.Trek(i.toLong(), t, if (i < 6) "Треки Плюса" else "Записи пульта", 180_000L + i * 13_000) }
+                    "plus-miks-20261202-213005").mapIndexed { i, t ->
+                    val dl = 180_000L + i * 13_000
+                    DjPult.Trek(i.toLong(), t, if (i < 6) DjPult.PAPKA_TREKOV else "Записи пульта", dl,
+                        pometka = MuzKatalog.mmss(dl / 1000.0) + if (i < 6) " · Kevin MacLeod (CC BY 4.0)" else "",
+                        pl = pl[i], metki = pl[i].map { p.spisokPleylisty.indexOf(it) + 1 }.sorted())
+                }
                 p.spisokDlya = 1
             }
         }

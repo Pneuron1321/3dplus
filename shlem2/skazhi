@@ -10,7 +10,7 @@ OFF = '/root/.golos-off'
 STOP = '/tmp/golos.stop'        # tiho пишет сюда время; речь, начатая раньше, замолкает
 LOCK = '/tmp/golos.lock'        # очередь: говорит тот, кто держит замок
 VOICE = os.environ.get('GOLOS_VOICE', 'en-US-AvaMultilingualNeural')
-VOICE_VED = os.environ.get('GOLOS_VOICE_VED', 'de-DE-SeraphinaMultilingualNeural')   # соведущая (12.10)
+VOICE_VED = os.environ.get('GOLOS_VOICE_VED', 'en-US-AvaMultilingualNeural')   # соведущая (12.10)
 
 
 def golos_plusa():

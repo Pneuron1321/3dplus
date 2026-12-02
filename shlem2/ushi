@@ -124,8 +124,16 @@ ME = os.path.abspath(__file__)
 TIHO = ('тихо', 'замолчи', 'стоп', 'хватит')
 PAUZA_G = ('пауза',)                          # 05.11: «плюс пауза» — голос на паузу, ещё раз — дальше с того же места
 G_DERZHAT = os.environ.get('USHI_G_DERZHAT', '/tmp/golos.derzhat')
-TEMP = ('темп', 'пропусти', 'следующий')       # 03.11: «плюс темп» — этот ответ пропустить, дальше следующий
+# 01.12: «следующий» — следующий трек музыки; и когда фраза пришла со словом «плюс» (дослух), и повторённая
+SLED_RE = re.compile(r'(?:(?:плюс[\s,.!?—-]*)*следующий(?:\s+трек)?[\s,.!?—-]*)+')
+TEMP = ('темп', 'пропусти')       # 03.11: «плюс темп» — этот ответ пропустить, дальше следующий
 G_PROPUSK = os.environ.get('USHI_G_PROPUSK', '/tmp/golos.propusk')
+TEMP += ('мимо',)                 # 02.12 (мост 2.8.24): «плюс мимо» — то же; «темп» Vosk путает с «тем»
+# 02.12 (Александр: «команды „плюс тихо“, когда я говорю по „плюс плюс“, не воспринимаются»): «плюс тихо / мимо / темп»
+# посреди фразы. Мост 2.8.24+ («vo_fraze» в /status) делает их сам, пока он говорит, — здесь вырезаем из текста Плюсу;
+# со старым мостом — делаем здесь, в конце фразы.
+VO_FRAZE = re.compile(r'(?:^|(?<=[\s,.!?…—-]))плюс[\s,.!?…—-]+(тихо|замолчи|хватит|мимо|темп|тем|пропусти)\b[\s,.!?…—-]*',
+                      re.I)
 
 
 def pauza_golosa():
@@ -139,6 +147,26 @@ def pauza_golosa():
             print(time.strftime('%H:%M:%S'), 'пауза голоса', flush=True)
     except OSError:
         pass
+
+
+def komandy_vo_fraze(t):
+    """«Плюс тихо / мимо» посреди фразы: вырезать (со старым мостом — и выполнить). Ответ — фраза Плюсу ('' — нечего слать)."""
+    naideno = [m.group(1).lower() for m in VO_FRAZE.finditer(t)]
+    if not naideno:
+        return t
+    ost = re.sub(r'\s{2,}', ' ', VO_FRAZE.sub(' ', t)).strip(' ,.!?…—-')
+    tiho_ = any(x in ('тихо', 'замолчи', 'хватит') for x in naideno)
+    mimo = any(x in ('мимо', 'темп', 'тем', 'пропусти') for x in naideno)
+    if not most_umeet('vo_fraze'):
+        if tiho_:
+            subprocess.run(['tiho'])
+        if mimo:
+            propustit()
+    print(time.strftime('%H:%M:%S'), 'посреди фразы: %s' % ', '.join('плюс ' + x for x in naideno), flush=True)
+    if not re.search(r'\w{2,}', ost):
+        return ''
+    return ost + ' (посреди фразы было «плюс %s» — голос уже %s)' % ('тихо' if tiho_ else 'мимо',
+                                                                     'замолчал' if tiho_ else 'пропустил тот ответ')
 
 
 def propustit():
@@ -1131,6 +1159,8 @@ def klip_gotov(t):
     if d.get('sinhron'):                     # 2.7.9: оба на одно время
         tekst += ' Оба с одной секунды, расхождение %d миллисекунд.' % int(d.get('rashozhdenie_ms') or 0)
     print(time.strftime('%H:%M:%S'), 'клип клип клип:', t[:300], flush=True)
+    if os.path.exists('/root/.klip-tiho') and (d.get('efir') or {}).get('ok'):
+        return                               # 29.11: тихие клипы — об удаче молчим
     try:
         os.makedirs(G_Q, exist_ok=True)
         put = os.path.join(G_Q, '%d.uho' % time.time_ns())
@@ -1538,6 +1568,10 @@ def handle(e, sluh):
                 return
         elif not t and not chek:
             say('Не расслышал.')
+    if kind == 'text' and t and VO_FRAZE.search(t):
+        t = komandy_vo_fraze(t)          # 02.12: «плюс тихо / мимо» посреди фразы
+        if not t:
+            return
     print(time.strftime('%H:%M:%S'), kind, t, flush=True)
     if kind in ('text', 'chek') and t and os.path.exists(TITR_KOMANDY):
         titr_ya(t)                      # субтитр эфира: что сказал Александр Плюсу (только если включено)
@@ -1546,6 +1580,8 @@ def handle(e, sluh):
         chek_plus(t, VYZOV_MS[0], e['id'])
     elif kind == 'text' and low in TIHO:
         subprocess.run(['tiho'])
+    elif kind == 'text' and SLED_RE.fullmatch(low):
+        subprocess.run(['muzyka', 'sleduyushchiy'])
     elif kind == 'text' and low in TEMP:
         propustit()
     elif kind == 'text' and OTVET_CHAT.match(t.strip()) and otvet_chatu(t):

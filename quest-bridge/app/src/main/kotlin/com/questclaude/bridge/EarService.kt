@@ -272,6 +272,7 @@ class EarService : Service() {
                 Hub.ear.zapomnit(g.text, g.confs, fraza = true)
                 klipIzItoga(triggers, g.lang, slovaIz(g))?.let { zapustitKlip(it, "фраза") }   // 2.8.19
                 triggers.povtor(g.lang, slovaIz(g), SNIMOK)?.let { zapustitSnimok() }          // 2.8.20
+                triggers.voFraze(g.lang, slovaIz(g))?.let { komandaVoFraze(it) }               // 2.8.24
                 val (c, st) = grammarPart(g)
                 if (c != null && cmdNow == null) cmdNow = c
                 if (st) stopPending = true
@@ -493,6 +494,7 @@ class EarService : Service() {
                         // 2.8.19: «кс-кс-кс» / «клип клип» посреди фразы после «плюс плюс» — клип, фраза идёт дальше
                         klipIzItoga(triggers, e.lang, wordsOf(json, "result"))?.let { zapustitKlip(it, "фраза") }
                         triggers.povtor(e.lang, wordsOf(json, "result"), SNIMOK)?.let { zapustitSnimok() }   // 2.8.20
+                        triggers.voFraze(e.lang, wordsOf(json, "result"))?.let { komandaVoFraze(it) }        // 2.8.24
                         val (c, st) = grammarPart(g)
                         if (c != null && cmd == null) cmd = c
                         st
@@ -692,6 +694,24 @@ class EarService : Service() {
 
     /** Свой сигнал через AudioTrack: системный ToneGenerator на Quest не звучал. */
     /** 2.8.19: в итоге грамматики — клип? «кс-кс-кс» (Triggers.seriya) и «клип клип» (Triggers.povtor), как велит KlipSlovo. */
+    @Volatile private var voFrazeMs = 0L
+
+    /**
+     * 2.8.24: «плюс тихо» / «плюс мимо» посреди фразы после «плюс плюс» — сразу, пока он ещё говорит (раньше — только
+     * отдельной командой). Фраза пишется дальше; уши Termux вырежут эти слова из текста Плюсу (в /status — «vo_fraze»).
+     */
+    private fun komandaVoFraze(h: Triggers.Hit) {
+        if (Hub.gostiZvuchat) return
+        val now = SystemClock.uptimeMillis()
+        if (now - voFrazeMs < 1500) return                  // одна команда — один раз (грамматика могла дать её дважды)
+        voFrazeMs = now
+        if (h.action == "tiho") Hub.say?.stop()
+        beep(Signal.Kind.TIHO)
+        Hub.ear.post(h.action, "fraza")
+        status = if (h.action == "tiho") "Уши: «плюс тихо» посреди фразы — тихо." else "Уши: «плюс мимо» посреди фразы — ответ пропущен."
+        Pamyat.zapis("посреди фразы: ${h.action}")
+    }
+
     private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? =
         (if (KlipSlovo.ks()) t.seriya(lang, words) else null) ?: (if (KlipSlovo.klip()) t.povtor(lang, words, "klip") else null)
 

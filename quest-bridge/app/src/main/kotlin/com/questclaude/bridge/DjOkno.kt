@@ -1,10 +1,8 @@
 package com.questclaude.bridge
 
 import android.app.Activity
-import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
-import android.provider.MediaStore
 import android.graphics.Canvas
 import android.graphics.Typeface
 import android.media.AudioAttributes
@@ -54,7 +52,6 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     private val zvuki = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()).build()   // в эфир — сами, PCM (как оповещения)
-    private val padId = IntArray(DjPult.PADY.size) { -1 }
     private var tikId = -1
     @Volatile private var zhivo = false
     private var poslSost = 0L
@@ -69,7 +66,6 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     init {
         isFocusable = true
         Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f }   // 2.8.23: как закрыли
-        DjPult.PADY.forEachIndexed { i, put -> try { ctx.assets.openFd(put).use { padId[i] = zvuki.load(it, 1) } } catch (e: Exception) { } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
     }
@@ -142,11 +138,16 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             z.obzor.copyInto(v.obzor)
             val s = if (n == 0) "a" else "b"
             pult.izMosta("temp_$s", z.temp / 0.08f)
+            v.bpm = if (z.bpm > 0) (z.bpm * (1 + z.temp)).toFloat() else 0f
             pult.izMosta("kanal_$s", if (n == 0) dk.kanalA else dk.kanalB)
             pult.izMosta("uho_$s", if ((if (n == 0) dk.uhoA else dk.uhoB)) 1f else 0f)
         }
         pult.izMosta("kross", dk.kross)
+        pult.izMosta("igra", IgraMiks.gromkost); pult.izMosta("igra_avto", if (IgraMiks.avto) 1f else 0f)
+        pult.igraMuz = IgraMiks.muzG()
         studiyaSverit(fon)                                               // 2.8.22: студия
+        val mp = fon.muzPoz()                                            // 2.8.24: полоска трека, скорость
+        pult.muzPoz = mp?.first?.toFloat() ?: -1f; pult.muzDlit = mp?.second?.toFloat() ?: 0f; pult.muzSkorost = fon.muzSk.toFloat()
         Hub.djZapis?.let { z ->                                          // запись
             pult.zapisIdet = z.idet; pult.zapisSek = z.sek; pult.zapisUroven = z.uroven
             pult.zapisSohranenMs = z.sohranenMs; pult.zapisOshibka = z.oshibka
@@ -218,16 +219,19 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     override fun gromkost(id: String, v: Float, konec: Boolean) {
         val f = Hub.fon ?: return
+        if (id == "igra") { IgraMiks.gromkost = v; if (konec) f.djSohranit(); return }   // 2.8.24: игра в эфире
         if (konec) f.gromkost(mapOf(id to (v * 100).toString()))      // и в файл
         else if (id == "shlem") f.miks.gromShlem = v else f.miks.gromEfir = v
     }
 
+    /**
+     * 2.8.24: пэд звучит через FonMiks (как музыка и деки) — шлем, эфир и запись разом. Раньше — SoundPool окна (на
+     * шлеме Александра молчал) и отдельные копии в эфир и запись.
+     */
     override fun pad(n: Int) {
-        if (padId.getOrElse(n) { -1 } > 0) zvuki.play(padId[n], 1f, 1f, 1, 0, 1f)
-        val v = Hub.vstavkaZvuki                                         // эфир идёт — и в его звук
-        val z = Hub.djZapis?.takeIf { it.idet }                          // пишем — и в запись
-        if (v == null && z == null) return
-        thread(isDaemon = true) { Opoveshchenie.pcm(context, DjPult.PADY[n])?.let { v?.dobavit(it); z?.pad(it) } }
+        val f = Hub.fon ?: return
+        val put = DjPult.PADY.getOrNull(n) ?: return
+        thread(isDaemon = true) { Opoveshchenie.pcm(context, put)?.let { f.miks.pady.igrat(it); f.budit() } }
     }
 
     override fun derzhat(id: String, da: Boolean) {
@@ -258,17 +262,12 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val dk = f.miks.deki
         val d = dk.deka(n)
         when (k) {
-            "pusk" -> if (d.nuzhnaZagruzka()) {                                 // 2.8.23: звук выгружен — загрузить и играть с места
-                DekaZagruzka.zagruzit(context, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, d.id), d.nazvanie,
-                    d.id, d, poz0 = d.poz, cue0 = d.cue, igrat = true)
-                f.budit()
-                if (pult.igraet) f.pult.komanda("stop")
-            } else {
-                d.pusk()
-                if (d.igraet) {
-                    f.budit()
-                    if (pult.igraet) f.pult.komanda("stop")                     // деки заиграли — фон (muzyka) на паузу
-                }
+            "pusk" -> f.dekaPusk(n)                                             // 2.8.24: общее с Плюсом (/deki)
+            "svesti" -> pult.soobshchit(dk.svesti(n).tekst)                     // 2.8.24: темп и доля — под другую деку
+            "perehod" -> {                                                     // 2.8.24: кроссфейдер сам, 8 с
+                val s = dk.perehod(n, 8f)
+                pult.soobshchit(s.tekst)
+                if (s.ok) { f.budit(); if (pult.igraet) f.pult.komanda("stop") }
             }
             "cue" -> d.cueNazhat()
             "uho" -> if (n == 0) dk.uhoA = v > 0.5f else dk.uhoB = v > 0.5f
@@ -278,7 +277,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         }
     }
 
-    override fun kross(v: Float) { Hub.fon?.miks?.deki?.kross = v }
+    override fun kross(v: Float) { Hub.fon?.miks?.deki?.krossRukoj(v) }
+
+    override fun igraAvto(da: Boolean) { IgraMiks.avto = da; Hub.fon?.djSohranit() }
 
     // ---- 2.8.22 студия ----
     private fun studiyaSverit(fon: Fon) {
@@ -361,21 +362,16 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     /** Треки для дек: «Музыка/Plus-treki» (команда шлема deki sinhron) и записи пульта «Музыка/Plus». */
     fun trekiObnovit() {
         thread(name = "dj-treki", isDaemon = true) {
-            val out = ArrayList<DjPult.Trek>()
-            try {
-                context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID,
-                    MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Audio.AudioColumns.DURATION),
-                    "(${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?) AND ${MediaStore.MediaColumns.IS_PENDING}=0",
-                    arrayOf(PAPKA_TREKOV + "/", DjZapis.PAPKA + "/"), "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE")?.use { c ->
-                    while (c.moveToNext()) {
-                        val imya = (c.getString(1) ?: continue).substringBeforeLast('.')
-                        val papka = if ((c.getString(2) ?: "").startsWith(PAPKA_TREKOV)) "Треки Плюса" else "Записи пульта"
-                        out += DjPult.Trek(c.getLong(0), imya, papka, c.getLong(3))
-                    }
-                }
-            } catch (e: Exception) { }
+            val kat = Hub.fon?.katalog
+            val out = (DekaTreki.spisok(context) ?: emptyList()).map { t ->
+                val kt = kat?.trek(t.imya)                                       // 2.8.24: плейлисты-метки и автор из каталога muzyka
+                DjPult.Trek(t.id, t.imya, t.papka, t.dlitMs,
+                    pometka = listOfNotNull(MuzKatalog.mmss(t.dlitMs / 1000.0), kt?.avtor?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    pl = kt?.pl ?: emptyList(), metki = kat?.nomera(t.imya) ?: emptyList())
+            }
             val razr = context.checkSelfPermission(RAZRESHENIE) == PackageManager.PERMISSION_GRANTED
             post {
+                pult.spisokPleylisty = kat?.pleylisty ?: emptyList()
                 pult.treki = out
                 pult.spisokPusto = if (!razr) "Разреши мосту «Музыку» (окно разрешения) — и треки появятся."
                     else "Треков нет. Скажи Плюсу: «залей треки на деки» (deki sinhron)."
@@ -396,19 +392,19 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             return
         }
         val d = Hub.fon?.miks?.deki?.deka(n) ?: return
-        DekaZagruzka.zagruzit(context, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, t.id), t.nazvanie, t.id, d)
+        DekaZagruzka.zagruzit(context, DekaTreki.uri(t.id), t.nazvanie, t.id, d)
     }
 
     companion object {
-        /** Где треки для дек (кладёт `deki sinhron` из /root/muzyka) и разрешение их читать (файлы Termux — чужие). */
-        const val PAPKA_TREKOV = "Music/Plus-treki"
-        val RAZRESHENIE: String = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
-            else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        val RAZRESHENIE: String get() = DekaTreki.RAZRESHENIE
         const val RAZRESHENIE_KOD = 21
         /** 2.8.23: окно закрыто минуту, деки стоят — звук дек из памяти (одна отложенная проверка, без своего потока). */
         const val VYGRUZIT_CHEREZ_MS = 60_000L
         private val OTLOZHENO = android.os.Handler(android.os.Looper.getMainLooper())
         private val VYGRUZIT = Runnable { Hub.fon?.dekiVygruzitEsliProstoj() }
+
+        /** 2.8.24: деки тронул Плюс (/deki) при закрытом окне — та же отложенная выгрузка: постоят минуту — звук из памяти. */
+        fun vygruzitPozzhe() { OTLOZHENO.removeCallbacks(VYGRUZIT); OTLOZHENO.postDelayed(VYGRUZIT, VYGRUZIT_CHEREZ_MS) }
 
         /** Щелчок клавиши: 12 мс, 2,4 кГц с быстрым спадом (WAV 48 кГц моно, раз на установку). */
         fun tikFayl(ctx: Context): File {

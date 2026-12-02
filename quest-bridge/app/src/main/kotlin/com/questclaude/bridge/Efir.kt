@@ -487,7 +487,11 @@ class Efir(
                 got = buf.size
             }
             val fr = got / 2
-            if (r != null) igraVRech(buf, fr)                // звук игры — в субтитры (если демон слушает)
+            if (r != null) {
+                igraVRech(buf, fr)                           // звук игры — в субтитры (если демон слушает)
+                IgraMiks.izmerit(buf, fr)                    // 2.8.24: сколько игры — музыке «уступать» (АВТО)
+                IgraMiks.primenit(buf, 2 * fr)               // громкость ИГРА в эфире
+            }
             fonLenta.mix(buf, fr)                            // музыка — после субтитров игры; гостям — вместе с игрой
             vstavkaZvuki.mix(buf, fr)                        // 2.8.8: фоловер, донат, звуки чата — как музыка, гостям тоже
             val m = Hub.mikser

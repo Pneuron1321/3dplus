@@ -347,7 +347,7 @@ class Studiya(val zvuki: StudiyaZvuki, proekt: StudiyaProekt = StudiyaProekt()) 
 
     companion object {
         const val BLOK = FonMiks.BLOK
-        const val VERSIYA = "2.8.23"
+        const val VERSIYA = "2.8.24"
         /** Перед шиной: 8 каналов вместе не должны сразу упираться в лимитер. */
         const val PRED = 0.72f
         private const val HVOST_BLOKOV = 120           // ~2,5 с тишины после звука — поток музыки можно гасить

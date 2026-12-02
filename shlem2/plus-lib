@@ -1392,13 +1392,20 @@ def dj_skazat(d):
     if p.get('tishe'):
         ch.append('«тише» держат')
     g = d.get('gromkost') or {}
-    return 'Пульт: %s. Музыка: шлем %s%%, эфир %s%%.' % (', '.join(ch), g.get('shlem', '?'), g.get('efir', '?'))
+    t = 'Пульт: %s. Музыка: шлем %s%%, эфир %s%%.' % (', '.join(ch), g.get('shlem', '?'), g.get('efir', '?'))
+    i = d.get('igra')
+    if i:                                    # мост 2.8.24: сведение со звуком шлема
+        t += ' Игра в эфире %s%%; АВТО %s%s.' % (i.get('gromkost', '?'), ('вкл, уступает до %s%%' % i.get('glubina', '?')) if i.get('avto') else 'выкл',
+                                                 (', сейчас музыка %s%%' % i.get('muzyka')) if i.get('avto') and i.get('slyshno') else
+                                                 (' (игру слышно только в эфире)' if i.get('avto') else ''))
+    return t
 
 
 def dj(a):
     """dj — ручки DJ-пульта сейчас; dj filtr -0.5 (−1 — срез высоких … 1 — срез низких, 0 — без фильтра);
     dj nizkie|srednie|vysokie -1…1 (−1 — убрать, 0 — как есть, 1 — +6 дБ); dj eho 0…1; dj ubrat nizkie vkl|vykl;
-    dj tishe vkl|vykl; dj sbros. Окно пульта — «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА» приложения 2."""
+    dj tishe vkl|vykl; dj sbros; dj igra 80 (игра в эфире, %); dj igra avto vkl|vykl (музыка уступает громкой игре);
+    dj igra glubina 50 (насколько уступает, %). Окно пульта — «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА» приложения 2."""
     U = os.environ.get('KLIPY_URL') or APP
     q = ''
     if a and a[0] == 'zapis':
@@ -1413,6 +1420,18 @@ def dj(a):
             q = '?tishe=' + ('1' if v == 'vkl' else '0')
         elif c == 'sbros':
             q = '?sbros=1'
+        elif c == 'igra':                                     # мост 2.8.24: сведение со звуком шлема
+            w = [x.replace(',', '.').rstrip('%') for x in a[1:]]
+            if not w:
+                q = ''
+            elif re.fullmatch(r'\d+(\.\d+)?', w[0]):
+                q = '?igra=' + w[0]
+            elif w[0] == 'avto' and len(w) > 1 and w[1] in ('vkl', 'vykl'):
+                q = '?igra_avto=' + ('1' if w[1] == 'vkl' else '0')
+            elif w[0] == 'glubina' and len(w) > 1 and re.fullmatch(r'\d+(\.\d+)?', w[1]):
+                q = '?igra_glubina=' + w[1]
+            else:
+                return 1, ['dj igra 80 | dj igra avto vkl|vykl | dj igra glubina 50'], None
         else:
             return 1, [dj.__doc__.replace('\n    ', ' ')], None
     r = zapros(U, '/dj' + q, 5)

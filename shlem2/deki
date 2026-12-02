@@ -8,19 +8,48 @@
 Треки, собранные студией моста (plus-studiya-….m4a, 2.8.22), лежат там же — их deki не трогает. Треки с лицензией
 ND (без переделок, avtory.json) на деки не кладутся: смешивать — это переделка; в фоне эфира (muzyka) их играть можно.
 
-  deki              — сколько треков в /root/muzyka и сколько уже на деках
-  deki sinhron      — залить (после новых треков — снова)
+Плюс сам ставит и играет (мост 2.8.24, Александр 02.12: «ты поставь, не я — на деку Б»). ТРЕК — часть названия
+или «posledniy» (только что записанный: запись пульта или петля студии; «posledniy 2» — предпоследний).
+Дека — a или b (а/б/в — тоже). Окно пульта открывать не нужно: оно, когда откроешь, покажет то же.
+
+  deki                      — сколько треков в /root/muzyka и на деках + что стоит на деках
+  deki sinhron              — залить (после новых треков — снова)
+  deki spisok [СЛОВА]       — треки дек (с моста)
+  deki zapisi               — свежие записи (пульт, студия), новые первыми
+  deki postav a|b ТРЕК      — поставить трек на деку (не играя)
+  deki igraj a|b [ТРЕК]     — играть (с треком — поставить и сразу играть); фоновая музыка встанет на паузу
+  deki stop [a|b]           — стоп (без буквы — обе)
+  deki cue a|b              — как кнопка CUE
+  deki mesto a|b 1:35|95    — место в треке
+  deki temp a|b +2          — темп, −8…+8 %
+  deki kanal a|b 80         — громкость канала, %
+  deki uho a|b vkl|vykl     — деку только в ухо (не в эфир)
+  deki kross a|b|0|-0.5     — кроссфейдер: к A, к B, середина, число −1…1
+  deki svesti a|b           — СВЕСТИ: темп и доли деки — под другую (мост сам знает BPM трека; ±8 %)
+  deki dolya a|b 0.5        — подвинуть деку на полдоли (−0.5 — назад), если после «свести» удары вразнобой
+  deki perehod a|b [СЕК]    — плавный переход на деку (по умолчанию 8 с): сводит, играет её, мост сам ведёт
+                              кроссфейдер, потом другую — стоп («--ostavit» — пусть играет)
 """
 import json
 import os
 import re
 import shutil
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 IZ = os.environ.get('DEKI_IZ', '/root/muzyka')
 V = os.environ.get('DEKI_V', '/sdcard/Music/Plus-treki')
 EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
 SVOI = 'plus-studiya-'          # собрала студия моста — не из /root/muzyka, не убирать
+MIKS = 'plus-miks-'             # записи пульта: деки и так видят «Музыка/Plus» — сюда не копируем
+MOST = os.environ.get('DEKI_MOST', 'http://localhost:8766')
+ZAPISI = [(os.environ.get('DEKI_ZAPISI_PULT', '/sdcard/Music/Plus'), MIKS, 'пульт'),
+          (V, SVOI, 'студия')]
+POSLEDNIY = re.compile(r'^(posledn\w*|svezh\w*|zapis\w*|последн\w*|свеж\w*|запис\w*|только что|tolko chto)(?:\s+(\d+))?$')
+PREDPOSL = re.compile(r'^(predposledn\w*|предпоследн\w*)$')
 
 
 def treki(papka):
@@ -50,7 +79,7 @@ def sinhron():
         return 1, 'В %s треков нет — сначала «найди новые треки» (treki).' % IZ
     bez = nd(IZ)
     nd_n = len([f for f in iz if os.path.splitext(f)[0] in bez])
-    iz = {f: st for f, st in iz.items() if os.path.splitext(f)[0] not in bez}
+    iz = {f: st for f, st in iz.items() if os.path.splitext(f)[0] not in bez and not f.startswith(MIKS)}
     try:
         os.makedirs(V, exist_ok=True)
         proba = os.path.join(V, '.proba')
@@ -91,11 +120,237 @@ def status():
     return 0, 'На деках %d треков, в %s — %d%s.' % (len(v), IZ, len(iz), ('; не залито %d — deki sinhron' % len(ne)) if ne else '')
 
 
+# ---------- 2.8.24: Плюс управляет деками (мост /deki) ----------
+
+def most(**q):
+    """Запрос к мосту: ответ (dict); не ответил или старый мост — {'ok': False, 'oshibka': …}."""
+    url = MOST + '/deki' + ('?' + urllib.parse.urlencode(q) if q else '')
+    try:
+        with urllib.request.urlopen(url, timeout=8) as r:
+            return json.loads(r.read().decode('utf-8') or '{}')
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {'ok': False, 'oshibka': 'мост старый — деками Плюс управляет с моста 2.8.24'}
+        return {'ok': False, 'oshibka': 'мост ответил %d' % e.code}
+    except (OSError, ValueError) as e:
+        return {'ok': False, 'oshibka': 'мост не отвечает (%s)' % (getattr(e, 'reason', None) or e)}
+
+
+def bukva(s):
+    """a/b по слову (распознавание путает «б» и «в»); None — не дека."""
+    s = (s or '').strip().lower()
+    return {'a': 'a', 'а': 'a', '1': 'a', 'b': 'b', 'б': 'b', 'в': 'b', 'бэ': 'b', 'би': 'b', '2': 'b'}.get(s)
+
+
+def mmss(ms):
+    s = max(0, int(ms or 0) // 1000)
+    return '%d:%02d' % (s // 60, s % 60)
+
+
+def zapisi():
+    """Записи — пульт (plus-miks-…) и петли студии (plus-studiya-…), свежие первыми: [(время, путь, откуда)]."""
+    out = []
+    for papka, nach, otk in ZAPISI:
+        try:
+            for f in os.listdir(papka):
+                if f.startswith(nach) and f.lower().endswith(EXT):
+                    p = os.path.join(papka, f)
+                    out.append((os.path.getmtime(p), p, otk))
+        except OSError:
+            pass
+    return sorted(out, reverse=True)
+
+
+def posledniy_nomer(s):
+    """«posledniy» / «последний» / «свежий» / «запись» [N] → N; «предпоследний» → 2; иначе None."""
+    s = (s or '').strip().lower()
+    if PREDPOSL.match(s):
+        return 2
+    m = POSLEDNIY.match(s)
+    return int(m.group(2) or 1) if m else None
+
+
+def trek_iz_slov(slova):
+    """Слова Плюса → имя для моста; «последний» — имя свежей записи. Ответ: (имя, None) или (None, почему)."""
+    n = posledniy_nomer(slova)
+    if n is None:
+        return slova, None
+    z = zapisi()
+    if len(z) < n:
+        return None, ('Записей нет' if not z else 'Записей только %d' % len(z)) + \
+            ' (пульт — «Музыка/Plus», студия — «Музыка/Plus-treki»).'
+    return os.path.splitext(os.path.basename(z[n - 1][1]))[0], None
+
+
+def kogda(t):
+    m = int(max(0, time.time() - t) // 60)
+    return 'только что' if m < 1 else ('%d мин назад' % m if m < 60 else ('%d ч назад' % (m // 60) if m < 1440 else time.strftime('%d.%m %H:%M', time.localtime(t))))
+
+
+def opis_deki(k, d):
+    if not d.get('trek'):
+        return '%s: пусто' % k.upper()
+    if d.get('oshibka'):
+        return '%s: «%s» — не загрузилась (%s)' % (k.upper(), d['trek'], d['oshibka'])
+    sost = 'играет' if d.get('igraet') else 'стоит'
+    z = d.get('zagruzheno', 100)
+    dop = []
+    if not d.get('gotov') and not d.get('vygruzhen') and z < 100:
+        dop.append('загружено %d %%' % z)
+    t = float(d.get('temp') or 0) * 100
+    if abs(t) >= 0.05:
+        dop.append('темп %+.1f %%' % t)
+    bpm = float(d.get('bpm') or 0)
+    if bpm > 0:
+        dop.append('%.1f BPM' % (bpm * (1 + t / 100)))
+    kan = float(d.get('kanal', 1))
+    if kan < 0.995:
+        dop.append('громкость %d %%' % round(kan * 100))
+    if d.get('uho'):
+        dop.append('только в ухо')
+    return '%s: «%s» %s %s / %s%s' % (k.upper(), d['trek'], sost, mmss(d.get('poz_ms')), mmss(d.get('dlit_ms')),
+                                       (', ' + ', '.join(dop)) if dop else '')
+
+
+def opis(r):
+    dk = r.get('deki') or {}
+    kr = float(dk.get('kross') or 0)
+    kr_s = 'середина' if abs(kr) < 0.05 else ('к A' if kr <= -0.95 else ('к B' if kr >= 0.95 else '%+.2f' % kr))
+    return '%s; %s; кроссфейдер %s.' % (opis_deki('a', dk.get('a') or {}), opis_deki('b', dk.get('b') or {}), kr_s)
+
+
+def postavit(k, slova, igraj):
+    imya, pochemu = trek_iz_slov(slova)
+    if pochemu:
+        return 1, pochemu
+    r = most(deka=k, trek=imya, igraj='1' if igraj else '0')
+    if not r.get('ok') and r.get('est') is not None:
+        f = [x for x in treki(IZ) if os.path.splitext(x)[0].lower() == imya.lower() or imya.lower() in x.lower()]
+        if f and not os.path.exists(os.path.join(V, f[0])):          # есть в /root/muzyka, на деки не залит — зальём и ещё раз
+            sinhron()
+            for _ in range(10):
+                time.sleep(1.5)
+                r = most(deka=k, trek=imya, igraj='1' if igraj else '0')
+                if r.get('ok') or r.get('est') is None:
+                    break
+    if not r.get('ok'):
+        t = r.get('oshibka') or 'не вышло'
+        if r.get('podhodyat'):
+            t += ': ' + ', '.join(r['podhodyat'])
+        elif r.get('est') is not None:
+            t += '. Есть: ' + (', '.join(r['est'][:8]) or 'ничего — deki sinhron')
+        return 1, t + '.'
+    bylo = (' (вместо «%s», она играла)' % r['bylo']) if r.get('bylo') else ''
+    return 0, 'На деке %s — «%s»%s%s. %s' % (k.upper(), r.get('postavil'), bylo, ', играет' if igraj else ', стоит (deki igraj %s)' % k,
+                                            '' if r.get('okno') else 'Окно пульта закрыто — звук всё равно идёт.')
+
+
+def perehod(k, sek, ostavit):
+    """Мост сам: сводит доли (если ритм найден), играет деку, ведёт кроссфейдер, другую — стоп. Ждём конца."""
+    r = most(perehod=k, sek='%g' % sek, **({'ostavit': '1'} if ostavit else {}))
+    if not r.get('ok'):
+        return 1, r.get('oshibka', 'мост молчит') + '.'
+    p = r.get('perehod') or {}
+    if not p.get('ok'):
+        return 1, 'Перехода нет: %s.' % p.get('tekst', '')
+    konec = time.time() + sek + 3
+    while time.time() < konec:
+        time.sleep(min(1.0, max(0.2, sek / 10)))
+        r = most()
+        if r.get('ok') and not (r.get('deki') or {}).get('perehod'):
+            break
+    t = p.get('tekst') or 'переход'
+    return 0, t[:1].upper() + t[1:] + '. ' + (opis(r) if r.get('ok') else '')
+
+
+def upravlenie(a):
+    cmd = a[0]
+    if cmd in ('spisok', 'treki'):
+        r = most(spisok=' '.join(a[1:]) or '1')
+        if not r.get('ok'):
+            return 1, r.get('oshibka', '') + '.'
+        t = r.get('treki') or []
+        return 0, ('Треков на деках %d%s: ' % (r.get('vsego', 0), (', подходят %d' % len(t)) if len(a) > 1 else '')) + \
+            (', '.join('%s (%d:%02d)' % (x['imya'], x['dlit_s'] // 60, x['dlit_s'] % 60) for x in t[:40]) or 'нет') + '.'
+    if cmd in ('zapisi', 'svezhie'):
+        z = zapisi()
+        if not z:
+            return 0, 'Записей нет (пульт — «Музыка/Plus», студия — «Музыка/Plus-treki»).'
+        return 0, 'Свежие записи: ' + '; '.join('%d) %s — %s, %s' % (i + 1, os.path.splitext(os.path.basename(p))[0], otk, kogda(t))
+                                                 for i, (t, p, otk) in enumerate(z[:6])) + '.'
+    if cmd == 'status':
+        r = most()
+        return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+    if cmd == 'stop' and len(a) == 1:
+        most(deka='a', igraj='0')
+        r = most(deka='b', igraj='0')
+        return (0, 'Обе деки — стоп. ' + opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+    if cmd == 'kross':
+        v = a[1] if len(a) > 1 else ''
+        x = {'a': '-1', 'b': '1'}.get(bukva(v) or '', v.replace(',', '.'))
+        try:
+            float(x)
+        except ValueError:
+            return 1, 'deki kross a|b|0|-0.5'
+        r = most(kross=x)
+        return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+    k = bukva(a[1]) if len(a) > 1 else None
+    if k is None:
+        return 1, 'Какая дека — a или b? (deki %s a|b …)' % cmd
+    ost = ' '.join(x for x in a[2:] if not x.startswith('--')).strip()
+    if cmd in ('postav', 'postavit', 'zagruzit'):
+        if not ost:
+            return 1, 'Какой трек? (deki postav %s ТРЕК или posledniy)' % k
+        return postavit(k, ost, False)
+    if cmd in ('igraj', 'igrat', 'pusk', 'play'):
+        if ost:
+            return postavit(k, ost, True)
+        r = most(deka=k, igraj='1')
+    elif cmd in ('stop', 'pauza'):
+        r = most(deka=k, igraj='0')
+    elif cmd == 'cue':
+        r = most(deka=k, cue='1')
+    elif cmd in ('mesto', 'poz'):
+        r = most(deka=k, sek=ost)
+    elif cmd == 'temp':
+        r = most(deka=k, temp=ost.replace(',', '.').replace('%', '').strip() or '0')
+    elif cmd in ('kanal', 'gromkost'):
+        r = most(deka=k, kanal=ost.replace('%', '').strip() or '100')
+    elif cmd == 'uho':
+        r = most(deka=k, uho='1' if ost in ('vkl', 'da', '1', 'on') else '0')
+    elif cmd in ('svesti', 'sync'):
+        r = most(deka=k, svesti='1')
+        if r.get('ok'):
+            sv = r.get('svesti') or {}
+            return (0 if sv.get('ok') else 1), ('Свёл: ' if sv.get('ok') else 'Не свёл: ') + sv.get('tekst', '') + '.'
+    elif cmd == 'dolya':
+        try:
+            x = float(ost.replace(',', '.') or '0.5')
+        except ValueError:
+            return 1, 'deki dolya %s 0.5 | -0.5' % k
+        r = most(deka=k, dolya='%g' % x)
+    elif cmd == 'perehod':
+        try:
+            sek = min(60.0, max(1.0, float(ost.replace(',', '.')))) if ost else 8.0
+        except ValueError:
+            return 1, 'deki perehod %s [секунд]' % k
+        return perehod(k, sek, '--ostavit' in a)
+    else:
+        return 1, __doc__.split('\n\n')[-1].strip()
+    return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+
+
 def glavnaya(a):
     if not a:
-        return status()
+        k, t = status()
+        r = most()
+        return k, t + ((' Сейчас: ' + opis(r)) if r.get('ok') else '')
     if a[0] in ('sinhron', 'zalit'):
         return sinhron()
+    if a[0] in ('spisok', 'treki', 'zapisi', 'svezhie', 'status', 'stop', 'kross', 'postav', 'postavit', 'zagruzit', 'igraj',
+                'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'kanal', 'gromkost', 'uho', 'perehod', 'svesti',
+                'sync', 'dolya'):
+        return upravlenie(a)
     return 1, __doc__.split('\n\n')[-1].strip()
 
 

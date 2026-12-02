@@ -149,4 +149,14 @@ class TriggersTest {
         assertNull(c.match("ru", "в ухо", listOf(1.0, 1.0)))      // вне фразы команда — не вызов
         assertEquals("[\"плюс плюс\",\"в ухо\",\"компакт\",\"ухо\",\"[unk]\"]", c.grammar("ru"))
     }
+
+    @Test fun komandaVoFraze() {                      // 2.8.24: «плюс тихо» / «плюс мимо» посреди фразы после «плюс плюс»
+        fun w(vararg x: Pair<String, Double>) = x.mapIndexed { i, (s, c) -> Triggers.Word(s, i * 0.4, i * 0.4 + 0.3, c) }
+        val c = Triggers(0.75, emptyMap())
+        assertEquals("tiho", c.voFraze("ru", w("сохраним" to 0.9, "плюс" to 0.95, "тихо" to 0.9, "кстати" to 0.8))?.action)
+        assertEquals("temp", c.voFraze("ru", w("плюс" to 0.9, "[unk]" to 1.0, "мимо" to 0.9))?.action)   // [unk] между — не мешает
+        assertNull(c.voFraze("ru", w("плюс" to 0.9, "тихо" to 0.5)))                                      // неуверенно — нет
+        assertNull(c.voFraze("ru", w("тихо" to 0.99, "плюс" to 0.9)))                                     // не по порядку — нет
+        assertNull(c.voFraze("ru", w("плюс" to 0.9, "плюс" to 0.9, "вслух" to 0.9)))
+    }
 }

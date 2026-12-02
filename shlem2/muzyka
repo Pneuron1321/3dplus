@@ -21,7 +21,18 @@
 #                             слышно 1,5× и остальное — со следующим куском. Обычный путь приложение не
 #                             трогает и быстрый не ломает. Нужен мост с fon и играющая музыка, иначе
 #                             bystro = обычная громкость
+#   muzyka poz 95 | +15 | -15 — перемотать трек: на 95-ю секунду / вперёд / назад (02.12, мост 2.8.24: и в шторке,
+#                             и в пульте — полоска трека; очередь моста сбрасывается, играет с этого места сразу)
+#   muzyka skorost 1.25 | + | - — скорость 0,5–2 (высота голоса та же — ffmpeg atempo); + / − — по ступеням
+#                             0,5 0,75 0,9 1 1,1 1,25 1,5 2; слышно сразу (с того же места)
 #   muzyka spisok           — какие треки есть
+#   muzyka zapisi           — свежие записи (пульт «Музыка/Plus», петли студии «Музыка/Plus-treki»), новые первыми
+#   muzyka ochered [N] ТРЕК — поставить в очередь N-м из следующих (1 — следующим, 3 — третьим; 02.12); без
+#                             трека — что дальше; ochered ubrat ТРЕК | ochered sbros. Заказанное играет, даже если
+#                             его нет в активном плейлисте
+#   ТРЕК «posledniy»        — только что записанный (запись пульта или петля студии; «posledniy 2» — предпоследний):
+#                             берётся в /root/muzyka (копия, автор «своё» в avtory.json). Работает в vkl, ochered и
+#                             pleylist ИМЯ dobavit [N] posledniy (N — место в плейлисте)
 #   muzyka udalit ИМЯ       — удалить трек из папки и из всех плейлистов (имя однозначно; иначе перечислит)
 #   muzyka avtor            — строка авторства (CC BY 4.0) для эфира
 #
@@ -61,6 +72,13 @@ PAUZA, DALSHE = '/tmp/golos.pauza', '/tmp/golos.dalshe'
 EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
 PERVYY = 6.0        # с звука в первом куске трека (быстрый старт после переключения)
 SEG = 30.0          # с звука в куске
+SKOROSTI = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0)   # 02.12: ступени «быстрее / медленнее»
+KATALOG_DLIT = os.environ.get('MUZYKA_KATALOG', '/root/.muzyka-dlit.json')
+OCHERED = E('MUZYKA_OCHERED', os.path.join(os.path.dirname(CFG) or '.', '.muzyka-ochered.json'))   # 02.12: что дальше
+ZAPISI = [(E('MUZYKA_ZAPISI_PULT', '/sdcard/Music/Plus'), 'plus-miks-', 'пульт'),          # 02.12: «только что записал»
+          (E('MUZYKA_ZAPISI_STUDIYA', '/sdcard/Music/Plus-treki'), 'plus-studiya-', 'студия')]
+POSLEDNIY = re.compile(r'^(posledn\w*|svezh\w*|zapis\w*|последн\w*|свеж\w*|запис\w*|только что|tolko chto)(?:\s+(\d+))?$')
+PREDPOSL = re.compile(r'^(predposledn\w*|предпоследн\w*)$')
 TISHINA = 2.5       # с тишины моста, прежде чем музыка вернётся после голоса
 UMOLCHANIE = 40     # громкость по умолчанию, %
 OPORA = -18.0       # дБ: средняя громкость трека при 100 %
@@ -147,6 +165,170 @@ def naiti(zapros):
         return chast
     slova = z.split()
     return [f for f in t if all(w in norm(imya(f)) for w in slova)]
+
+
+# ---------- 02.12: очередь «что дальше» (следующим, третьим) — файл, общий для демона и команд ----------
+
+class och_zamok:
+    def __enter__(self):
+        self.f = open(OCHERED + '.lock', 'a')
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        self.f.close()
+
+
+def och_chitat():
+    try:
+        d = json.load(open(OCHERED, encoding='utf-8'))
+        return [str(x) for x in d.get('dalshe') or []], set(str(x) for x in d.get('zakaz') or [])
+    except (OSError, ValueError, AttributeError):
+        return [], set()
+
+
+def och_pisat(dalshe, zakaz):
+    try:
+        tmp = OCHERED + '.tmp'
+        json.dump({'dalshe': dalshe, 'zakaz': sorted(z for z in zakaz if z in dalshe)}, open(tmp, 'w', encoding='utf-8'),
+                  ensure_ascii=False)
+        os.replace(tmp, OCHERED)
+    except OSError:
+        pass
+
+
+def och_chistaya(dalshe, zakaz, t):
+    """Очередь без пропавших файлов; незаказанное — только из активного плейлиста (смена плейлиста не ждёт)."""
+    vse = set(vse_treki())
+    return [x for x in dalshe if x in t or (x in zakaz and x in vse)]
+
+
+def och_sleduyushchiy(t, posle=None):
+    """Следующий трек: из очереди (заказанные — первыми по месту), иначе новый случайный круг."""
+    with och_zamok():
+        dalshe, zakaz = och_chitat()
+        dalshe = och_chistaya(dalshe, zakaz, t)
+        if not dalshe:
+            dalshe = random.sample(t, len(t))
+            if posle in dalshe and len(dalshe) > 1 and dalshe[0] == posle:
+                dalshe.append(dalshe.pop(0))
+        x = dalshe.pop(0)
+        if x not in dalshe:
+            zakaz.discard(x)
+        och_pisat(dalshe, zakaz)
+        return x
+
+
+def och_postavit(f, n):
+    """Трек f — n-м из следующих (1 — сразу после текущего). Не хватает — добираем случайными из активного плейлиста."""
+    with och_zamok():
+        dalshe, zakaz = och_chitat()
+        t = treki()
+        dalshe = [x for x in och_chistaya(dalshe, zakaz, t) if x != f]
+        if len(dalshe) < n - 1:
+            tek = (sostoyanie().get('trek') or '')
+            zapas = [x for x in random.sample(t, len(t)) if x not in dalshe and x != f and imya(x) != tek]
+            dalshe += zapas[:n - 1 - len(dalshe)]
+        n = max(1, min(n, len(dalshe) + 1))
+        dalshe.insert(n - 1, f)
+        zakaz.add(f)
+        och_pisat(dalshe, zakaz)
+        return n, dalshe
+
+
+def och_ubrat(f=None):
+    with och_zamok():
+        dalshe, zakaz = och_chitat()
+        if f is None:
+            och_pisat([], set())
+            return len(dalshe)
+        n = len([x for x in dalshe if x == f])
+        och_pisat([x for x in dalshe if x != f], zakaz - {f})
+        return n
+
+
+# ---------- 02.12: «я только что записал трек» — записи пульта и петли студии ----------
+
+def zapisi():
+    """Записи — пульт (plus-miks-…) и петли студии (plus-studiya-…), свежие первыми: [(время, путь, откуда)]."""
+    out = []
+    for papka, nach, otk in ZAPISI:
+        try:
+            for f in os.listdir(papka):
+                if f.startswith(nach) and f.lower().endswith(EXT):
+                    p = os.path.join(papka, f)
+                    out.append((os.path.getmtime(p), p, otk))
+        except OSError:
+            pass
+    return sorted(out, reverse=True)
+
+
+def posledniy_nomer(s):
+    """«posledniy» / «последний» / «свежий» / «запись» [N] → N; «предпоследний» → 2; иначе None."""
+    s = (s or '').strip().lower()
+    if PREDPOSL.match(s):
+        return 2
+    m = POSLEDNIY.match(s)
+    return int(m.group(2) or 1) if m else None
+
+
+def vzyat_zapis(n=1):
+    """n-я свежая запись → в /root/muzyka (копия; уже есть — та же), в avtory.json — «своё». Ответ: (файл, None) или (None, почему)."""
+    z = zapisi()
+    if len(z) < n:
+        return None, ('Записей нет' if not z else 'Записей только %d' % len(z)) + \
+            ' (пульт — «Музыка/Plus», студия — «Музыка/Plus-treki»).'
+    mt, p, otk = z[n - 1]
+    f = os.path.basename(p)
+    d = os.path.join(DIR, f)
+    try:
+        if not (os.path.exists(d) and os.path.getsize(d) == os.path.getsize(p)):
+            os.makedirs(DIR, exist_ok=True)
+            tmp = os.path.join(DIR, '.' + f + '.chast')
+            with open(p, 'rb') as a, open(tmp, 'wb') as b:
+                while True:
+                    k = a.read(1 << 20)
+                    if not k:
+                        break
+                    b.write(k)
+            os.utime(tmp, (mt, mt))
+            os.replace(tmp, d)
+    except OSError as e:
+        return None, 'Не скопировал запись «%s»: %s.' % (imya(f), e.strerror or e)
+    try:
+        av = json.load(open(AVTORY, encoding='utf-8'))
+    except (OSError, ValueError):
+        av = {}
+    if imya(f) not in av:
+        av[imya(f)] = '3xsks — микс с пульта (своё; треки дек — их авторы)' if otk == 'пульт' else '3xsks + Плюс — студия (своё)'
+        try:
+            tmp = AVTORY + '.tmp'
+            json.dump(av, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            os.replace(tmp, AVTORY)
+        except OSError:
+            pass
+    return f, None
+
+
+def mesto_i_slova(s):
+    """«3 ТРЕК» → (3, ТРЕК): место — первым числом (число после «posledniy» — какая по счёту запись)."""
+    a = s.split(None, 1)
+    if len(a) == 2 and a[0].isdigit():
+        return max(1, int(a[0])), a[1]
+    return None, s
+
+
+def trek_po_slovam(slova):
+    """Слова → один файл: «posledniy [N]» — свежая запись (берётся в папку), иначе naiti. Ответ: (файл, None) / (None, почему)."""
+    n = posledniy_nomer(slova)
+    if n is not None:
+        return vzyat_zapis(n)
+    m = naiti(slova)
+    if not m:
+        return None, 'Не нашла трек «%s». Есть: %s.' % (slova, ', '.join(imya(f) for f in treki()))
+    if len(m) > 1:
+        return None, 'Подходит несколько: %s. Уточни.' % ', '.join(imya(f) for f in m)
+    return m[0], None
 
 
 def cfg_chitat():
@@ -271,17 +453,31 @@ def usilenie(p):
     return round(g, 1)
 
 
-def kusok(p, start, dlit, vol, gain_db, tmpdir, vhod=0.03, seg=None):
-    """mp3-кусок [start, start+dlit) с громкостью vol %. Возвращает (путь, длина куска, дошли до конца трека)."""
-    seg = seg or SEG
+def sk_str(x):
+    """1.25 → «1.25», 1.0 → «1», 0.75 → «0.75»."""
+    return ('%.2f' % x).rstrip('0').rstrip('.')
+
+
+def filtr_kuska(d, vol_db, fi, fo, sk=1.0):
+    """Фильтры ffmpeg куска: темп (02.12, без смены высоты), громкость, лимитер, вход и выход. d — секунд трека."""
+    sk = min(2.0, max(0.5, float(sk or 1.0)))
+    d_vyh = d / sk                                         # столько секунд звука выйдет
+    tempo = '' if abs(sk - 1.0) < 1e-3 else 'atempo=%.3f,' % sk
+    return '%svolume=%.1fdB,alimiter=limit=0.89,afade=t=in:d=%.2f,afade=t=out:st=%.2f:d=%.2f' % (
+        tempo, vol_db, min(fi, d_vyh), max(0.0, d_vyh - fo), fo)
+
+
+def kusok(p, start, dlit, vol, gain_db, tmpdir, vhod=0.03, seg=None, sk=1.0):
+    """mp3-кусок [start, start+dlit) с громкостью vol % и скоростью sk. Возвращает (путь, длина куска в секундах
+    трека, дошли до конца трека)."""
+    seg = (seg or SEG) * min(2.0, max(0.5, float(sk or 1.0)))  # кусок ~30 с звука при любой скорости
     ostalos = dlit - start
     konec = ostalos <= seg + 0.5
     d = ostalos if konec else seg
     db = gain_db + (20.0 * __import__('math').log10(max(vol, 1) / 100.0))
     fi = 1.5 if start < 0.5 else vhod
     fo = 2.0 if konec else 0.03
-    af = 'volume=%.1fdB,alimiter=limit=0.89,afade=t=in:d=%.2f,afade=t=out:st=%.2f:d=%.2f' % (
-        db, fi, max(0.0, d - fo), fo)
+    af = filtr_kuska(d, db, fi, fo, sk)
     out = os.path.join(tmpdir, 'k%d.mp3' % int(time.time() * 1000))
     subprocess.run(['ffmpeg', '-v', 'error', '-ss', '%.2f' % start, '-t', '%.2f' % d, '-i', p, '-vn', '-af', af,
                     '-ac', '2', '-ar', '44100', '-b:a', '96k', '-f', 'mp3', '-y', out],
@@ -292,17 +488,17 @@ def kusok(p, start, dlit, vol, gain_db, tmpdir, vhod=0.03, seg=None):
 class Gotovit(threading.Thread):
     """Готовит кусок (ffmpeg) в отдельном потоке, чтобы главный цикл мог сразу реагировать на смену nonce."""
 
-    def __init__(self, klyuch, p, start_s, vol, tmpdir, vhod=0.03, seg=None):
+    def __init__(self, klyuch, p, start_s, vol, tmpdir, vhod=0.03, seg=None, sk=1.0):
         super().__init__(daemon=True)
         self.klyuch, self.p, self.start_s, self.vol, self.tmpdir, self.vhod = klyuch, p, start_s, vol, tmpdir, vhod
-        self.seg = seg
+        self.seg, self.sk = seg, sk
         self.res, self.err, self.done, self.otmena = None, None, threading.Event(), False
         self.start()
 
     def run(self):
         try:
             self.res = kusok(self.p, self.start_s, dlitelnost(self.p), self.vol, usilenie(self.p), self.tmpdir,
-                             self.vhod, self.seg)
+                             self.vhod, self.seg, self.sk)
         except Exception as e:
             self.err = e
         finally:
@@ -411,7 +607,6 @@ def demon_fon():
     log('демон (fon) пошёл')
     cfg = cfg_chitat()
     nonce = cfg['nonce']
-    ocher = []
 
     def vybrat(zapros=None, posle=None):
         t = treki()
@@ -421,12 +616,7 @@ def demon_fon():
                 return n[0]
         if not t:
             return None
-        ocher[:] = [x for x in ocher if x in t]                # очередь — только из активного плейлиста (смена плейлиста — не ждёт, пока доиграет старая)
-        if not ocher:
-            ocher.extend(random.sample(t, len(t)))
-            if posle in ocher and len(ocher) > 1 and ocher[0] == posle:
-                ocher.append(ocher.pop(0))
-        return ocher.pop(0)
+        return och_sleduyushchiy(t, posle)                     # 02.12: очередь в файле — «следующим», «третьим» (muzyka ochered)
 
     trek = vybrat(cfg.get('track'), None)
     poz, gotov, pokazan = 0.0, None, None
@@ -438,7 +628,44 @@ def demon_fon():
     # (N / baza > 1,5) — CLI ставит 150 и поднимает pereigrat_n; демон сбрасывает очередь и играет трек
     # с той же позиции заново, на новой громкости (первый кусок короткий). Серия движений — одна переигровка.
     PG = {'n': cfg.get('pereigrat_n', 0), 'kor': False}
+    # 02.12 перемотка и скорость (шторка, пульт, `muzyka poz|skorost`): poz_n растёт — играть с poz_cel; skorost
+    # поменялась — играть с той же слышимой секунды на новой скорости. Оба — сброс очереди моста, первый кусок короткий.
+    PK = {'n': cfg.get('poz_n', 0), 'sk': float(cfg.get('skorost', 1.0) or 1.0), 'konec': 0.0}
     fon_gromkost(100)
+
+    def slyshno(konec_pos):
+        """Какая секунда трека слышна сейчас: конец очереди минус то, что в ней осталось (с учётом скорости)."""
+        och = fon_ochered_n()
+        if och is None:
+            return None
+        return max(0.0, konec_pos - och * PK['sk'])
+
+    def pk_nado(konec_pos):
+        """Попросили перемотку или скорость — ответ: новая позиция (и скорость уже в PK), иначе None."""
+        c = cfg_chitat()
+        sk = min(2.0, max(0.5, float(c.get('skorost', 1.0) or 1.0)))
+        if c.get('poz_n', 0) != PK['n']:
+            PK['n'] = c.get('poz_n', 0)
+            tek = slyshno(konec_pos)
+            cel = c.get('poz_cel')
+            if isinstance(cel, str) and cel[:1] in '+-':                 # относительно слышимого
+                cel = (tek if tek is not None else konec_pos) + float(cel)
+            PK['sk'] = sk
+            return max(0.0, float(cel or 0.0))
+        if abs(sk - PK['sk']) > 1e-3:
+            tek = slyshno(konec_pos)
+            PK['sk'] = sk
+            return tek if tek is not None else konec_pos
+        return None
+
+    def pk_sbros(a):
+        PG['kor'] = True
+        for x in PG.get('tm', []):
+            x.cancel()
+        PG['tm'] = []
+        vyzov('/fon/stop')
+        fon_gromkost(100)
+        log('перемотка/скорость: с %.0f с, скорость %.2f' % (a, PK['sk']))
 
     def pg_est():
         return cfg_chitat().get('pereigrat_n', 0) != PG['n']
@@ -460,7 +687,7 @@ def demon_fon():
         och = fon_ochered_n()
         if och is None:
             return None
-        return max(0.0, min(konec_pos, konec_pos - och + 0.3))
+        return max(0.0, min(konec_pos, konec_pos - och * PK['sk'] + 0.3))
 
     def pg_sbros(a):
         PG['kor'] = True
@@ -476,6 +703,7 @@ def demon_fon():
             tmp = STATE + '.tmp'
             json.dump({'pid': os.getpid(), 'igraet': igraet, 'trek': imya(trek) if trek else None,
                        'poz': round(poz), 'vol': cfg['vol'], 'baza': S['baza'], 'prichina': pr,
+                       'poz_konec': round(PK['konec'], 2), 'skorost': PK['sk'], 'dlit': PK.get('dlit', 0),
                        't': time.time()}, open(tmp, 'w'))
             os.replace(tmp, STATE)
         except OSError:
@@ -522,6 +750,14 @@ def demon_fon():
                 trek = vybrat(None, trek)
                 poz, gotov = 0.0, None
                 continue
+            if cfg.get('peremotka') is not None:       # muzyka peremotat N — на N % трека
+                dolya = cfg.pop('peremotka')
+                cfg_pisat(cfg)
+                otmenit(gotov)
+                gotov = None
+                poz = max(0.0, min(0.99, dolya)) * dlitelnost(p)
+                PG['n'] = cfg.get('pereigrat_n', 0)
+                pg_sbros(poz)
             if pg_est():
                 if poz > 0.5:
                     a = pg_pozitsiya(poz)
@@ -532,21 +768,29 @@ def demon_fon():
                         poz = a
                 else:
                     PG['n'] = cfg.get('pereigrat_n', 0)
+            a = pk_nado(poz) if poz > 0 or gotov is not None else None
+            if a is None and cfg_chitat().get('poz_n', 0) != PK['n']:     # перемотка до первого куска
+                a = pk_nado(poz)
+            if a is not None:
+                otmenit(gotov)
+                gotov = None
+                pk_sbros(a)
+                poz = min(a, max(0.0, dlitelnost(p) - 1.0))
             if pokazan != trek:
                 pokazan = trek
                 plashka('%s - %s' % (imya(trek), avtor_treka(trek)))
                 istoriya_dobavit(trek)
             vol = cfg['vol']
             nk = cfg.get('bystro_n', 0)
-            if gotov is not None and gotov.klyuch == (trek, poz, vol):
+            if gotov is not None and gotov.klyuch == (trek, poz, vol, PK['sk']):
                 g = gotov
             else:
                 otmenit(gotov)
                 if PG['kor']:
                     S['baza'] = vol                        # очередь пуста: что закодируем сейчас — то и будет слышно
                     zapis(True)
-                g = Gotovit((trek, poz, vol), p, poz, vol, tmpdir, 0.5 if poz > 0.5 else 0.03,
-                             PERVYY if (poz < 0.5 or PG['kor']) else None)       # первый кусок короткий — старт сразу
+                g = Gotovit((trek, poz, vol, PK['sk']), p, poz, vol, tmpdir, 0.5 if poz > 0.5 else 0.03,
+                             PERVYY if (poz < 0.5 or PG['kor']) else None, PK['sk'])   # первый кусок короткий — старт сразу
             gotov = None
             while not g.done.wait(0.1):                    # ждём кусок, но смену nonce видим сразу
                 if izmeneno(p):
@@ -565,6 +809,11 @@ def demon_fon():
             och = fon_ochered()
             ig = Igra(put, 'oba', '/fon')
             PG['kor'] = False
+            PK['konec'] = poz + d
+            try:
+                PK['dlit'] = round(dlitelnost(p), 2)
+            except Exception:
+                pass
             zapis(True)
             if vol != S['baza'] or nk != S['n_ok']:
                 t = threading.Timer(och, kusok_zaigral, (vol, nk))
@@ -586,8 +835,14 @@ def demon_fon():
                         poz = a
                         smena = True
                         break
+                a = pk_nado(poz + d)                       # 02.12: перемотка / скорость — сразу
+                if a is not None:
+                    pk_sbros(a)
+                    poz = min(a, max(0.0, dlitelnost(p) - 1.0))
+                    smena = True
+                    break
                 if gotov is None and time.time() - ig.t0 > 0.5 and not konec:
-                    gotov = Gotovit((trek, poz + d, vol), p, poz + d, vol, tmpdir)   # следующий кусок — в потоке
+                    gotov = Gotovit((trek, poz + d, vol, PK['sk']), p, poz + d, vol, tmpdir, sk=PK['sk'])   # следующий — в потоке
             if smena:                                      # новый цикл сам подхватит nonce, ответа моста не ждём
                 otmenit(gotov)
                 gotov = None
@@ -681,7 +936,49 @@ def sostoyanie_pleera():
     trek = (st.get('trek') or '') if vkl else ''
     return {'igraet': bool(vkl and st.get('igraet')), 'vkl': vkl, 'trek': trek,
             'avtor': avtor_treka(trek) if trek else '', 'vol': cfg['vol'], 'prichina': st.get('prichina') or '',
-            'pleylisty': pleylisty(), 'aktivnyy': aktivnyy(), 'treki': [imya(f) for f in treki()]}
+            'pleylisty': pleylisty(), 'aktivnyy': aktivnyy(), 'treki': [imya(f) for f in treki()],
+            # 02.12: полоска трека — мост считает слышимую секунду сам: poz_konec − очередь × скорость
+            'poz_konec': st.get('poz_konec', 0) if vkl else 0, 'dlit_s': st.get('dlit', 0) if vkl else 0,
+            'skorost': float(cfg.get('skorost', 1.0) or 1.0)}
+
+
+def dlit_kesh():
+    try:
+        return json.load(open(KATALOG_DLIT))
+    except (OSError, ValueError):
+        return {}
+
+
+def katalog():
+    """02.12: список треков для шторки и пульта «как файлы»: все треки папки, длина, автор и лицензия, плейлисты
+    (метки — как степень над числом). Длина — ffprobe один раз на трек (кэш по имени и времени файла)."""
+    kesh = dlit_kesh()
+    izm = False
+    pl = {n: set(pl_chitat(n)) for n in pleylisty()}
+    out = []
+    for f in vse_treki():
+        p = os.path.join(DIR, f)
+        try:
+            mt = int(os.path.getmtime(p))
+        except OSError:
+            continue
+        k = kesh.get(f)
+        if not k or k.get('mt') != mt:
+            try:
+                k = {'mt': mt, 'dlit': round(dlitelnost(p), 1)}
+            except Exception:
+                k = {'mt': mt, 'dlit': 0}
+            kesh[f] = k
+            izm = True
+        out.append({'imya': imya(f), 'dlit': k.get('dlit', 0), 'avtor': avtor_treka(f),
+                    'pl': [n for n in pl if f in pl[n] or imya(f) in pl[n]]})
+    if izm:
+        try:
+            json.dump(kesh, open(KATALOG_DLIT + '.tmp', 'w'))
+            os.replace(KATALOG_DLIT + '.tmp', KATALOG_DLIT)
+        except OSError:
+            pass
+    return {'pleylisty': pleylisty(), 'aktivnyy': aktivnyy(), 'treki': out}
 
 
 def vypolnit(k, a):
@@ -691,8 +988,9 @@ def vypolnit(k, a):
     a = str(a or '').strip()
     komanda = {'vkl': ['vkl'] + ([a] if a else []), 'stop': ['stop'], 'sled': ['sleduyushchiy'],
                'pred': ['predydushchiy'], 'gromkost': ['gromkost', a, 'bystro'], 'vse': ['pleylist', '-', 'vse'],
-               'pleylist': ['pleylist', a, 'vkl'], 'udalit': ['udalit', a]}.get(k)
-    if not komanda or (k in ('gromkost', 'pleylist', 'udalit') and not a):
+               'pleylist': ['pleylist', a, 'vkl'], 'udalit': ['udalit', a],
+               'poz': ['poz', a], 'skorost': ['skorost', a]}.get(k)
+    if not komanda or (k in ('gromkost', 'pleylist', 'udalit', 'poz', 'skorost') and not a):
         return
     with contextlib.redirect_stdout(io.StringIO()):
         main(komanda)
@@ -714,7 +1012,19 @@ def pult():
         pass
     mt = os.path.getmtime(os.path.abspath(__file__))
     posl, posl_t = None, 0.0
+    kat_posl, kat_t = None, 0.0
     while True:
+        try:                                                 # 02.12: каталог (шторка и пульт — список с метками)
+            if time.time() - kat_t > 60 or kat_posl is None:
+                kat_t = time.time()
+                kt = json.dumps(katalog(), ensure_ascii=False)
+                if kt != kat_posl:
+                    req = urllib.request.Request(MOST + '/fon/katalog', data=kt.encode('utf-8'), method='POST',
+                                                 headers={'Content-Type': 'application/json'})
+                    urllib.request.urlopen(req, timeout=10).read()
+                    kat_posl = kt
+        except Exception:
+            kat_posl = kat_posl or ''                        # мост старый (нет /fon/katalog) — не долбим
         try:
             if os.path.getmtime(os.path.abspath(__file__)) != mt:
                 lk.close()
@@ -757,7 +1067,6 @@ def demon_staryy():
     log('демон пошёл')
     cfg = cfg_chitat()
     nonce = cfg['nonce']
-    ocher = []
 
     def vybrat(zapros=None, posle=None):
         t = treki()
@@ -767,12 +1076,7 @@ def demon_staryy():
                 return n[0]
         if not t:
             return None
-        ocher[:] = [x for x in ocher if x in t]                # очередь — только из активного плейлиста (смена плейлиста — не ждёт, пока доиграет старая)
-        if not ocher:
-            ocher.extend(random.sample(t, len(t)))
-            if posle in ocher and len(ocher) > 1 and ocher[0] == posle:
-                ocher.append(ocher.pop(0))
-        return ocher.pop(0)
+        return och_sleduyushchiy(t, posle)                     # 02.12: очередь в файле — «следующим», «третьим» (muzyka ochered)
 
     trek = vybrat(cfg.get('track'), None)
     anons = [0, None]
@@ -908,6 +1212,12 @@ def demon_staryy():
 
 # ---------- команды ----------
 
+def kogda(t):
+    m = int(max(0, time.time() - t) // 60)
+    return 'только что' if m < 1 else ('%d мин назад' % m if m < 60 else ('%d ч назад' % (m // 60) if m < 1440
+                                                                         else time.strftime('%d.%m %H:%M', time.localtime(t))))
+
+
 def skazat_sostoyanie():
     cfg = cfg_chitat()
     st = sostoyanie()
@@ -935,14 +1245,11 @@ def main(a):
             return 1
         cfg = cfg_chitat()
         if rest:
-            n = naiti(rest)
-            if not n:
-                print('Не нашла трек «%s». Есть: %s.' % (rest, ', '.join(imya(f) for f in treki())))
+            f, pochemu = trek_po_slovam(rest)                  # 02.12: и «posledniy» — только что записанный
+            if pochemu:
+                print(pochemu)
                 return 1
-            if len(n) > 1:
-                print('Подходит несколько: %s. Уточни.' % ', '.join(imya(f) for f in n))
-                return 1
-            cfg['track'] = n[0]
+            cfg['track'] = f
         else:
             cfg['track'] = None
         was = demon_zhiv() and cfg['on']
@@ -955,11 +1262,69 @@ def main(a):
         print('Музыка %s%s, громкость %d.' % ('переключена' if was else 'включена',
                                             (' на «%s»' % imya(cfg['track'])) if cfg['track'] else '', cfg['vol']))
         return 0
+    if cmd in ('peremotat', 'peremotka'):
+        cfg = cfg_chitat()
+        v = re.fullmatch(r'(\d{1,2})%?', rest)
+        if not v:
+            print('muzyka peremotat N — на N процентов трека (0–99).')
+            return 1
+        if not (cfg['on'] and demon_zhiv()):
+            print('Музыка не играет — сначала muzyka vkl.')
+            return 1
+        cfg['peremotka'] = int(v.group(1)) / 100
+        cfg['pereigrat_n'] = cfg.get('pereigrat_n', 0) + 1
+        cfg_pisat(cfg)
+        print('Перематываю на %s %%.' % v.group(1))
+        return 0
     if cmd in ('stop', 'vykl', 'off'):
         cfg = cfg_chitat()
         cfg['on'] = False
         cfg_pisat(cfg)
         print('Музыка выключена.')
+        return 0
+    if cmd in ('poz',):          # 02.12: перемотка в секундах (шторка, пульт, голос); в процентах — peremotat
+        cfg = cfg_chitat()
+        if not (cfg['on'] and demon_zhiv()):
+            print('Музыка не играет — перематывать нечего.')
+            return 1
+        v = rest.replace(',', '.').replace(' ', '')
+        try:
+            if v[:1] in '+-':
+                float(v)
+                cel = v
+            elif ':' in v:
+                m, s_ = v.split(':', 1)
+                cel = int(m) * 60 + float(s_)
+            else:
+                cel = float(v)
+        except ValueError:
+            print('muzyka poz 95 | 1:35 | +15 | -15')
+            return 1
+        cfg['poz_cel'] = cel
+        cfg['poz_n'] = cfg.get('poz_n', 0) + 1
+        cfg_pisat(cfg)
+        print('Перемотка: %s.' % (('%s с от того, что слышно' % cel) if isinstance(cel, str) else '%d:%02d' % (cel // 60, cel % 60)))
+        return 0
+    if cmd in ('skorost', 'tempo', 'skorostj'):           # 02.12: быстрее / медленнее (высота та же)
+        cfg = cfg_chitat()
+        tek = float(cfg.get('skorost', 1.0) or 1.0)
+        v = rest.replace(',', '.').strip().lower()
+        if v in ('+', 'bystree', 'быстрее', 'vyshe'):
+            nov = next((x for x in SKOROSTI if x > tek + 1e-3), SKOROSTI[-1])
+        elif v in ('-', 'medlennee', 'медленнее', 'nizhe'):
+            nov = next((x for x in reversed(SKOROSTI) if x < tek - 1e-3), SKOROSTI[0])
+        elif v in ('', 'status'):
+            print('Скорость музыки %s×.' % sk_str(tek))
+            return 0
+        else:
+            try:
+                nov = min(2.0, max(0.5, float(v.rstrip('x×'))))
+            except ValueError:
+                print('muzyka skorost 1.25 | + | -  (0,5–2)')
+                return 1
+        cfg['skorost'] = nov
+        cfg_pisat(cfg)
+        print('Скорость музыки %s× (было %s×)%s.' % (sk_str(nov), sk_str(tek), '' if (cfg['on'] and demon_zhiv()) else ' — со следующего включения'))
         return 0
     if cmd in ('sleduyushchiy', 'sled', 'next', 'dalshe'):
         cfg = cfg_chitat()
@@ -1041,12 +1406,19 @@ def main(a):
                     arg = (json.load(open(STATE)).get('trek') or '')
                 except Exception:
                     arg = ''
-            n = naiti(arg) if arg else []
+            mesto, arg = mesto_i_slova(arg)                    # 02.12: «dobavit 3 ТРЕК» — третьим в плейлисте
+            if arg:
+                f, pochemu = trek_po_slovam(arg)
+                n = [f] if f else []
+            else:
+                n, pochemu = [], 'Не нашла трек. Скажи название.'
             if len(n) != 1:
-                print('Не нашла трек. Скажи название.')
+                print(pochemu or 'Не нашла трек. Скажи название.')
                 return 1
-            cur = pl_chitat(num)
-            if n[0] not in cur:
+            cur = [x for x in pl_chitat(num) if x != n[0]] if mesto else pl_chitat(num)
+            if mesto:
+                cur.insert(max(0, min(mesto, len(cur) + 1) - 1), n[0])
+            elif n[0] not in cur:
                 cur.append(n[0])
             open(pl_put(num), 'w', encoding='utf-8').write('\n'.join(cur) + '\n')
             print('В плейлист %s добавлен «%s». Там: %s.' % (num, imya(n[0]), ', '.join(imya(f) for f in cur)))
@@ -1066,6 +1438,44 @@ def main(a):
             print('Играют все треки.')
             return 0
         print('Плейлист %s: %s.' % (num, ', '.join(imya(f) for f in pl_chitat(num)) or 'пуст'))
+        return 0
+    if cmd in ('zapisi', 'svezhie'):                      # 02.12: что я только что записал
+        z = zapisi()
+        if not z:
+            print('Записей нет (пульт — «Музыка/Plus», студия — «Музыка/Plus-treki»).')
+            return 0
+        print('Свежие записи: ' + '; '.join('%d) %s — %s, %s%s' % (i + 1, imya(os.path.basename(p)), otk, kogda(t),
+                                                                    ', уже в музыке' if os.path.exists(os.path.join(DIR, os.path.basename(p))) else '')
+                                             for i, (t, p, otk) in enumerate(z[:6])) + '.')
+        return 0
+    if cmd in ('ochered', 'sleduyushchim', 'v-ochered'):   # 02.12: «поставь следующим / третьим»
+        if not rest:
+            dalshe, zakaz = och_chitat()
+            dalshe = och_chistaya(dalshe, zakaz, treki())
+            print('Дальше: ' + (', '.join('%d) %s%s' % (i + 1, imya(x), ' (заказ)' if x in zakaz else '')
+                                          for i, x in enumerate(dalshe[:8])) or 'по кругу, случайно') + '.')
+            return 0
+        if rest in ('sbros', 'ochistit'):
+            print('Очередь сброшена (было %d) — дальше случайно.' % och_ubrat())
+            return 0
+        if rest.split()[0] in ('ubrat', 'udalit'):
+            f, pochemu = trek_po_slovam(' '.join(rest.split()[1:]))
+            if pochemu:
+                print(pochemu)
+                return 1
+            print('Убрала «%s» из очереди.' % imya(f) if och_ubrat(f) else '«%s» в очереди не было.' % imya(f))
+            return 0
+        mesto, rest = mesto_i_slova(rest)
+        f, pochemu = trek_po_slovam(rest)
+        if pochemu:
+            print(pochemu)
+            return 1
+        n, dalshe = och_postavit(f, mesto or 1)
+        cfg = cfg_chitat()
+        igraet = cfg['on'] and demon_zhiv()
+        print('«%s» — %s%s. Дальше: %s.' % (imya(f), 'следующим' if n == 1 else '%d-м' % n,
+                                          '' if igraet else ' (музыка выключена — muzyka vkl, и начнётся с очереди)',
+                                          ', '.join(imya(x) for x in dalshe[:max(n, 4)])))
         return 0
     if cmd in ('spisok', 'list'):
         t = treki()
@@ -1108,7 +1518,8 @@ def main(a):
     if cmd in ('avtor', 'author'):
         print(AVTOR)
         return 0
-    print('muzyka [vkl [трек] | stop | sleduyushchiy | predydushchiy | gromkost N | spisok | udalit ИМЯ | avtor | pult]')
+    print('muzyka [vkl [трек|posledniy] | stop | sleduyushchiy | predydushchiy | gromkost N | poz | skorost | spisok | '
+          'zapisi | ochered [N] ТРЕК | udalit ИМЯ | avtor | pult]')
     return 2
 
 

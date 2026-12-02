@@ -143,4 +143,23 @@ class FonMiksTest {
         val st2 = Vstavka.v48stereo(lr, 48000, 2)
         assertArrayEquals(lr, st2)
     }
+
+    @Test fun padZvuchitCherezMiksVShlemIEfir() {                     // 2.8.24: пэды — через FonMiks, не SoundPool
+        val m = FonMiks()
+        val sh = ShortArray(2 * 1024); val ef = ShortArray(2 * 1024)
+        assertEquals(0, m.vzyat(1024, sh, ef, false, false))           // тишина — ничего
+        m.pady.igrat(ShortArray(1500) { 8000 })
+        assertTrue(m.pady.zvuchat())
+        assertEquals(1024, m.vzyat(1024, sh, ef, false, false))
+        assertTrue(sh[0] > 7000 && sh[1] > 7000 && ef[0] > 7000)       // и в шлем, и в эфир, обе стороны
+        assertEquals(1024, m.vzyat(1024, sh, ef, false, false))
+        assertTrue(sh[2 * 400] > 7000 && sh[2 * 600].toInt() == 0)      // 1500 отсчётов — и тишина после
+        assertFalse(m.pady.zvuchat())
+        assertEquals(0, m.vzyat(1024, sh, ef, false, false))
+        var zap = 0f
+        m.zapis = { l, _, n -> for (j in 0 until n) zap = maxOf(zap, l[j]) }
+        m.pady.igrat(ShortArray(500) { 5000 })
+        m.vzyat(1024, sh, null, false, false)
+        assertEquals(5000f, zap, 1f)                                    // и в запись пульта
+    }
 }

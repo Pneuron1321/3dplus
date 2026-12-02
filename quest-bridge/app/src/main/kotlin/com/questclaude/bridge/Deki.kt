@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Две деки DJ-пульта (2.8.21, Александр 02.12: «сделать 2 деки, на которых можно запускать звук и смешивать треки»).
@@ -34,6 +35,11 @@ class DekaZvuk(val imya: String) {
     private var pcm: ShortBuffer? = null
     /** 2.8.23: звук выгружен из памяти (окно закрыто, дека стоит) — название, место, CUE, темп и волна остались. */
     @Volatile var vygruzhen = false; private set
+    /** 2.8.24 «СВЕСТИ»: ритм трека (Ritm) — BPM без темпа деки (0 — не найден) и кадр первой доли. */
+    @Volatile var bpm = 0.0
+    @Volatile var dolya0 = 0.0
+    private var en: FloatArray? = null                  // энергия кусков по Ritm.HOP — пока раскодируется
+    private val sdvig = AtomicLong(0L)                  // сдвиг места на ходу (биты Double) — заберёт vzyat
 
     /** Новый трек: [kadrov] — ожидаемая длина (по длительности); ответ — номер загрузки для [dopisat]/[zakonchit]. */
     @Synchronized fun nachat(nazv: String, novyjId: Long, kadrov: Long, poz0: Double = 0.0, cue0: Long = 0L, igrat: Boolean = false): Int {
@@ -44,7 +50,9 @@ class DekaZvuk(val imya: String) {
         pcm = if (b != null && b.capacity() >= nado) b else ByteBuffer.allocateDirect(nado * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
         nazvanie = nazv; id = novyjId; vsego = kadrov; zagruzheno = 0; gotov = false; oshibka = null
         poz = 0.0; cue = 0L
-        if (!vosst) obzor.fill(0f)
+        if (!vosst) { obzor.fill(0f); bpm = 0.0; dolya0 = 0.0 }
+        en = FloatArray(nado / 2 / Ritm.HOP + 2)
+        sdvig.set(0L)
         vygruzhen = false
         poz = poz0.coerceAtLeast(0.0); cue = cue0.coerceAtLeast(0L)
         igraet = igrat
@@ -57,7 +65,7 @@ class DekaZvuk(val imya: String) {
      */
     @Synchronized fun vygruzit(): Boolean {
         if (igraet || pcm == null || zagruzheno == 0L) return false
-        pcm = null
+        pcm = null; en = null
         zagruzheno = 0; gotov = false; vygruzhen = true
         versiya++                                                  // идущая загрузка — мимо
         return true
@@ -67,8 +75,10 @@ class DekaZvuk(val imya: String) {
     fun nuzhnaZagruzka() = vygruzhen && id >= 0
 
     /** 2.8.23: что было на деке до перезапуска моста — без звука (звук — по «▶»). */
-    @Synchronized fun vosstanovit(nazv: String, novyjId: Long, kadrov: Long, poz0: Long, cue0: Long, temp0: Float, volna: FloatArray?) {
-        igraet = false; pcm = null; zagruzheno = 0; gotov = false
+    @Synchronized fun vosstanovit(nazv: String, novyjId: Long, kadrov: Long, poz0: Long, cue0: Long, temp0: Float, volna: FloatArray?,
+                                  bpm0: Double = 0.0, d0: Double = 0.0) {
+        igraet = false; pcm = null; en = null; zagruzheno = 0; gotov = false
+        bpm = bpm0.takeIf { it in Ritm.BPM_MIN..Ritm.BPM_MAKS } ?: 0.0; dolya0 = d0.coerceAtLeast(0.0)
         nazvanie = nazv; id = novyjId; vsego = kadrov.coerceAtLeast(0); poz = poz0.coerceIn(0, vsego).toDouble()
         cue = cue0.coerceIn(0, vsego); temp = temp0.coerceIn(-0.08f, 0.08f)
         obzor.fill(0f); volna?.let { for (i in 0 until minOf(OBZOR, it.size)) obzor[i] = it[i] }
@@ -84,9 +94,14 @@ class DekaZvuk(val imya: String) {
         val n = minOf(kadrov.toLong(), mesto).toInt()
         if (n <= 0) return false
         val z = zagruzheno
+        val e = en
         for (j in 0 until n) {
             val l = st[2 * j]; val r = st[2 * j + 1]
             b.put(((z + j) * 2).toInt(), l); b.put(((z + j) * 2 + 1).toInt(), r)
+            if (e != null) {
+                val h = ((z + j) / Ritm.HOP).toInt()
+                if (h < e.size) e[h] += (l.toFloat() * l + r.toFloat() * r) * 1e-9f
+            }
             val i = ((z + j) * OBZOR / maxOf(vsego, 1L)).toInt().coerceIn(0, OBZOR - 1)
             val p = maxOf(abs(l.toInt()), abs(r.toInt())) / 32768f
             if (p > obzor[i]) obzor[i] = p
@@ -99,6 +114,27 @@ class DekaZvuk(val imya: String) {
     @Synchronized fun zakonchit(v: Int) {
         if (v != versiya) return
         vsego = zagruzheno; gotov = true
+    }
+
+    /** 2.8.24: ритм раскодированного трека (зовёт загрузка после [zakonchit]; ~десятки мс, в её потоке). */
+    fun ritm(v: Int) {
+        val e = en ?: return
+        if (v != versiya || !gotov) return
+        val it = Ritm.najti(e, minOf(e.size, (zagruzheno / Ritm.HOP).toInt()))
+        if (v != versiya) return
+        bpm = it?.bpm ?: 0.0; dolya0 = it?.dolya0 ?: 0.0
+    }
+
+    /** Период доли в кадрах трека (0 — ритма нет). */
+    val period: Double get() = if (bpm > 0) 60.0 * RATE / bpm else 0.0
+
+    /** Где сейчас внутри доли, 0…1 (по сетке долей трека). */
+    fun faza(): Double { val p = period; return if (p <= 0) 0.0 else ((poz - dolya0) / p).let { it - floor(it) } }
+
+    /** Сдвинуть место на [kadrov]: играет — заберёт звук на следующем шаге (без гонки с ним), стоит — сразу. */
+    fun sdvinut(kadrov: Double) {
+        if (igraet) sdvig.updateAndGet { java.lang.Double.doubleToRawLongBits(java.lang.Double.longBitsToDouble(it) + kadrov) }
+        else poz = (poz + kadrov).coerceIn(0.0, maxOf(0.0, (if (vygruzhen) vsego else zagruzheno) - 1.0))
     }
 
     val est: Boolean get() = zagruzheno > 0 || vygruzhen
@@ -128,7 +164,8 @@ class DekaZvuk(val imya: String) {
         if (!igraet) return
         val b = pcm ?: return
         val shag = 1.0 + temp.coerceIn(-0.08f, 0.08f)
-        var p = poz
+        val sd = java.lang.Double.longBitsToDouble(sdvig.getAndSet(0L))
+        var p = if (sd != 0.0) (poz + sd).coerceIn(0.0, maxOf(0.0, zagruzheno - 2.0)) else poz
         val z = zagruzheno
         for (j in 0 until n) {
             val i = floor(p).toLong()
@@ -165,6 +202,59 @@ class Deki {
     @Volatile var uhoA = false
     @Volatile var uhoB = false
     private val bylo = floatArrayOf(-1f, -1f)               // множители прошлого шага (плавность)
+    /** 2.8.24 «ПЕРЕХОД»: кроссфейдер сам едет к [krossCel] по [krossShag] за кадр; доехал — дека [stopPosle] стоп. */
+    @Volatile var krossCel = Float.NaN; private set
+    @Volatile private var krossShag = 0f
+    @Volatile private var stopPosle = -1
+
+    /** Кроссфейдер рукой (окно, Плюс) — переход, если ехал, отменяется. */
+    fun krossRukoj(v: Float) { krossCel = Float.NaN; kross = v.coerceIn(-1f, 1f) }
+
+    /** Плавный переход на деку [n] за [sek] с: она играет (сведённая, если ритм найден), кроссфейдер едет к ней. */
+    fun perehod(n: Int, sek: Float, ostavit: Boolean = false): Svedenie {
+        val d = deka(n)
+        if (!d.est) return Svedenie(false, "на деке ${d.imya} пусто")
+        val s = if (deka(1 - n).igraet && d.bpm > 0 && deka(1 - n).bpm > 0) svesti(n) else null
+        if (!d.igraet) { if (d.gotov && d.poz >= d.vsego - 1) d.poz = 0.0; d.igraet = true }
+        val cel = if (n == 0) -1f else 1f
+        stopPosle = if (ostavit || !deka(1 - n).igraet) -1 else 1 - n
+        krossShag = abs(cel - kross) / (sek.coerceIn(0.5f, 60f) * DekaZvuk.RATE)
+        krossCel = cel
+        if (s != null && s.ok) svesti(n)                                    // доля — уже на ходу
+        return Svedenie(true, "переход на ${d.imya} за ${"%.0f".format(java.util.Locale.ROOT, sek)} с" +
+            (s?.let { if (it.ok) ", ${it.tekst}" else " (не свёл: ${it.tekst})" } ?: ""))
+    }
+
+    class Svedenie(val ok: Boolean, val tekst: String)
+
+    /**
+     * «СВЕСТИ»: деку [n] — под другую: темп (вдвое быстрее/медленнее — тоже; в пределах ±8 %) и доля, если обе играют
+     * (место сдвигается меньше чем на полдоли). Ответ — что вышло, словами.
+     */
+    fun svesti(n: Int): Svedenie {
+        val d = deka(n)
+        val m = deka(1 - n)
+        if (!d.est) return Svedenie(false, "на деке ${d.imya} пусто")
+        if (d.bpm <= 0) return Svedenie(false, "у деки ${d.imya} ритм не найден")
+        if (m.bpm <= 0) return Svedenie(false, if (m.est) "у деки ${m.imya} ритм не найден" else "на деке ${m.imya} пусто")
+        val cel = m.bpm * (1 + m.temp)
+        var luch = 1.0
+        var t = cel / d.bpm - 1
+        for (r in doubleArrayOf(2.0, 0.5)) { val x = cel * r / d.bpm - 1; if (abs(x) < abs(t)) { t = x; luch = r } }
+        if (abs(t) > 0.0801) return Svedenie(false, "далеко: ${Ritm.bpmStr(d.bpm)} и ${Ritm.bpmStr(cel)} BPM — темп только ±8 %")
+        d.temp = t.toFloat().coerceIn(-0.08f, 0.08f)
+        var faza = ""
+        if (m.igraet && d.igraet) {
+            val pm = m.faza() * luch                                         // где мастер в долях этой деки
+            val vars = if (luch < 1) doubleArrayOf(pm, pm + 0.5) else doubleArrayOf(pm)
+            val pd = d.faza()
+            var sd = Double.MAX_VALUE
+            for (v in vars) { var x = (v - floor(v)) - pd; x -= Math.rint(x); if (abs(x) < abs(sd)) sd = x }
+            d.sdvinut(sd * d.period)
+            faza = ", доли вместе"
+        }
+        return Svedenie(true, "${d.imya} под ${m.imya}: ${Ritm.bpmStr(cel)} BPM (темп ${"%+.1f".format(java.util.Locale.ROOT, t * 100).replace('.', ',')} %)$faza")
+    }
 
     fun igrayut() = a.igraet || b.igraet
 
@@ -184,7 +274,14 @@ class Deki {
      * кроссфейдера, по громкости канала). Ответ — играет ли хоть одна дека.
      */
     fun smeshat(n: Int, l: FloatArray, r: FloatArray, ul: FloatArray, ur: FloatArray): Boolean {
-        if (!igrayut()) { bylo[0] = -1f; bylo[1] = -1f; return false }
+        if (!igrayut()) { bylo[0] = -1f; bylo[1] = -1f; krossCel = Float.NaN; return false }
+        val kc = krossCel
+        if (!kc.isNaN()) {                                                   // «ПЕРЕХОД» едет
+            val k = kross
+            val nk = if (k < kc) minOf(kc, k + krossShag * n) else maxOf(kc, k - krossShag * n)
+            kross = nk
+            if (nk == kc) { krossCel = Float.NaN; if (stopPosle >= 0) deka(stopPosle).igraet = false; stopPosle = -1 }
+        }
         val (ka, kb) = krossG()
         for (d in 0..1) {
             val dk = deka(d)
@@ -200,11 +297,19 @@ class Deki {
     fun json(): String {
         fun d(x: DekaZvuk, uho: Boolean, k: Float) = "{\"trek\":${FrameServer.json(x.nazvanie)},\"igraet\":${x.igraet}," +
             "\"poz_ms\":${x.pozMs},\"dlit_ms\":${x.dlitMs},\"gotov\":${x.gotov},\"temp\":${"%.3f".format(java.util.Locale.ROOT, x.temp)}," +
-            "\"kanal\":${"%.2f".format(java.util.Locale.ROOT, k)},\"uho\":$uho}"
-        return "{\"a\":${d(a, uhoA, kanalA)},\"b\":${d(b, uhoB, kanalB)},\"kross\":${"%.2f".format(java.util.Locale.ROOT, kross)}}"
+            "\"kanal\":${"%.2f".format(java.util.Locale.ROOT, k)},\"uho\":$uho,\"cue_ms\":${x.cue * 1000 / RATE_MS}," +
+            "\"bpm\":${"%.2f".format(java.util.Locale.ROOT, x.bpm)}," +
+            // 2.8.24 для Плюса: сколько раскодировано, выгружен ли звук («▶» загрузит снова), ошибка загрузки
+            "\"zagruzheno\":${if (x.vsego > 0) (x.zagruzheno * 100 / x.vsego).coerceIn(0, 100) else 0},\"vygruzhen\":${x.vygruzhen}," +
+            "\"oshibka\":${x.oshibka?.let { FrameServer.json(it) } ?: "null"}}"
+        return "{\"a\":${d(a, uhoA, kanalA)},\"b\":${d(b, uhoB, kanalB)},\"kross\":${"%.2f".format(java.util.Locale.ROOT, kross)}," +
+            "\"perehod\":${!krossCel.isNaN()}}"
     }
 
-    companion object { private val SQRT2 = Math.sqrt(2.0).toFloat() }
+    companion object {
+        private val SQRT2 = Math.sqrt(2.0).toFloat()
+        private const val RATE_MS = DekaZvuk.RATE.toLong()
+    }
 }
 
 /** Пересчёт в 48 кГц стерео (прямая между отсчётами) кусками подряд, без щелчков на стыках. Обычная JVM — DekiTest. */

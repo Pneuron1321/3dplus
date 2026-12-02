@@ -32,6 +32,9 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         private set
     @Volatile var gEfir = 1f
         private set
+    /** 2.8.24: множитель «уступить игре» (IgraMiks, АВТО) сейчас — плавно к цели. */
+    @Volatile var gIgra = 1f
+        private set
     @Volatile private var micDo = 0L
     @Volatile private var shlemRms = 0f
     /** Полосы эквалайзера 0…1 (низкие → высокие), с плавным спадом — для плашки. */
@@ -45,6 +48,8 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
     private val sr0 = FloatArray(BLOK)
     /** 2.8.21: две деки пульта — поверх фоновой музыки; «В УХО» — только в шлем (ul, ur). */
     val deki = Deki()
+    /** 2.8.24: пэды DJ-пульта — через этот же звук (шлем, эфир, запись), а не отдельным плеером окна. */
+    val pady = Pady()
     /** 2.8.22: студия (сетка, синтез, паки) — тоже поверх музыки, через пульт. */
     val studiya = Studiya(StudiyaZvuki())
     private val ul = FloatArray(BLOK)
@@ -112,6 +117,10 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         val e0 = gEfir
         val e1 = dalshe(e0, golosEfir)
         gShlem = s1; gEfir = e1
+        val i0 = gIgra                                                    // 2.8.24: уступить громкой игре — вниз за ~0,1 с, вверх ~0,8 с
+        val iCel = IgraMiks.muzG()
+        val i1 = if (iCel < i0) maxOf(iCel, i0 - blokMs / IGRA_VNIZ_MS) else minOf(iCel, i0 + blokMs / IGRA_VVERH_MS)
+        gIgra = i1
         val gs = gromShlem
         val ge = gromEfir
         var got = 0
@@ -127,7 +136,8 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         }
         val dekiIgrayut = deki.igrayut()                                  // 2.8.21: деки — весь шаг
         val studiyaZvuchit = studiya.zvuchit()                            // 2.8.22: студия — тоже
-        if (dekiIgrayut || studiyaZvuchit) {
+        val padyZvuchat = pady.zvuchat()                                  // 2.8.24: пэды — тоже
+        if (dekiIgrayut || studiyaZvuchit || padyZvuchat) {
             for (j in got until n) { sl0[j] = 0f; sr0[j] = 0f }
             if (dekiIgrayut) {
                 java.util.Arrays.fill(ul, 0, n, 0f); java.util.Arrays.fill(ur, 0, n, 0f)
@@ -137,17 +147,19 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
             got = n
         }
         if (got > 0 && !dj.neytralno()) dj.obrabotat(sl0, sr0, got)     // 2.8.21: DJ-пульт — до громкостей
+        if (padyZvuchat) pady.smeshat(n, sl0, sr0)                        // 2.8.24: пэды — мимо фильтра пульта, как раньше
         if (got > 0) zapis?.invoke(sl0, sr0, got)                         // и в запись пульта
         for (j in 0 until got) {
             val l = sl0[j]
             val r = sr0[j]
             val t = j.toFloat() / n                          // множитель — плавно внутри куска, без щелчков
-            val a = (s0 + (s1 - s0) * t) * gs
+            val ig = i0 + (i1 - i0) * t
+            val a = (s0 + (s1 - s0) * t) * gs * ig
             val sl = Mikser.myagko(if (dekiIgrayut) (l + ul[j]) * a else l * a)     // «В УХО» — только в шлем
             val sr = Mikser.myagko(if (dekiIgrayut) (r + ur[j]) * a else r * a)
             shlem[2 * j] = sl; shlem[2 * j + 1] = sr
             if (efir != null) {
-                val b = (e0 + (e1 - e0) * t) * ge
+                val b = (e0 + (e1 - e0) * t) * ge * ig
                 efir[2 * j] = Mikser.myagko(l * b); efir[2 * j + 1] = Mikser.myagko(r * b)
             }
             kv += sl.toDouble() * sl + sr.toDouble() * sr
@@ -184,6 +196,9 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         const val DUCK = 0.9f                 // 04.11 (Александр: «тише всего лишь на 10 %»), было 0,33
         const val VNIZ_MS = 150f
         const val VVERH_MS = 1000f
+        /** 2.8.24: уступить громкой игре — вниз за ~0,1 с, назад за ~0,8 с (весь размах 0…1). */
+        const val IGRA_VNIZ_MS = 100f
+        const val IGRA_VVERH_MS = 800f
         const val GOVORIT_DB = -42f           // как «говорит» у гостей (Mikser)
         const val EHO = 0.25f                 // как эхо-заслонка гостей
         const val DERZHAT_MS = 600L
@@ -230,3 +245,39 @@ class Lenta(private val maks: Int = Vstavka.RATE, private val zapas: Int = Vstav
 
     val kadrov: Int @Synchronized get() = est
 }
+
+/**
+ * Пэды DJ-пульта (2.8.24, Александр 02.12: «не проигрывается звук на падах О, Лорд!, Фолловер»): раньше играл отдельный
+ * плеер окна (SoundPool), а в эфир и запись — отдельные копии; теперь пэд — короткий звук прямо в FonMiks (тот же путь,
+ * что музыка и деки): шлем, эфир и запись получают его разом. Звук — 48 кГц моно (Opoveshchenie.pcm), до [GOLOSOV] сразу.
+ * Новый пэд — из окна (очередь), смешивает поток музыки. Обычная JVM — FonMiksTest.
+ */
+class Pady {
+    private class Golos(val pcm: ShortArray, val g: Float) { var poz = 0 }
+    private val novye = java.util.concurrent.ConcurrentLinkedQueue<Golos>()
+    private val golosa = ArrayList<Golos>(GOLOSOV)
+
+    fun igrat(pcm: ShortArray, g: Float = 1f) { if (pcm.isNotEmpty()) novye.add(Golos(pcm, g)) }
+
+    fun zvuchat(): Boolean = novye.isNotEmpty() || golosa.isNotEmpty()
+
+    /** Добавить [n] кадров пэдов в [l]/[r] (шкала 16 бит). */
+    fun smeshat(n: Int, l: FloatArray, r: FloatArray) {
+        while (true) {
+            val g = novye.poll() ?: break
+            if (golosa.size >= GOLOSOV) golosa.removeAt(0)
+            golosa.add(g)
+        }
+        val it = golosa.iterator()
+        while (it.hasNext()) {
+            val g = it.next()
+            val k = minOf(n, g.pcm.size - g.poz)
+            for (j in 0 until k) { val v = g.pcm[g.poz + j] * g.g; l[j] += v; r[j] += v }
+            g.poz += k
+            if (g.poz >= g.pcm.size) it.remove()
+        }
+    }
+
+    companion object { const val GOLOSOV = 6 }
+}
+

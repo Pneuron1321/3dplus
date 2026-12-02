@@ -41,6 +41,6 @@ class PleerPult(private val chasy: () -> Long = { System.currentTimeMillis() }) 
     fun zhdat(ms: Long): String = komandy.pollFirst(ms.coerceIn(0, 25_000), TimeUnit.MILLISECONDS) ?: "{}"
 
     companion object {
-        val KOMANDY = setOf("vkl", "stop", "sled", "pred", "gromkost", "pleylist", "vse", "udalit")
+        val KOMANDY = setOf("vkl", "stop", "sled", "pred", "gromkost", "pleylist", "vse", "udalit", "poz", "skorost")   // 2.8.24: перемотка, скорость
     }
 }

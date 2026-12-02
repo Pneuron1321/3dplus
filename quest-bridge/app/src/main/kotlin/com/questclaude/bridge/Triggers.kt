@@ -93,6 +93,20 @@ class Triggers(
         return null
     }
 
+    /**
+     * 2.8.24 (Александр 02.12: «команды „плюс тихо“, когда я говорю по „плюс плюс“, не воспринимаются»): посреди фразы
+     * «плюс тихо / замолчи / хватит» — tiho, «плюс мимо / темп / пропусти» — temp; оба слова подряд и уверенно.
+     */
+    fun voFraze(lang: String, words: List<Word>): Hit? {
+        val w = words.filter { it.word != "[unk]" }
+        for (i in 0 until w.size - 1) {
+            if (w[i].word != "плюс" || w[i].conf < minConf || w[i + 1].conf < minConf) continue
+            val a = VO_FRAZE[w[i + 1].word] ?: continue
+            return Hit(a, lang, minOf(w[i].conf, w[i + 1].conf))
+        }
+        return null
+    }
+
     class Hit(val action: String, val lang: String, val conf: Double)
 
     companion object {
@@ -103,6 +117,9 @@ class Triggers(
         /** 2.8.17: «кс-кс-кс» — клип (KlipSlovo решает, какое слово клипа сейчас). */
         const val SKS = "klip:sks"
         const val CHEK_MS = 1500L
+        /** Команды посреди фразы: второе слово после «плюс» → действие. */
+        val VO_FRAZE = mapOf("тихо" to "tiho", "замолчи" to "tiho", "хватит" to "tiho",
+            "мимо" to "temp", "темп" to "temp", "пропусти" to "temp")
     }
 
     /** Слово Vosk со временем: start/end — секунды от последнего reset() распознавателя. */

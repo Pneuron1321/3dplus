@@ -60,6 +60,7 @@ STOP = os.environ.get('GOLOS_STOP', '/tmp/golos.stop')
 USKOR = os.environ.get('GOLOS_USKOR', '/tmp/golos.uskor')
 PAUZA = os.environ.get('GOLOS_PAUZA', '/tmp/golos.pauza')
 DALSHE = os.environ.get('GOLOS_DALSHE', '/tmp/golos.dalshe')
+SKOROST = os.environ.get('GOLOS_SKOROST', '/tmp/golos.skorost')   # 02.12: «ускорь на N %» — «время процент» (команда `skorost`)
 # 05.11 «плюс пауза» (уши ставят/снимают файл): пока файл есть — звучащее замолкает и ничего не начинается; сняли —
 # продолжает с места остановки (по словам, если есть метки, иначе с прерванного предложения). Не устаревает.
 DERZHAT = os.environ.get('GOLOS_DERZHAT', '/tmp/golos.derzhat')
@@ -194,12 +195,12 @@ def eleven_sintez(tekst, temp, put, golos_id):
     os.replace(syroy, put)
     return True
 # Соведущая (12.10, Александр): свой голос — Серафина; темп, порции, очередь, эфир, субтитры — как у Авы.
-VOICE_VED = os.environ.get('GOLOS_VOICE_VED', 'de-DE-SeraphinaMultilingualNeural')
+VOICE_VED = os.environ.get('GOLOS_VOICE_VED', 'en-US-AvaMultilingualNeural')
 PLAY = os.environ.get('GOLOS_PLAY', '/data/data/com.termux/files/usr/bin/play-audio')
 TITR = os.environ.get('GOLOS_TITR', '/usr/local/bin/titr')     # субтитры эфира (приложение 2.2.7)
 # Темп Авы (решение Александра 05.10): обычная речь +15 % — это новые «100 %»;
 # ускорение на новую реплику — ещё +25 % от них: 1,15 × 1,25 ≈ +44 %.
-TEMP = os.environ.get('GOLOS_TEMP', '+15%')
+TEMP = os.environ.get('GOLOS_TEMP', '+20%')
 BYSTREE = os.environ.get('GOLOS_BYSTREE', '+44%')
 GROMKOST = os.environ.get('GOLOS_GROMKOST', '/root/.golos-gromkost')   # % громкости Авы (по умолчанию 100)
 KESH = os.environ.get('GOLOS_KESH', '/root/.cache/golos')   # короткие фразы — готовым звуком
@@ -318,6 +319,12 @@ def vremya(put):
         return float(open(put).read().strip() or 0)
     except (OSError, ValueError):
         return 0.0
+
+
+def rate_iz_procenta(n):
+    """«На N % быстрее» от обычного темпа (база 1,15: 25 % даёт прежние +44 %); edge-tts держит не больше +100 %."""
+    r = int(round((1.15 * (1 + n / 100.0) - 1) * 100))
+    return '%+d%%' % max(-50, min(100, r))
 
 
 def gromkost_avy():
@@ -991,6 +998,7 @@ class Kusok:
         self.chat = False         # сообщение чата вслух: вне очереди, без субтитров
         self.golos = None         # чей голос: None — Ава, VOICE_VED — соведущая
         self.uho = False          # только Александру (.uho), при любом режиме
+        self.pct = None           # 02.12: ускорение на N % от обычного темпа (команда skorost), None — как есть
         self.bystro = False
         self.mp3 = {}             # темп → путь, False — не вышел, PUSTO — сказать нечего
         self.nachala = {}         # темп → где в звуке начинается каждое предложение (с)
@@ -1002,6 +1010,8 @@ class Kusok:
     def temp(self):
         if self.vid == 'sufler':
             return SUFLER_TEMP         # подсказка суфлёра — чуть медленнее: её повторяют
+        if self.pct:
+            return rate_iz_procenta(self.pct)
         return BYSTREE if self.bystro else TEMP
 
 
@@ -1025,6 +1035,7 @@ class Golos:
         self.n = 0
         self.start = time.time()
         self.st, self.us = vremya(STOP), vremya(USKOR)
+        self.sk, self.skor_pct, self.skor_uids = vremya(SKOROST.replace('skorost', 'skorost')), None, set()
         self.pz = vremya(PAUZA)
         self.dl = max(vremya(DALSHE), self.pz)
         self.vnesh = 0.0           # мост сам оборвал (вызов «плюс плюс» в приложении)
@@ -1194,6 +1205,8 @@ class Golos:
                     k.golos = VOICE_VED    # соведущая — голосом Серафины (12.10), остальное как у Авы
                 k.uho = vid in UHO_VIDY or v_uho
                 k.vid = vid
+                if ns in self.skor_uids and self.skor_pct and k.golos != VOICE_VED:
+                    k.pct = self.skor_pct
                 self.q.append(k)
             self.cv.notify_all()
 
@@ -1241,6 +1254,7 @@ class Golos:
             self.ubrat_mp3(k)
             nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
             nov.bystro, nov.golos, nov.vid, nov.uho = k.bystro, k.golos, k.vid, k.uho
+            nov.pct = k.pct
             i = 0
             while i < len(self.q) and self.q[i].chat:
                 i += 1
@@ -1258,6 +1272,10 @@ class Golos:
             self.vnesh, self.dl = 0.0, max(self.dl, st)   # «тихо» снимает и паузу
             self.zhdu_dosluh = False       # оборвал сам — секунду не слушаем
             log('тихо')
+        sk = vremya(SKOROST)
+        if sk > self.sk:
+            self.sk = sk
+            self.primenit_skorost()
         us = vremya(USKOR)
         if us > self.us:
             self.us = us
@@ -1421,6 +1439,7 @@ class Golos:
                 self.ubrat_mp3(k)
                 nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
                 nov.bystro, nov.golos, nov.vid, nov.uho = k.bystro, k.golos, k.vid, k.uho
+                nov.pct = k.pct
                 self.q.insert(0, nov)
                 self.cv.notify_all()
         self.pauza_perebil(None if k.chat else k.uid)
@@ -1458,6 +1477,31 @@ class Golos:
             self.vybrosit(lambda x: x.uid == uid)
             self.plus_ostatok = None
             log('остаток Плюса не договариваю: уже есть новая реплика')
+
+    def primenit_skorost(self):
+        """02.12 (Александр: «на 35 % быстрее с этого места»): звучащая порция обрывается, остаток — с прерванной фразы
+        на N % быстрее обычного темпа; ждущие порции и дальнейшие порции того же ответа — тоже. Процент — во втором слове файла."""
+        try:
+            n = float(open(SKOROST).read().split()[1])
+        except (OSError, ValueError, IndexError):
+            return
+        if not -40 <= n <= 300:
+            log('скорость: процент %s вне 0–300 — не применяю' % n)
+            return
+        self.skor_pct = n
+        k = getattr(self.igrok, 'kusok', None)
+        if self.igrok and k is not None and k.golos != VOICE_VED:
+            igrok = self.igrok
+            proshlo = time.time() - getattr(igrok, 't0', time.time())
+            self.stop_igrok()
+            self.s_prervannoy(igrok, proshlo)
+        with self.cv:
+            for x in self.q:
+                if x.golos != VOICE_VED:
+                    x.pct = n
+                    self.skor_uids.add(x.uid)
+            self.cv.notify_all()
+        log('скорость: на %g %% быстрее с этого места (темп %s)' % (n, rate_iz_procenta(n)))
 
     def pauza(self):
         return max(self.pz, self.vnesh) > self.dl
@@ -1533,6 +1577,7 @@ class Golos:
                 return
             nov = Kusok(ost, k.uid, k.t, False, k.dosluh)
             nov.bystro, nov.golos, nov.chat, nov.uho, nov.vid = k.bystro, k.golos, k.chat, k.uho, k.vid
+            nov.pct = k.pct
             if ost[0] not in k.predl:       # обрезок предложения: перевод для субтитра — от целого
                 for f in k.predl:
                     if f.endswith(ost[0]):
@@ -1568,6 +1613,7 @@ class Golos:
                 self.ubrat_mp3(k)
                 nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
                 nov.bystro, nov.golos, nov.vid, nov.uho, nov.chat = k.bystro, k.golos, k.vid, k.uho, k.chat
+                nov.pct = k.pct
                 self.q.insert(0, nov)
                 self.cv.notify_all()
         self.ved_ostatok, self.ved_zhdu, self.srez_ved = k.uid, None, 0.0
