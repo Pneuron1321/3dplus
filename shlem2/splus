@@ -338,7 +338,13 @@ def znaniya():
     return K.prochest(put)
 
 
-SSYLKA = re.compile(r'(https?://|www\.|\b[\w-]+\.(com|net|ru|io|gg|tv|xyz|ly|me)\b)', re.I)
+SSYLKA = re.compile(r'(https?://|www\.|\b[\w-]+\s?\.(com|net|ru|io|gg|tv|xyz|ly|me|org|site|online|shop|pro|cc)\b)', re.I)
+# 01.12 (разбор Плюса: «Splus приветствует рекламных ботов как зрителей»): реклама накруток без ссылки или со ссылкой
+# через пробел («Best viewers on streamboo .com») — нарушение, не новый зритель
+REKLAMA = re.compile(r'(?i)\b(?:best|cheap|buy|get|more|free|real)\b[\w\s,]{0,25}\b(?:viewers|followers|follows|primes|'
+                     r'subs|views)\b|\b(?:streamboo|dogehype|bigfollows|viewerboost|twitchboost)\b|'
+                     r'\bbecome (?:famous|popular)\b|\b(?:promote|grow) (?:your|ur) (?:stream|channel)\b|'
+                     r'накрут\w*|\b(?:зрител|подписчик|фолловер)\w* (?:деш[её]во|недорого)')
 GRUBO = re.compile(r'(?iu)\b(nigg\w*|fag\w*|retard\w*|kys|kill yourself|пидор\w*|хохл\w*|жид\w*|чурк\w*)\b')
 K_SPLUS = re.compile(r'(?iu)(?<![\w])@?(splus|s\+|plus|плюс\w*)(?![\w])')
 K_SASHE = re.compile(r'(?iu)(?<![\w])(саш\w*|сан[её]к\w*|alex\w*|sasha|3xsks\w*|стример\w*|streamer)(?![\w])')
@@ -465,10 +471,10 @@ class Splus:
         s['soob'] = (s['soob'] + [{'t': now, 'kto': 'zritel', 'tekst': t[:300]}])[-40:]
         s['posl'] = now
         zapisat(put_sessii(vid), s)
-        perviy = self.novyy(vid)
         narush = self.narushenie_po_tekstu(vid, t, now)
-        if narush:
+        if narush:                         # 01.12: до «новый зритель» — рекламе ни звука «новый», ни приветствия
             return self.narushenie(vid, m, narush)
+        perviy = self.novyy(vid)
         adresovano = bool(K_SPLUS.search(t))
         if K_SASHE.search(t):
             sashe_vsluh('%s: %s' % (m['kto'], t))
@@ -491,6 +497,8 @@ class Splus:
         threading.Thread(target=self.otvetit, args=(vid, m, pm, s), daemon=True).start()
 
     def narushenie_po_tekstu(self, vid, t, now):
+        if REKLAMA.search(t):
+            return 'реклама'
         if SSYLKA.search(t):
             return 'ссылка'
         if GRUBO.search(t):

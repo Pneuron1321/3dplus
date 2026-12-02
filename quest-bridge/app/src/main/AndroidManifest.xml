@@ -20,6 +20,8 @@
     <!-- страница клипов (2.7.0): клипы Моста 3 в «Фильмы/Plus» — чужие файлы; Android 13+ даёт их видеть
          только с «Видео» (только чтение видео, не всё хранилище); свои клипы камеры видны и без него -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- 2.8.21: треки для дек DJ-пульта — «Музыка/Plus-treki» (кладёт Termux: файлы чужие) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- «Запустить Плюса»: Termux RUN_COMMAND (Termux спросит разрешение) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
@@ -60,6 +62,22 @@
             android:taskAffinity="com.questclaude.bridge.chat"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 2.8.21: «Плюс · DJ» — DJ-пульт отдельной панелью (своя задача): кнопка «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА»,
+             есть и в библиотеке приложений. Панель пошире — цели крупнее для пальцев -->
+        <activity
+            android:name=".DjOkno"
+            android:exported="true"
+            android:label="Плюс · DJ"
+            android:taskAffinity="com.questclaude.bridge.dj"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="1440dp" android:defaultHeight="810dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

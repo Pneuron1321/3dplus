@@ -164,6 +164,8 @@ def slushat(pcm):
                     ITOGI.append('%.1f %s:%s' % ((i + len(chunk)) / 32000, lang, text))
                 confs = [w.get('conf', 0) for w in words]
                 a = exact(T['models'][lang]['phrases'], text, confs)
+                if a and a.startswith('snimok'):           # 2.8.20: снимок — сам по себе, одно слово выключено
+                    a = None
                 if a and a != 'stop':
                     hits.append((min(confs), a, words[-1]['end'] if a == 'wake' else None, 'точно',
                                  words[0]['start'] if a == 'wake' else None))

@@ -322,8 +322,19 @@ class MainActivity : Activity() {
 
     /** 2.8.14 (Александр 25.11: «нажимаю крестик — приложение должно закрываться со всем, что из-за него работает»). */
     override fun onDestroy() {
-        if (isFinishing) Hub.zakrytVsyo(this)
+        if (isFinishing) Hub.zakrytVsyo(this, "закрытием окна (не задачи)")
         super.onDestroy()
+    }
+
+    /**
+     * 2.8.20 (01.12: «мост упал» дважды, в журнале — «закрыт крестиком»): «назад» на контроллере закрывал окно, а с ним
+     * весь мост — захват, уши, эфир. Теперь «назад» только прячет окно (мост работает дальше); закрыть всё — крестик.
+     */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        Pamyat.zapis("«назад» в окне моста — окно спрятано, мост работает")
+        moveTaskToBack(true)
     }
 
 }

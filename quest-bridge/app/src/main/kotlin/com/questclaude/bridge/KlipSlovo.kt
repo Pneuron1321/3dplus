@@ -15,6 +15,8 @@ import java.io.File
  * Кнопка — в шторке «🎬 КЛИПЫ», /ear/klip?slovo=oba|sks|klip, у Плюса `efir klip slovo oba|sks|klip`.
  * Файл klip-slovo-2: «oba|sks|klip», вторым словом «0» — приманки выключены (2.8.17–2.8.18 писали klip-slovo — его не
  * читаем: там «sks 0» значило только «кс-кс-кс» и выключенные старые приманки). Обычная JVM — KlipSlovoTest.
+ * 2.8.20 (01.12: калибровка «кс-кс-кс» — клипы сохранялись прямо во время записи): проба — на N минут уши ловят команду
+ * клипа как обычно, но вместо клипа — сигнал «услышал бы» (KLIP_PROBA) и счёт; сама кончается, файл не пишется.
  */
 object KlipSlovo {
     const val OBA = "oba"
@@ -26,6 +28,9 @@ object KlipSlovo {
     @Volatile var primanki = true; private set
     @Volatile var versiya = 0; private set
     @Volatile private var dir: File? = null
+    /** 2.8.20: проба до этого мига (мс, часы шлема); сколько раз уши услышали бы клип за последнюю пробу. */
+    @Volatile var probaDoMs = 0L; private set
+    @Volatile var probaSchet = 0; private set
 
     fun zagruzit(d: File) {
         dir = d
@@ -87,8 +92,27 @@ object KlipSlovo {
         else -> true
     }
 
-    fun json() = "{\"slovo\":\"$slovo\",\"fraza\":\"${fraza()}\",\"primanki\":$primanki}"
+    /** Проба идёт? */
+    fun proba(now: Long = System.currentTimeMillis()) = now < probaDoMs
+
+    /** Проба на min минут (1–60); 0 или меньше — кончить сейчас. true — поменялось. Новая проба — счёт с нуля. */
+    fun postavitProbu(min: Double?, now: Long = System.currentTimeMillis()): Boolean {
+        if (min == null || min.isNaN()) return false
+        if (min <= 0) { val b = proba(now); probaDoMs = 0; return b }
+        if (!proba(now)) probaSchet = 0
+        probaDoMs = now + (min.coerceIn(1.0, 60.0) * 60_000).toLong()
+        return true
+    }
+
+    /** Уши услышали бы клип во время пробы. */
+    fun probaUslyshal() { probaSchet++ }
+
+    fun json(now: Long = System.currentTimeMillis()): String {
+        val p = if (proba(now) || probaSchet > 0)
+            ",\"proba\":{\"sek\":${if (proba(now)) (probaDoMs - now + 999) / 1000 else 0},\"slyshal\":$probaSchet}" else ""
+        return "{\"slovo\":\"$slovo\",\"fraza\":\"${fraza()}\",\"primanki\":$primanki$p}"
+    }
 
     /** Для тестов: как при первом запуске. */
-    internal fun zanovo() { slovo = OBA; primanki = true; dir = null; versiya++ }
+    internal fun zanovo() { slovo = OBA; primanki = true; dir = null; probaDoMs = 0; probaSchet = 0; versiya++ }
 }

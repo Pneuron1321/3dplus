@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""deki — треки для двух дек DJ-пульта (мост 2.8.21, окно «Плюс · DJ», страница «ДЕКИ»).
+
+Мост — приложение Android: в Ubuntu (/root/muzyka) он не видит. Эта команда кладёт копии треков музыки эфира (только
+/root/muzyka — свободные CC0/CC-BY, без Content ID; личные из /sdcard/Download/plus-treki-lichnoe — НЕТ: Twitch
+заглушит эфир) в общую папку шлема «Музыка/Plus-treki» (/sdcard/Music/Plus-treki). Повторно — только новое и
+изменённое, удалённые из /root/muzyka — убирает и оттуда. Мост читает папку сам (разрешение «Музыка»).
+Треки, собранные студией моста (plus-studiya-….m4a, 2.8.22), лежат там же — их deki не трогает. Треки с лицензией
+ND (без переделок, avtory.json) на деки не кладутся: смешивать — это переделка; в фоне эфира (muzyka) их играть можно.
+
+  deki              — сколько треков в /root/muzyka и сколько уже на деках
+  deki sinhron      — залить (после новых треков — снова)
+"""
+import json
+import os
+import re
+import shutil
+import sys
+
+IZ = os.environ.get('DEKI_IZ', '/root/muzyka')
+V = os.environ.get('DEKI_V', '/sdcard/Music/Plus-treki')
+EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
+SVOI = 'plus-studiya-'          # собрала студия моста — не из /root/muzyka, не убирать
+
+
+def treki(papka):
+    try:
+        return {f: os.stat(os.path.join(papka, f)) for f in os.listdir(papka)
+                if f.lower().endswith(EXT) and not f.startswith('.') and os.path.isfile(os.path.join(papka, f))}
+    except OSError:
+        return {}
+
+
+def nd(papka):
+    """Треки с лицензией ND по avtory.json («Автор (CC BY-ND 4.0)»): имена без расширения."""
+    try:
+        av = json.load(open(os.path.join(papka, 'avtory.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        return set()
+    return {k for k, v in av.items() if re.search(r'(^|[^a-z])nd([^a-z]|$)|noderiv|no deriv', str(v).lower().replace('-', ' '))}
+
+
+def mb(n):
+    return '%.0f МБ' % (n / 1048576) if n >= 1048576 else '%d КБ' % max(1, n // 1024)
+
+
+def sinhron():
+    iz = treki(IZ)
+    if not iz:
+        return 1, 'В %s треков нет — сначала «найди новые треки» (treki).' % IZ
+    bez = nd(IZ)
+    nd_n = len([f for f in iz if os.path.splitext(f)[0] in bez])
+    iz = {f: st for f, st in iz.items() if os.path.splitext(f)[0] not in bez}
+    try:
+        os.makedirs(V, exist_ok=True)
+        proba = os.path.join(V, '.proba')
+        open(proba, 'w').close()
+        os.remove(proba)
+    except OSError as e:
+        return 1, 'Нет доступа к %s (%s): в Termux один раз `termux-setup-storage` и «Разрешить».' % (V, e.strerror or e)
+    v = treki(V)
+    nov = obn = ubr = 0
+    for f, st in iz.items():
+        b = v.get(f)
+        if b is not None and b.st_size == st.st_size and int(b.st_mtime) == int(st.st_mtime):
+            continue
+        tmp = os.path.join(V, '.' + f + '.chast')
+        shutil.copyfile(os.path.join(IZ, f), tmp)
+        os.utime(tmp, (st.st_atime, st.st_mtime))
+        os.replace(tmp, os.path.join(V, f))
+        if b is None:
+            nov += 1
+        else:
+            obn += 1
+    for f in v:
+        if f not in iz and not f.startswith(SVOI):
+            os.remove(os.path.join(V, f))
+            ubr += 1
+    vsego = sum(st.st_size for st in iz.values())
+    return 0, 'Деки: новых %d, обновлено %d, убрано %d; всего %d треков (%s) в «Музыка/Plus-treki». В пульте — «ДЕКИ» → ' \
+              '«ТРЕК» (первый раз мост попросит «Музыку» — «Разрешить»).%s' % (nov, obn, ubr, len(iz), mb(vsego),
+              (' ND (без переделок) не на деках: %d — их только в фон.' % nd_n) if nd_n else '')
+
+
+def status():
+    iz = treki(IZ)
+    v = treki(V)
+    ne = [f for f in iz if f not in v]
+    if not v:
+        return 0, 'На деках треков нет (в %s — %d). Залить — deki sinhron.' % (IZ, len(iz))
+    return 0, 'На деках %d треков, в %s — %d%s.' % (len(v), IZ, len(iz), ('; не залито %d — deki sinhron' % len(ne)) if ne else '')
+
+
+def glavnaya(a):
+    if not a:
+        return status()
+    if a[0] in ('sinhron', 'zalit'):
+        return sinhron()
+    return 1, __doc__.split('\n\n')[-1].strip()
+
+
+if __name__ == '__main__':
+    k, t = glavnaya(sys.argv[1:])
+    print(t)
+    sys.exit(k)

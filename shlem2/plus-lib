@@ -399,7 +399,7 @@ def efir(a):
             k, out = 0, ['Клип по голосу — %s мин. Тихие клипы %s.' % (
                 ('%g' % (s_ / 60)).replace('.', ','), 'включены: о сохранении молчу, сигнал есть'
                 if d.get('tiho') else 'выключены: уши говорят, что сохранили')]
-    elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki'):
+    elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki', 'proba'):
         # 2.8.17: слово клипа; 2.8.19: oba (по умолчанию: «кс-кс-кс» и «клип клип») | sks | klip; slyshal — что слышат
         # уши; 2.8.18: primanki vkl|vykl — приманки правила «кс-кс-кс» («скажи», «скорее»…)
         if a[1] == 'slovo':
@@ -407,6 +407,12 @@ def efir(a):
             r = zapros(U, '/ear/klip' + q, 5)
         elif a[1] == 'primanki':
             q = '?primanki=' + ('1' if a[2] == 'vkl' else '0') if len(a) > 2 and a[2] in ('vkl', 'vykl') else ''
+            r = zapros(U, '/ear/klip' + q, 5)
+        elif a[1] == 'proba':
+            # 2.8.20 (01.12, калибровка): на N минут (по умолчанию 10) уши ловят команду клипа, но вместо клипа — сигнал
+            # «услышал бы» и счёт; сама кончается. proba vykl — кончить; proba status — как идёт
+            v = a[2] if len(a) > 2 else '10'
+            q = '' if v == 'status' else '?proba=' + ('0' if v in ('vykl', '0') else (v if re.fullmatch(r'\d+([.,]\d+)?', v) else '10'))
             r = zapros(U, '/ear/klip' + q, 5)
         else:
             r = zapros(U, '/ear/slyshal', 5)
@@ -417,6 +423,17 @@ def efir(a):
             k, out = 1, ['Слово клипа: нужен мост 2.8.17 (обнови приложение). Сейчас клип — «клип клип клип».']
         elif not d:
             k, out = 1, ['Слово клипа: непонятный ответ приложения.']
+        elif a[1] == 'proba':
+            p = d.get('proba')
+            if p is None and q.startswith('?proba=') and q != '?proba=0':
+                k, out = 1, ['Проба клипа — с моста 2.8.20; этот старее.']
+            elif p and p.get('sek'):
+                k, out = 0, ['Проба клипа идёт ещё %d:%02d: уши дают сигнал «услышал бы» (два средних одинаковых), клип не '
+                             'сохраняют; услышали %d раз. Кончить сразу — efir klip proba vykl.' % (
+                                 p['sek'] // 60, p['sek'] % 60, p.get('slyshal', 0))]
+            else:
+                k, out = 0, ['Пробы нет — клип по голосу сохраняется как обычно («%s»).%s' % (
+                    d.get('fraza'), (' Последняя проба: услышали %d раз.' % p.get('slyshal', 0)) if p else '')]
         elif a[1] in ('slovo', 'primanki'):
             pr = '' if 'primanki' not in d else (' Приманки «кс-кс-кс» %s.' % ('включены' if d.get('primanki') else 'выключены'))
             k, out = 0, ['Клип сейчас — «%s»%s.%s Переключить: efir klip slovo oba|sks|klip (кнопка — в «🎬 КЛИПЫ»).'
@@ -1351,8 +1368,139 @@ def klipy(a):
     if put == '/klipy':
         return 0, ['Страница клипов открыта, ещё %d мин %02d с.%s Адрес (%s) — на экране моста.' % (
             sek // 60, sek % 60, skolko, kak) + igra], None
+    zn = (' Или значок «Клипы Плюса» на айфоне — %s (тот же список, без ключа в адресе).' % d['znachok']) if d.get('znachok') else ''
     return 0, ['Страница клипов открыта на %d минут.%s На айфоне в Safari открой адрес с экрана моста (приложение 2): '
-               '%s — ключ в нём только на экране, вслух его не называй.' % ((sek + 59) // 60, skolko, kak) + igra], None
+               '%s — ключ в нём только на экране, вслух его не называй.' % ((sek + 59) // 60, skolko, kak) + zn + igra], None
+
+
+# ---------- dj: DJ-пульт (мост 2.8.21) ----------
+
+DJ_RUCHKI = ('filtr', 'nizkie', 'srednie', 'vysokie', 'eho')
+DJ_POLOSY = {'nizkie': 'низкие', 'srednie': 'середина', 'vysokie': 'высокие'}
+
+
+def dj_skazat(d):
+    p = d.get('dj') or {}
+    f = float(p.get('filtr') or 0)
+    ch = ['фильтр ' + ('нет' if abs(f) < 0.02 else ('срез высоких %d%%' % round(-f * 100) if f < 0 else 'срез низких %d%%' % round(f * 100)))]
+    kill = p.get('kill') or [False] * 3
+    for i, (k, imya) in enumerate(DJ_POLOSY.items()):
+        v = float(p.get(k) or 0)
+        ch.append('%s %s' % (imya, 'убраны' if kill[i] or v <= -0.98 else ('0' if v == 0 else ('%+d дБ' % round(v * 26 if v < 0 else v * 6)))))
+    e = float(p.get('eho') or 0)
+    ch.append('эхо ' + ('нет' if e < 0.01 else '%d%%' % round(e * 100)))
+    if p.get('tishe'):
+        ch.append('«тише» держат')
+    g = d.get('gromkost') or {}
+    return 'Пульт: %s. Музыка: шлем %s%%, эфир %s%%.' % (', '.join(ch), g.get('shlem', '?'), g.get('efir', '?'))
+
+
+def dj(a):
+    """dj — ручки DJ-пульта сейчас; dj filtr -0.5 (−1 — срез высоких … 1 — срез низких, 0 — без фильтра);
+    dj nizkie|srednie|vysokie -1…1 (−1 — убрать, 0 — как есть, 1 — +6 дБ); dj eho 0…1; dj ubrat nizkie vkl|vykl;
+    dj tishe vkl|vykl; dj sbros. Окно пульта — «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА» приложения 2."""
+    U = os.environ.get('KLIPY_URL') or APP
+    q = ''
+    if a and a[0] == 'zapis':
+        return dj_zapis(U, a[1:])
+    if a:
+        c, v = a[0], (a[1].replace(',', '.') if len(a) > 1 else '')
+        if c in DJ_RUCHKI and re.fullmatch(r'-?\d+(\.\d+)?', v):
+            q = '?%s=%s' % (c, v)
+        elif c == 'ubrat' and len(a) > 2 and a[1] in DJ_POLOSY and a[2] in ('vkl', 'vykl'):
+            q = '?kill_%s=%s' % (a[1][0], '1' if a[2] == 'vkl' else '0')
+        elif c == 'tishe' and v in ('vkl', 'vykl'):
+            q = '?tishe=' + ('1' if v == 'vkl' else '0')
+        elif c == 'sbros':
+            q = '?sbros=1'
+        else:
+            return 1, [dj.__doc__.replace('\n    ', ' ')], None
+    r = zapros(U, '/dj' + q, 5)
+    if r is None:
+        return 1, [MOLCHIT], None
+    if r[0] == 404:
+        return 1, ['DJ-пульт — с моста 2.8.21; этот старее.'], None
+    d = razobrat(r[1]) or {}
+    if d.get('oshibka'):
+        return 1, ['DJ-пульт: ' + str(d['oshibka'])], None
+    return 0, [dj_skazat(d)], None
+
+
+def dj_zapis(U, a):
+    """dj zapis — идёт ли запись; dj zapis start [golos] — начать (golos — и голос с микрофона); dj zapis stop —
+    кончить и сохранить; dj zapis golos vkl|vykl."""
+    c = a[0] if a else ''
+    q = {'': '', 'status': '', 'start': '?start=1' + ('&golos=1' if 'golos' in a[1:] else ''), 'stop': '?stop=1'}.get(c)
+    if c == 'golos' and len(a) > 1 and a[1] in ('vkl', 'vykl'):
+        q = '?golos=' + ('1' if a[1] == 'vkl' else '0')
+    if q is None:
+        return 1, [dj_zapis.__doc__.replace('\n    ', ' ')], None
+    r = zapros(U, '/dj/zapis' + q, 10)
+    if r is None:
+        return 1, [MOLCHIT], None
+    if r[0] == 404:
+        return 1, ['Запись пульта — с моста 2.8.21; этот старее.'], None
+    d = razobrat(r[1]) or {}
+    if d.get('oshibka') and not d.get('idet'):
+        return 1, ['Запись пульта: ' + str(d['oshibka'])], None
+    sek = int(d.get('sek') or 0)
+    vr = '%d:%02d' % (sek // 60, sek % 60) if sek < 3600 else '%d:%02d:%02d' % (sek // 3600, sek // 60 % 60, sek % 60)
+    if d.get('idet'):
+        return 0, ['Запись идёт %s%s → %s/%s. Кончить — dj zapis stop.' % (
+            vr, ' (с голосом)' if d.get('golos') else '', d.get('papka'), d.get('imya'))], None
+    if d.get('sohranen'):
+        return 0, ['Записи нет. Последняя сохранена: %s/%s (на айфоне — значок «Клипы Плюса»). Начать — dj zapis start.' % (
+            d.get('papka'), d['sohranen'])], None
+    return 0, ['Записи нет. Начать — dj zapis start (с голосом — dj zapis start golos).'], None
+
+
+# ---------- snimok: кадр эфира в галерею (мост 2.8.20) ----------
+
+SNIMOK_STARYJ = 'Снимок — с моста 2.8.20; этот старее (обнови приложение 2).'
+
+
+def snimok(a):
+    """snimok — кадр эфира целиком (что видят зрители: игра, окно камеры, все плашки) в «Изображения/Plus»;
+    snimok slovo odno|dva — по голосу одно «снимок» или «снимок снимок» (по умолчанию два: одно слово уши слышат в
+    «сними маску», «с ними», «снизу»); snimok aifon vkl|vykl — открывать ли айфону страницу клипов после клипа и снимка;
+    snimok nastroyki — как сейчас."""
+    U = os.environ.get('KLIPY_URL') or APP
+    c = a[0] if a else ''
+    if c in ('slovo', 'aifon', 'nastroyki'):
+        q = ''
+        if c == 'slovo':
+            v = {'odno': 'odno', '1': 'odno', 'dva': 'dva', '2': 'dva'}.get(a[1] if len(a) > 1 else '')
+            if not v:
+                return 1, ['snimok slovo odno — по одному «снимок»; snimok slovo dva — «снимок снимок».'], None
+            q = '?snimok=' + v
+        elif c == 'aifon':
+            v = {'vkl': '1', 'vykl': '0', '1': '1', '0': '0'}.get(a[1] if len(a) > 1 else '')
+            if not v:
+                return 1, ['snimok aifon vkl|vykl — открывать ли айфону страницу клипов после клипа и снимка.'], None
+            q = '?aifon=' + v
+        r = zapros(U, '/klip/upr' + q, 5)
+        if r is None:
+            return 1, [MOLCHIT], None
+        d = razobrat(r[1]) or {}
+        if 'snimok' not in d:
+            return 1, [SNIMOK_STARYJ], None
+        sl = 'одно «снимок»' if d['snimok'] == 'odno' else '«снимок снимок» (два подряд)'
+        ai = ('после клипа и снимка по голосу страница клипов айфону открывается сама на 15 минут'
+              if d.get('aifon') else 'страница клипов айфону — только по команде klipy')
+        return 0, ['Снимок по голосу: %s; %s.' % (sl, ai)], None
+    if c not in ('', 'sdelat', 'seychas'):
+        return 1, [snimok.__doc__.replace('\n    ', ' ')], None
+    r = zapros(U, '/snimok', 10)
+    if r is None:
+        return 1, [MOLCHIT], None
+    if r[0] == 404:
+        return 1, [SNIMOK_STARYJ], None
+    d = razobrat(r[1]) or {}
+    if not d.get('ok'):
+        return 1, ['Снимок не вышел: %s.' % (d.get('oshibka') or 'мост не ответил')], None
+    otk = 'кадр эфира со всеми плашками' if d.get('otkuda') == 'efir' else 'вид шлема (эфира нет — без плашек)'
+    return 0, ['Снимок сохранён: %s, %s×%s, %s КБ — %s. На айфоне — значок «Клипы Плюса» (http://plus.local:8770/klipy).' % (
+        otk, d.get('w'), d.get('h'), d.get('kb'), d.get('put'))], None
 
 
 # ---------- scena, vid: оформление эфира «Визор» (мост 2.7.0) ----------
@@ -1601,7 +1749,8 @@ def vid_plus_fon(U, a):
                'vid fon %s 0.1.' % ('зелёный' if d.get('fon') == 'zel' else 'синий', d.get('sila'), kraya, d.get('fon'), d.get('fon'))], None
 
 
-INSTRUMENTY = {'kadr': kadr, 'efir': efir, 'kamera': kamera, 'karta': karta, 'most3': most3, 'klipy': klipy}
+INSTRUMENTY = {'kadr': kadr, 'efir': efir, 'kamera': kamera, 'karta': karta, 'most3': most3, 'klipy': klipy, 'snimok': snimok,
+               'dj': dj}
 INSTRUMENTY.update(scena=scena, vid=vid)                  # оформление «Визор» (2.7.0)
 
 

@@ -24,6 +24,9 @@ import kotlin.concurrent.thread
  * приложения 2 и только без эфира (экран — в кадре); в /klipy, Termux и голос он не уходит.
  * По истечении ключ мёртв (404), порт закрыт. Только чтение и только клипы из списка галереи:
  * в адресе — номер клипа, не путь. Обычная JVM — проверяется на столе (KlipyStranicaTest).
+ * 2.8.20: и снимки кадра эфира («Изображения/Plus», Snimok) — карточкой с «Скачать»; та же страница по постоянному
+ * адресу http://plus.local:8770/klipy (dverHtml: ссылки — уже с ключом) — значок на экране айфона; после клипа или
+ * снимка по голосу страница открывается сама (KlipNastroyki.aifon).
  */
 class KlipyStranica(
     private val galereya: Galereya,
@@ -42,8 +45,9 @@ class KlipyStranica(
         fun zakryt(): String
     }
 
-    /** Клип галереи: id — номер в MediaStore; ms — когда сохранён; dlitMs 0 — не знаем. */
-    class Klip(val id: Long, val imya: String, val ms: Long, val dlitMs: Long, val bait: Long)
+    /** Клип галереи: id — номер в MediaStore; ms — когда сохранён; dlitMs 0 — не знаем; foto — снимок (JPEG, 2.8.20). */
+    class Klip(val id: Long, val imya: String, val ms: Long, val dlitMs: Long, val bait: Long, val foto: Boolean = false,
+               val audio: Boolean = false)
 
     /** Открытый файл клипа: длина и чтение с места (Range). */
     interface Fayl : Closeable {
@@ -168,6 +172,16 @@ class KlipyStranica(
         return "{\"ok\":true,\"otkryta\":false}"
     }
 
+    /**
+     * 2.8.20: страница для значка на айфоне — http://plus.local:8770/klipy (сервер страницы камеры, без ключа в адресе):
+     * открыта — тот же список, ссылки на этот сервер уже с ключом; закрыта — как открыть.
+     */
+    fun dverHtml(): String {
+        val a = adres()
+        if (a == null || !otkryta) return DVER_ZAKRYTA
+        return html(spisok(), baza = a)
+    }
+
     // ---------- HTTP ----------
 
     private fun spisok(): List<Klip> {
@@ -191,7 +205,7 @@ class KlipyStranica(
 
     /**
      * Логика ответа (без сокета — для тестов): метод, путь запроса, заголовок Range.
-     * /k/<ключ>/ — страница; p/<id>.jpg — кадр; v/<id>.mp4 — смотреть; d/<id>.mp4 — скачать.
+     * /k/<ключ>/ — страница; p/<id>.jpg — кадр; v/<id>.mp4 — смотреть; d/<id>.mp4 — скачать (снимок: v/ и d/<id>.jpg).
      */
     fun obrabotat(metod: String, zapros: String, range: String? = null): Otvet {
         if (metod != "GET" && metod != "HEAD") return tekst(405, "GET only")
@@ -230,13 +244,14 @@ class KlipyStranica(
     private fun fayl(k: Klip, range: String?, skachat: Boolean): Otvet {
         val f = try { galereya.otkryt(k) } catch (e: Exception) { null } ?: return net()
         val n = f.dlina
+        val tip = when { k.foto -> "image/jpeg"; k.audio -> "audio/mp4"; else -> "video/mp4" }
         val dop = mutableListOf("Accept-Ranges: bytes", "Cache-Control: no-store")
-        if (skachat) dop += "Content-Disposition: " + vlozhenie(k.imya)
+        if (skachat) dop += "Content-Disposition: " + vlozhenie(k.imya, k.foto, k.audio)
         val d = diapazon(range, n)
         return when {
-            d == null -> Otvet(200, "video/mp4", zagolovki = dop, fayl = f, ot = 0, dlina = n)
+            d == null -> Otvet(200, tip, zagolovki = dop, fayl = f, ot = 0, dlina = n)
             d.isEmpty() -> { f.close(); Otvet(416, "text/plain", zagolovki = dop + "Content-Range: bytes */$n") }
-            else -> Otvet(206, "video/mp4", zagolovki = dop + "Content-Range: bytes ${d.first}-${d.last}/$n",
+            else -> Otvet(206, tip, zagolovki = dop + "Content-Range: bytes ${d.first}-${d.last}/$n",
                 fayl = f, ot = d.first, dlina = d.last - d.first + 1)
         }
     }
@@ -293,22 +308,32 @@ class KlipyStranica(
 
     // ---------- страница ----------
 
-    fun html(klipy: List<Klip>): String {
+    /** Страница списка; baza — начало ссылок ("" — свои, относительные; для значка — адрес с ключом, 2.8.20). */
+    fun html(klipy: List<Klip>, baza: String = ""): String {
         val do_ = Calendar.getInstance(zona).apply { timeInMillis = doMs }
         val doCh = "%d:%02d".format(do_.get(Calendar.HOUR_OF_DAY), do_.get(Calendar.MINUTE))
+        val b = baza
         val karty = klipy.joinToString("\n") { k ->
             val (kto, cls) = kto(k.imya)
-            val dl = if (k.dlitMs > 0) "<span class=\"dl\">${dlitelnost(k.dlitMs)}</span>" else ""
-            """<div class="k"><div class="kadr" onclick="igrat(this,${k.id})"><img src="p/${k.id}.jpg" alt="" loading="lazy" onerror="this.remove()"><span class="pl">▶</span>$dl</div>
+            if (k.audio) """<div class="k"><div class="zv"><span class="nota">♪</span><audio controls preload="none" src="${b}v/${k.id}.m4a"></audio></div>
 <div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div><div class="m">${listOfNotNull(if (k.dlitMs > 0) dlitelnost(k.dlitMs) else null, razmer(k.bait)).joinToString(" · ")}</div></div>
-<a class="s" href="d/${k.id}.mp4" download>Скачать</a></div></div>"""
+<a class="s" href="${b}d/${k.id}.m4a" download>Скачать</a></div></div>"""
+            else if (k.foto) """<div class="k"><a class="kadr" href="${b}v/${k.id}.jpg"><img src="${b}p/${k.id}.jpg" alt="" loading="lazy" onerror="this.remove()"></a>
+<div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div><div class="m">${razmer(k.bait)}</div></div>
+<a class="s" href="${b}d/${k.id}.jpg" download>Скачать</a></div></div>"""
+            else {
+            val dl = if (k.dlitMs > 0) "<span class=\"dl\">${dlitelnost(k.dlitMs)}</span>" else ""
+            """<div class="k"><div class="kadr" onclick="igrat(this,${k.id})"><img src="${b}p/${k.id}.jpg" alt="" loading="lazy" onerror="this.remove()"><span class="pl">▶</span>$dl</div>
+<div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div><div class="m">${listOfNotNull(if (k.dlitMs > 0) dlitelnost(k.dlitMs) else null, razmer(k.bait)).joinToString(" · ")}</div></div>
+<a class="s" href="${b}d/${k.id}.mp4" download>Скачать</a></div></div>"""
+            }
         }
-        val pusto = if (klipy.isEmpty()) "<p class=\"pusto\">Клипов пока нет. Скажи Плюсу «сохрани клип» — клип игры или камеры появится здесь.</p>" else ""
+        val pusto = if (klipy.isEmpty()) "<p class=\"pusto\">Пока пусто. Скажи «снимок снимок» (кадр эфира) или «кс-кс-кс» (клип) — появится здесь.</p>" else ""
         val igra = if (galereya.vidnoVse) "" else "<p class=\"vn\">Клипы игры (Мост 3) не видны: мосту 2 нужен доступ к видео. В приложении 2 нажми «КЛИПЫ» и «Разрешить».</p>"
         return """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0E1014"><title>Клипы Плюса</title>
+<meta name="theme-color" content="#0E1014"><meta name="apple-mobile-web-app-title" content="Клипы Плюса"><title>Клипы Плюса</title>
 <style>
 :root{--g:#0E1014;--g2:#171A20;--z:#F2C230;--l:#EEF2F7;--a:#FF4A2B;--t:#8B93A1}
 *{box-sizing:border-box}
@@ -323,7 +348,8 @@ background:rgba(14,16,20,.72);border:2px solid var(--z);color:var(--z);font-size
 .dl{position:absolute;right:10px;bottom:10px;background:rgba(14,16,20,.8);color:var(--l);border-radius:8px;padding:2px 8px;font-size:15px;font-variant-numeric:tabular-nums}
 .niz{display:flex;align-items:center;gap:12px;padding:14px 16px}
 .o{flex:1;min-width:0}.z{font-size:19px}.m{color:var(--t);font-size:16px;font-variant-numeric:tabular-nums}
-b.igra{color:var(--z)}b.kam{color:var(--a)}b.dr{color:var(--l)}
+b.igra{color:var(--z)}b.kam{color:var(--a)}b.dr{color:var(--l)}b.sn{color:#7FD3FF}b.zp{color:#7BE0A0}a.kadr{display:block}
+.zv{display:flex;align-items:center;gap:14px;padding:16px 16px 0}.nota{font-size:34px;color:#7BE0A0}.zv audio{flex:1;min-width:0}
 a.s{flex:none;background:var(--z);color:var(--g);text-decoration:none;font-weight:700;font-size:18px;padding:14px 18px;border-radius:14px}
 .pusto,.vn{background:var(--g2);border-radius:14px;padding:16px}.vn{border-left:4px solid var(--a)}
 small{color:var(--t);font-size:15px;display:block;margin-top:18px}
@@ -333,13 +359,14 @@ small{color:var(--t);font-size:15px;display:block;margin-top:18px}
 $igra$pusto
 $karty
 <small>«Скачать» кладёт файл в «Загрузки» (приложение «Файлы»); в «Фото» — открой его там и «Поделиться → Сохранить видео».
-Адрес с ключом — не пересылай: через 15 минут он перестанет работать.</small>
+Снимок — в «Фото»: нажми на картинку, подержи на ней палец → «Сохранить в Фото».
+${if (b.isEmpty()) "Адрес с ключом — не пересылай: через 15 минут он перестанет работать." else "Значок на экране «Домой»: «Поделиться» → «На экран «Домой»» — адрес не меняется, страница открывается сама после клипа или снимка."}</small>
 <script>
 var konec=Date.now()+$ostalos*1000;
 function t(){var s=Math.max(0,Math.round((konec-Date.now())/1000)),e=document.getElementById('ost');
 e.textContent=s>0?('ещё '+Math.floor(s/60)+':'+('0'+s%60).slice(-2)):'закрыта';if(s>0)setTimeout(t,1000)}t();
 function igrat(el,id){if(el.querySelector('video'))return;var v=document.createElement('video');
-v.src='v/'+id+'.mp4';v.controls=true;v.playsInline=true;v.setAttribute('playsinline','');v.autoplay=true;v.preload='metadata';
+v.src='${b}v/'+id+'.mp4';v.controls=true;v.playsInline=true;v.setAttribute('playsinline','');v.autoplay=true;v.preload='metadata';
 el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
 </script></body></html>"""
     }
@@ -358,7 +385,15 @@ el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
         const val MAKS_CHUZHIH = 20
         private const val PREVYU_KESH = 60
         private const val SPISOK_MS = 3000L
-        private val MARSHRUT = Regex("([pvd])/(\\d{1,18})\\.(jpg|mp4)")
+        private val MARSHRUT = Regex("([pvd])/(\\d{1,18})\\.(jpg|mp4|m4a)")
+        /** Значок айфона, а страница клипов закрыта (2.8.20). */
+        val DVER_ZAKRYTA = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-title" content="Клипы Плюса"><meta name="color-scheme" content="dark"><title>Клипы Плюса</title>
+<style>body{margin:0;background:#0E1014;color:#EEF2F7;font:18px/1.4 -apple-system,system-ui,sans-serif;padding:20px 16px}
+h1{font-size:30px;margin:0 0 12px}h1 span{color:#F2C230}p{background:#171A20;border-radius:14px;padding:16px}</style></head>
+<body><h1>Клипы <span>Плюса</span></h1><p>Сейчас закрыто. Скажи «снимок снимок» или «кс-кс-кс» — страница откроется сама на 15 минут
+(или Плюсу: «открой клипы»). Потом нажми значок ещё раз.</p></body></html>"""
         private val MESYACY = arrayOf("янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
         /** Как ключ камеры: без 0/o, 1/l — легко вписать с экрана шлема в Safari. */
         private const val BUKVY = "abcdefghijkmnpqrstuvwxyz23456789"
@@ -369,9 +404,13 @@ el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
             return (1..10).map { BUKVY[r.nextInt(BUKVY.length)] }.joinToString("")
         }
 
-        /** Кто снял: по имени файла (most3-igra-… — Мост 3, plus-klip-… — камера моста 2). */
+        /** Кто снял: по имени файла (most3-igra-… — Мост 3, plus-klip-shlem-… — шлем (эфир, 2.7.9), plus-klip-… — камера
+         *  моста 2, plus-snimok-… — снимок, 2.8.20). */
         fun kto(imya: String): Pair<String, String> = when {
             imya.startsWith("most3-") -> "Игра" to "igra"
+            imya.startsWith("plus-snimok-") -> "Снимок" to "sn"
+            imya.startsWith("plus-miks-") -> "Микс" to "zp"
+            imya.startsWith("plus-klip-shlem-") -> "Шлем" to "dr"
             imya.startsWith("plus-klip-") -> "Камера" to "kam"
             else -> "Клип" to "dr"
         }
@@ -421,12 +460,13 @@ el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
             append('"')
         }
 
-        /** Content-Disposition для «Скачать»: имя — только латиница, цифры, «.-_» и .mp4. */
-        fun vlozhenie(imya: String): String {
+        /** Content-Disposition для «Скачать»: имя — только латиница, цифры, «.-_» и .mp4 (снимок — .jpg). */
+        fun vlozhenie(imya: String, foto: Boolean = false, audio: Boolean = false): String {
             var s = imya.map { if (it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in ".-_") it else '_' }
                 .joinToString("").trimStart('.').take(120)
-            if (s.isEmpty() || s.all { it == '_' }) s = "klip"
-            if (!s.endsWith(".mp4", ignoreCase = true)) s += ".mp4"
+            if (s.isEmpty() || s.all { it == '_' }) s = when { foto -> "snimok"; audio -> "miks"; else -> "klip" }
+            val r = when { foto -> ".jpg"; audio -> ".m4a"; else -> ".mp4" }
+            if (!s.endsWith(r, ignoreCase = true)) s += r
             return "attachment; filename=\"$s\""
         }
     }

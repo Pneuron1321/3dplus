@@ -114,4 +114,27 @@ class KlipSlovoTest {
         e.zapomnit("скс кс", listOf(1.0, 1.0), ms = 200, fraza = true)               // 2.8.19: посреди фразы — с меткой
         assertTrue(e.slyshalJson().endsWith("{\"ms\":200,\"t\":\"скс кс\",\"c\":[1.00,1.00],\"fraza\":true}]"))
     }
+
+    /** 2.8.20: проба на время теста — сама кончается, счёт с нуля у новой пробы, json показывает остаток и счёт. */
+    @Test fun proba() {
+        KlipSlovo.zanovo()
+        try {
+            val t = 1_000_000L
+            assertFalse(KlipSlovo.proba(t))
+            assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true}", KlipSlovo.json(t))
+            assertTrue(KlipSlovo.postavitProbu(10.0, t))
+            assertTrue(KlipSlovo.proba(t + 599_000)); assertFalse(KlipSlovo.proba(t + 600_000))   // ровно 10 минут
+            KlipSlovo.probaUslyshal(); KlipSlovo.probaUslyshal()
+            assertTrue(KlipSlovo.json(t + 60_000).endsWith(",\"proba\":{\"sek\":540,\"slyshal\":2}}"))
+            assertTrue(KlipSlovo.json(t + 700_000).endsWith(",\"proba\":{\"sek\":0,\"slyshal\":2}}"))   // итог остаётся
+            assertTrue(KlipSlovo.postavitProbu(0.5, t + 700_000))                                   // меньше минуты — минута
+            assertTrue(KlipSlovo.proba(t + 759_000)); assertFalse(KlipSlovo.proba(t + 760_000))
+            assertEquals(0, KlipSlovo.probaSchet)                                                    // новая проба — с нуля
+            assertTrue(KlipSlovo.postavitProbu(999.0, t)); assertTrue(KlipSlovo.proba(t + 3_599_000))   // до 60 минут
+            assertFalse(KlipSlovo.proba(t + 3_600_000))
+            assertTrue(KlipSlovo.postavitProbu(0.0, t)); assertFalse(KlipSlovo.proba(t))             // кончить сразу
+            assertFalse(KlipSlovo.postavitProbu(0.0, t)); assertFalse(KlipSlovo.postavitProbu(null, t))
+            assertEquals(KlipSlovo.OBA, KlipSlovo.slovo)                                             // слово не трогает
+        } finally { KlipSlovo.zanovo() }
+    }
 }

@@ -49,6 +49,7 @@ class Varyant(val imya: String, val mest: Int, val gosti: List<Gost>, val niz: L
 
 fun main(args: Array<String>) {
     val out = File(args.getOrElse(0) { "maket-out" }).apply { mkdirs() }
+    if (System.getenv("MAKET_TOLKO") == "dj") { kadryDj(out); return }     // 2.8.21: только DJ-пульт
     val siniy = 0xFF2D4B5E.toInt() to 0xFF16222C.toInt()
     val lilovyy = 0xFF4A3A5E.toInt() to 0xFF221A2E.toInt()
     val varyanty = listOf(
@@ -80,6 +81,7 @@ fun main(args: Array<String>) {
         println("ok: $f")
     }
     kadryVizor(out)                                                   // стиль «Визор» (2.7.0): кадры и сцены
+    kadryDj(out)                                                      // DJ-пульт (2.8.21)
 }
 
 private fun kadr(v: Varyant, dir: File): ABitmap {

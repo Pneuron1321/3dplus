@@ -42,6 +42,10 @@ class Pleer(private val ctx: Context) {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
         setPadding(0, 10, 0, 20)
+        // 2.8.21: DJ-пульт — своё окно (DjOkno), пальцами
+        addView(knopka("🎛 DJ-ПУЛЬТ — открыть окно") {
+            ctx.startActivity(android.content.Intent(ctx, DjOkno::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
         addView(seychas)
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL

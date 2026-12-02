@@ -1141,6 +1141,24 @@ def klip_gotov(t):
         pass
 
 
+def snimok_net(t):
+    """2.8.20: «снимок снимок» — мост сохраняет сам и щёлкает затвором; сюда приходит, только если не вышло. В ухо — почему."""
+    try:
+        d = json.loads(t or '{}')
+    except ValueError:
+        d = {}
+    tekst = 'Снимок не вышел: %s.' % (d.get('oshibka') or 'мост не ответил')
+    print(time.strftime('%H:%M:%S'), 'снимок:', (t or '')[:300], flush=True)
+    try:
+        os.makedirs(G_Q, exist_ok=True)
+        put = os.path.join(G_Q, '%d.uho' % time.time_ns())
+        with open(put + '.tmp', 'w') as f:
+            f.write(tekst)
+        os.replace(put + '.tmp', put)
+    except OSError:
+        pass
+
+
 def plenka(n, ms):
     """«Чек чек» (7 кадров, ±1,5 с) и «зум чек» (13, ±3 с): плёнка момента
     команды — Плюсу сразу, как «зум зум». В фоне: приложение ждёт кадры
@@ -1569,6 +1587,8 @@ def handle(e, sluh):
         plenka('7' if t == '7' else '13', e.get('ms'))
     elif kind == 'klip':
         klip_gotov(t)
+    elif kind == 'snimok':                 # 2.8.20: снимок не вышел (вышел — только щелчок затвора из моста)
+        snimok_net(t)
     elif kind == 'zahvat':
         zahvat_oborvan(t)
     elif kind == 'compact':

@@ -73,6 +73,9 @@ class EarService : Service() {
         private const val UHO = "rezhim:uho"
         /** 2.8.19: один зов клипа — один клип: второй итог того же «кс-кс-кс» (модель режет его на «скс | кс») — мимо. */
         private const val KLIP_ODIN_ZOV_MS = 3000L
+        /** 2.8.20: «снимок снимок» (povtory) и одно «снимок» (phrases; только при KlipNastroyki.snimokOdno). */
+        private const val SNIMOK = "snimok"
+        private const val SNIMOK_ODNO = "snimok:odno"
 
         @Volatile var running = false
         @Volatile var status = "Уши выключены."
@@ -268,6 +271,7 @@ class EarService : Service() {
             for (g in feedGrammar(pre, ears)) {         // итоги внутри кольца — не теряем
                 Hub.ear.zapomnit(g.text, g.confs, fraza = true)
                 klipIzItoga(triggers, g.lang, slovaIz(g))?.let { zapustitKlip(it, "фраза") }   // 2.8.19
+                triggers.povtor(g.lang, slovaIz(g), SNIMOK)?.let { zapustitSnimok() }          // 2.8.20
                 val (c, st) = grammarPart(g)
                 if (c != null && cmdNow == null) cmdNow = c
                 if (st) stopPending = true
@@ -322,7 +326,10 @@ class EarService : Service() {
                             // и клип, и вызов); сам по себе, мимо выбора вызова ниже
                             (klipIzItoga(triggers, e.lang, words) ?: tochno?.takeIf { it.action == "klip" && KlipSlovo.klip() })
                                 ?.let { zapustitKlip(it, "уши") }
-                            val h0 = tochno?.takeIf { it.action != "klip" }
+                            // 2.8.20: снимок — «снимок снимок» где угодно в итоге; одно «снимок» — только если включено
+                            (triggers.povtor(e.lang, words, SNIMOK) ?: tochno?.takeIf { it.action == SNIMOK_ODNO && KlipNastroyki.snimokOdno })
+                                ?.let { zapustitSnimok() }
+                            val h0 = tochno?.takeIf { it.action != "klip" && it.action != SNIMOK_ODNO }
                             // «плюс плюс в ухо» — вызов, а «в ухо» — уже фраза после него (для Whisper)
                             val uho = h0?.action == UHO
                             val h = if (uho) Triggers.Hit("wake", e.lang, h0!!.conf) else h0
@@ -485,6 +492,7 @@ class EarService : Service() {
                         Hub.ear.zapomnit(g.text, g.confs, fraza = true)
                         // 2.8.19: «кс-кс-кс» / «клип клип» посреди фразы после «плюс плюс» — клип, фраза идёт дальше
                         klipIzItoga(triggers, e.lang, wordsOf(json, "result"))?.let { zapustitKlip(it, "фраза") }
+                        triggers.povtor(e.lang, wordsOf(json, "result"), SNIMOK)?.let { zapustitSnimok() }   // 2.8.20
                         val (c, st) = grammarPart(g)
                         if (c != null && cmd == null) cmd = c
                         st
@@ -685,7 +693,7 @@ class EarService : Service() {
     /** Свой сигнал через AudioTrack: системный ToneGenerator на Quest не звучал. */
     /** 2.8.19: в итоге грамматики — клип? «кс-кс-кс» (Triggers.seriya) и «клип клип» (Triggers.povtor), как велит KlipSlovo. */
     private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? =
-        (if (KlipSlovo.ks()) t.seriya(lang, words) else null) ?: (if (KlipSlovo.klip()) t.povtor(lang, words) else null)
+        (if (KlipSlovo.ks()) t.seriya(lang, words) else null) ?: (if (KlipSlovo.klip()) t.povtor(lang, words, "klip") else null)
 
     @Volatile private var klipBylMs = 0L
 
@@ -700,6 +708,13 @@ class EarService : Service() {
         val now = SystemClock.uptimeMillis()
         if (now - klipBylMs < KLIP_ODIN_ZOV_MS) return
         klipBylMs = now
+        if (KlipSlovo.proba()) {                      // 2.8.20: проба — только сигнал и счёт, клипа нет
+            KlipSlovo.probaUslyshal()
+            beep(Signal.Kind.KLIP_PROBA)
+            status = "Уши: проба — клип был бы (${KlipSlovo.probaSchet}-й), не сохраняю."
+            Pamyat.zapis("клип ($gde, ${h.action}): проба, ${KlipSlovo.probaSchet}-й")
+            return
+        }
         val sek = KlipNastroyki.sek
         if (KlipPovtor.skolko(sek) == null) {
             beep(Signal.Kind.KLIP_UZHE)
@@ -721,6 +736,30 @@ class EarService : Service() {
             }
             status = when { uzhe -> "Уши: этот момент уже в прошлом клипе."; ok -> "Уши: клип сохранён."; else -> "Уши: клип не сохранился." }
             Pamyat.zapis("клип ($gde, ${h.action}): $r")
+            if (ok) Hub.aifonPosle()                  // 2.8.20: айфону — страница клипов на 15 минут (значок plus.local:8770/klipy)
+        }
+    }
+
+    @Volatile private var snimokBylMs = 0L
+
+    /**
+     * 2.8.20 «снимок» (Snimok): кадр эфира целиком — в «Изображения/Plus». Сохранил — щелчок затвора (голос молчит),
+     * страница клипов айфону на 15 минут; не вышло — сигнал вниз, уши Termux скажут почему. Один зов — один снимок.
+     */
+    private fun zapustitSnimok() {
+        if (Hub.gostiZvuchat) return
+        val now = SystemClock.uptimeMillis()
+        if (now - snimokBylMs < Snimok.ODIN_ZOV_MS) return
+        snimokBylMs = now
+        status = "Уши: снимок…"
+        thread(name = "snimok", isDaemon = true) {
+            val r = try { Hub.snimok?.invoke() ?: "{\"oshibka\":\"захват не идёт — снимка нет\"}" }
+                catch (e: Exception) { "{\"oshibka\":${FrameServer.json(e.message ?: "снимок не вышел")}}" }
+            val ok = r.contains("\"ok\":true")
+            if (ok) { beep(Signal.Kind.SNIMOK); Hub.aifonPosle() }
+            else { beep(Signal.Kind.KLIP_NET); Hub.ear.post("snimok", r) }
+            status = if (ok) "Уши: снимок сохранён." else "Уши: снимок не сохранился."
+            Pamyat.zapis("снимок: $r")
         }
     }
 
@@ -881,7 +920,7 @@ class EarService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         // только главное окно моста: закрыли окно чата (своя задача) — мост живёт дальше
-        if (Hub.glavnoeOkno(rootIntent)) Hub.zakrytVsyo(this)
+        if (Hub.glavnoeOkno(rootIntent)) Hub.zakrytVsyo(this, "крестиком (задачу убрали)")
     }
 
     override fun onDestroy() {

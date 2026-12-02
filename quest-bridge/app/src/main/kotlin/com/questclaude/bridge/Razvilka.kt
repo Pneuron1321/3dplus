@@ -199,6 +199,26 @@ class Razvilka(private val w: Int, private val h: Int) {
     }
     @Volatile var etalon: Etalon? = null
 
+    /** 2.8.20 «снимок» (Snimok): заказ одного кадра эфира целиком; берёт поток развилки, зовёт vzyat(w, h, rgba). */
+    private val snimokZakaz = java.util.concurrent.atomic.AtomicReference<((Int, Int, ByteArray) -> Unit)?>(null)
+
+    /**
+     * Заказать снимок: следующий кадр выхода эфира (со слоями и окном камеры, самый большой; нет его — клип шлема)
+     * читается целиком прямо перед кодировщиком. [vzyat] получает размер и RGBA (строки снизу вверх) на потоке развилки —
+     * пусть только отдаст байты дальше. false — выхода со слоями нет (эфир не идёт).
+     */
+    fun zakazatSnimok(vzyat: (Int, Int, ByteArray) -> Unit): Boolean {
+        if (!sync { outs.any { it.sloi } }) return false
+        snimokZakaz.set(vzyat)
+        return true
+    }
+
+    /** Не дождались — заказ снять (иначе он сработал бы в следующем эфире). */
+    fun otmenitSnimok() = snimokZakaz.set(null)
+
+    private fun celSnimka(): Out? = outs.filter { it.sloi && !it.bezKamery }.maxByOrNull { it.w * it.h }
+        ?: outs.filter { it.sloi }.maxByOrNull { it.w * it.h }
+
     /** Поверхность для декодера камеры (одна; повторный вызов — та же). */
     fun kamera(): Surface = sync {
         ksurf ?: run {
@@ -497,6 +517,7 @@ class Razvilka(private val w: Int, private val h: Int) {
 
     private fun risovat(ts0: Long, tolkoSloi: Boolean, bezSloev: Boolean = false) {
         val igra = igraIdyot()
+        val snimokDlya = if (snimokZakaz.get() != null) celSnimka() else null
         for (o in outs) {
             if (tolkoSloi && !o.sloi) continue
             if (bezSloev && o.sloi) continue
@@ -520,6 +541,14 @@ class Razvilka(private val w: Int, private val h: Int) {
                 sloi["vse"]?.let { plashkaNa(o, "vse", it) }               // итоги вечера — поверх всего
                 sloi["sc"]?.let { plashkaNa(o, "sc", it) }                 // сцена визора — и поверх итогов
                 sloi["sp"]?.let { plashkaNa(o, "sp", it) }                 // 2.8.5: живой Плюс — поверх сцены и итогов
+            }
+            if (o === snimokDlya) snimokZakaz.getAndSet(null)?.let { vzyat ->    // 2.8.20: снимок — кадр как уйдёт в эфир
+                try {
+                    val buf = ByteBuffer.allocateDirect(o.w * o.h * 4).order(ByteOrder.nativeOrder())
+                    GLES20.glReadPixels(0, 0, o.w, o.h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                    val b = ByteArray(o.w * o.h * 4); buf.rewind(); buf.get(b)
+                    vzyat(o.w, o.h, b)
+                } catch (x: Throwable) { }
             }
             etalon?.let { e -> if (o.surface === e.surface && ts - e.posl >= e.kazhdyeNs) {
                 e.posl = ts

@@ -18,6 +18,8 @@
 #                      зрителей смотрят эфир (zriteli). Секрет — /root/.twitch-app-secret
 #   ! kluch eleven   — ключ API ElevenLabs (elevenlabs.io → профиль → API Keys) → /root/.eleven-key (2.7.8:
 #                      голос Плюса — клон голоса Александра; ID голоса — golos moy ID, не секрет)
+#   ! kluch freesound    — ключ API Freesound (freesound.org/apiv2/apply → «Client secret/Api key») → /root/.freesound-key
+#   ! kluch freesound-id — «Client id» того же ключа → /root/.freesound-id (Звукотека студии, 2.8.22: поиск и вход)
 # Ключ — секрет: не печатать, не читать вслух, не заливать, не в кадр.
 T=${KLUCH_TERMUX:-/data/data/com.termux/files/usr/bin}
 D=${KLUCH_DIR:-/root}                 # куда класть ключи Kick и YouTube (проверка — во временную папку)
@@ -113,6 +115,24 @@ if [ "$1" = youtube ]; then
   printf '%s\n' "$k" > "$D/.youtube-key"
   timeout 10 $T/termux-clipboard-set ' ' 2> /dev/null
   echo "Ключ YouTube сохранён (${#k} знаков). Буфер очищен. Эфир на YouTube: efir na twitch,youtube."
+  exit 0
+fi
+if [ "$1" = freesound ] || [ "$1" = freesound-id ]; then
+  case "$k" in *[!A-Za-z0-9]*|'') echo "В буфере не ключ Freesound: только латинские буквы и цифры."; exit 1 ;; esac
+  [ ${#k} -ge 16 ] && [ ${#k} -le 64 ] || { echo "В буфере не ключ Freesound: длина ${#k}."; exit 1; }
+  f="$D/.freesound-key"; [ "$1" = freesound-id ] && f="$D/.freesound-id"
+  printf '%s\n' "$k" > "$f"
+  timeout 10 $T/termux-clipboard-set ' ' 2> /dev/null
+  if [ "$1" = freesound-id ]; then echo "Client id Freesound сохранён (${#k} знаков). Буфер очищен."; exit 0; fi
+  h=$(mktemp)
+  printf 'Authorization: Token %s\n' "$k" > "$h"
+  c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H @"$h" 'https://freesound.org/apiv2/search/text/?query=kick&page_size=1')
+  rm -f "$h"
+  case "$c" in
+    200) echo "Ключ Freesound сохранён и работает (${#k} знаков). Буфер очищен. Искать: zvukoteka ishchi dark kick." ;;
+    401) echo "Ключ сохранён, но Freesound его не принял (401): нужен «Client secret/Api key», не «Client id»." ;;
+    *) echo "Ключ Freesound сохранён; Freesound не ответил (код $c) — проверь интернет." ;;
+  esac
   exit 0
 fi
 if [ "$1" = twitch ]; then

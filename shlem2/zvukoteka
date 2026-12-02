@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""zvukoteka — ЗВУКОТЕКА студии (2.8.22, docs/STUDIYA.md): бесконечно звуков, но по полочкам и только законные.
+Ищет на Freesound (freesound.org) только CC0 (по желанию и CC BY — тогда автор в титрах), слушаешь превью в ухо,
+лучшие — на полку /root/zvukoteka/ВИД/ с паспортом (автор, лицензия, ссылка), оттуда — в мост (звуки строк студии).
+Страж лицензий: NC, ND, Sampling+ и неизвестное — никогда (эфир с донатами — коммерция; петля и микс — переделка).
+
+  zvukoteka ishchi СЛОВА [ВИД] [cc-by] [iz freesound|openverse] — 10 вариантов (английские слова находят больше:
+                                «dark kick», «lofi snare»). Без ключа Freesound — Openverse (Freesound, Wikimedia, Jamendo…)
+  zvukoteka skachat ССЫЛКА ЛИЦЕНЗИЯ [avtor ИМЯ] [ВИД] [ot СЕК] [dlit СЕК] — любой звук из интернета (прямой файл или
+                                через yt-dlp): лицензию проверь на странице сам; CC BY — с автором
+  zvukoteka vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок свободного трека из /root/muzyka (не ND) — в сэмпл
+  zvukoteka slushat N           — превью варианта N в ухо
+  zvukoteka beri N [N…] [ВИД]   — на полку (оригинал, если вошёл; иначе превью 128 кбит/с), обрезать тишину, −1 dB
+  zvukoteka polki               — что на полках
+  zvukoteka nota ID НОТА        — для баса и аккорда: на какой ноте записан звук (A2 = 45, C4 = 60)
+  zvukoteka ubrat ID            — убрать с полки
+  zvukoteka sinhron             — полки → мост (пак «zvukoteka»): звуки появятся в списке строки студии
+  zvukoteka vhod [КОД]          — вход Freesound для оригиналов (раз): без кода — ссылка, с кодом — сохранить
+Ключ API (раз): на freesound.org/apiv2/apply создать ключ; скопировать «Client secret/Api key» → ! kluch freesound,
+«Client id» → ! kluch freesound-id. Ключи — секрет: не печатать.
+Виды: bochka malyj het otkr hlopok perk bas akkord fx golos atmo petlya.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+FS = os.environ.get('ZVUKOTEKA_FS', 'https://freesound.org')
+OV = os.environ.get('ZVUKOTEKA_OV', 'https://api.openverse.org')
+MUZYKA = os.environ.get('MUZYKA_DIR', '/root/muzyka')
+UA = {'User-Agent': 'plus-zvukoteka/1.0 (stream studio samples)'}
+AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a', '.opus')
+MOST = os.environ.get('STUDIYA_MOST', 'http://127.0.0.1:8766')
+POLKI = os.environ.get('ZVUKOTEKA_POLKI', '/root/zvukoteka')
+KLUCH = os.environ.get('ZVUKOTEKA_KLUCH', '/root')
+POSL = os.path.join(POLKI, '.poslednij-poisk.json')
+VIDY = ['bochka', 'malyj', 'het', 'otkr', 'hlopok', 'perk', 'bas', 'akkord', 'fx', 'golos', 'atmo', 'petlya']
+UGADAT = [('bochka', r'\b(kick|bd|bass ?drum|бочк)'), ('malyj', r'(snare|rim|малый)'), ('otkr', r'(open hi|open hat|ride|crash|cymbal|тарелк)'),
+          ('het', r'(hi-?hat|hihat|\bhat\b|shaker|хэт|шейкер)'), ('hlopok', r'(clap|snap|хлоп)'),
+          ('perk', r'(perc|tom|conga|bongo|cowbell|clave|перк)'), ('bas', r'(bass|sub|808|бас)'), ('akkord', r'(chord|pad|piano|keys|аккорд)'),
+          ('petlya', r'(loop|петл)'), ('golos', r'(vocal|voice|голос)'), ('atmo', r'(ambien|atmos|drone|атмосф)'),
+          ('fx', r'(fx|riser|whoosh|impact|sweep)')]
+MAKS_SEK = 20
+
+
+def licenziya(s):
+    """Страж — как в мосте (StudiyaZvuki.licenziya): CC0, CC-BY, CC-BY-SA, MIT, своё — или None."""
+    t = (s or '').strip().lower()
+    if not t:
+        return None
+    t2 = t.replace('-', ' ').replace('/', ' ')
+    if re.search(r'(^|[^a-z])(nc|nd)([^a-z]|$)', t2) or any(w in t for w in ('noncommercial', 'non-commercial', 'non commercial',
+                                                                               'noderiv', 'no deriv', 'sampling')):
+        return None
+    if 'publicdomain/zero' in t or 'cc0' in t or 'creative commons 0' in t or t in ('public domain', 'pdm', 'public domain mark') \
+            or 'publicdomain/mark' in t:
+        return 'CC0'
+    if 'by-sa' in t or 'sharealike' in t or 'share alike' in t or 'share-alike' in t:
+        return 'CC-BY-SA'
+    if '/by/' in t or t in ('cc-by', 'cc by', 'by') or t.startswith(('cc-by ', 'cc by ', 'attribution', 'cc-by-4', 'cc-by-3')):
+        return 'CC-BY'
+    if t == 'mit':
+        return 'MIT'
+    if t in ('своё', 'свое', 'svoe', 'own'):
+        return 'своё'
+    return None
+
+
+def prochest(imya):
+    try:
+        with open(os.path.join(KLUCH, imya)) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def zapros(url, dannye=None, zagolovki=None, tajmaut=30, syroe=False):
+    r = urllib.request.Request(url, data=dannye, headers=zagolovki or {}, method='POST' if dannye is not None else 'GET')
+    with urllib.request.urlopen(r, timeout=tajmaut) as o:
+        b = o.read()
+    return b if syroe else json.loads(b.decode('utf-8'))
+
+
+def oauth():
+    """Токен OAuth2 (для оригиналов); истёк — обновить. Нет — None."""
+    f = os.path.join(KLUCH, '.freesound-oauth.json')
+    try:
+        t = json.load(open(f))
+    except (OSError, ValueError):
+        return None
+    if t.get('do', 0) > time.time() + 60:
+        return t['access_token']
+    try:
+        n = zapros(FS + '/apiv2/oauth2/access_token/', urllib.parse.urlencode({
+            'client_id': prochest('.freesound-id'), 'client_secret': prochest('.freesound-key'),
+            'grant_type': 'refresh_token', 'refresh_token': t.get('refresh_token', '')}).encode())
+    except OSError:
+        return None
+    n['do'] = time.time() + int(n.get('expires_in', 86399))
+    sohranit_oauth(n)
+    return n['access_token']
+
+
+def sohranit_oauth(t):
+    f = os.path.join(KLUCH, '.freesound-oauth.json')
+    staryj = os.umask(0o077)
+    try:
+        with open(f, 'w') as h:
+            json.dump(t, h)
+    finally:
+        os.umask(staryj)
+
+
+def vhod(a):
+    cid = prochest('.freesound-id')
+    if not cid or not prochest('.freesound-key'):
+        return 1, 'Сначала ключи: скопируй «Client id» → ! kluch freesound-id, «Client secret/Api key» → ! kluch freesound.'
+    if not a:
+        return 0, ('Открой в браузере шлема или телефона, войди и нажми «Authorize»; покажут код — скажи Плюсу '
+                   '«zvukoteka vhod КОД»:\n%s/apiv2/oauth2/authorize/?client_id=%s&response_type=code' % (FS, cid))
+    try:
+        t = zapros(FS + '/apiv2/oauth2/access_token/', urllib.parse.urlencode({
+            'client_id': cid, 'client_secret': prochest('.freesound-key'), 'grant_type': 'authorization_code', 'code': a[0]}).encode())
+    except OSError as e:
+        return 1, 'Freesound не принял код (%s): код живёт 10 минут — возьми новый (zvukoteka vhod).' % e
+    t['do'] = time.time() + int(t.get('expires_in', 86399))
+    sohranit_oauth(t)
+    return 0, 'Вход в Freesound есть: теперь «beri» берёт оригиналы (до 500 в сутки).'
+
+
+def ugadat_vid(t):
+    t = t.lower()
+    for v, r in UGADAT:
+        if re.search(r, t):
+            return v
+    return 'fx'
+
+
+def ishchi_openverse(slova, s_by, vid):
+    """Openverse — без ключа: звуки Freesound, Wikimedia, Jamendo… Длинные (> MAKS_SEK) и чужие лицензии — мимо."""
+    q = {'q': slova, 'license': 'cc0,pdm,by,by-sa' if s_by else 'cc0,pdm', 'page_size': '30'}
+    o = zapros(OV + '/v1/audio/?' + urllib.parse.urlencode(q), zagolovki=UA)
+    var = []
+    for r in o.get('results', []):
+        l = licenziya(r.get('license'))
+        dl = (r.get('duration') or 0) / 1000.0
+        url = r.get('url') or ''
+        if l is None or not url or not 0 < dl <= MAKS_SEK:
+            continue
+        var.append({'id': 'ov-' + str(r.get('id', ''))[:8], 'imya': r.get('title') or 'zvuk', 'avtor': r.get('creator') or '',
+                    'licenziya': l, 'ssylka': r.get('foreign_landing_url') or url, 'sek': dl, 'prevyu': url, 'url': url,
+                    'teg': [t.get('name', '') for t in (r.get('tags') or [])][:6], 'istochnik': 'openverse/%s' % (r.get('source') or '?'),
+                    'vid': vid or ugadat_vid(slova + ' ' + (r.get('title') or ''))})
+        if l == 'CC-BY' and not var[-1]['avtor']:
+            var.pop()                                     # CC BY без автора — некого указать в титрах
+        if len(var) >= 10:
+            break
+    return var
+
+
+def ishchi(a):
+    kl = prochest('.freesound-key')
+    s_by = 'cc-by' in a
+    vid = next((w for w in a if w in VIDY), None)
+    iz = a[a.index('iz') + 1] if 'iz' in a and a.index('iz') + 1 < len(a) else ('freesound' if kl else 'openverse')
+    slova = ' '.join(w for i, w in enumerate(a) if w not in VIDY and w not in ('cc-by', 'iz') and not (i > 0 and a[i - 1] == 'iz'))
+    if not slova:
+        return 1, 'Что искать? zvukoteka ishchi dark kick'
+    if iz == 'openverse':
+        try:
+            var = ishchi_openverse(slova, s_by, vid)
+        except OSError as e:
+            return 1, 'Openverse не ответил (%s).' % e
+        return pokazat(var, slova)
+    if not kl:
+        return 1, ('Нет ключа Freesound. Раз: freesound.org/apiv2/apply → создать ключ → скопировать «Client secret/Api key» '
+                   '→ ! kluch freesound. Без ключа — zvukoteka ishchi … iz openverse.')
+    lic = 'license:("Creative Commons 0" OR "Attribution")' if s_by else 'license:"Creative Commons 0"'
+    q = {'query': slova, 'filter': '%s duration:[0 TO %d]' % (lic, MAKS_SEK), 'page_size': '10', 'sort': 'rating_desc',
+         'fields': 'id,name,username,license,duration,previews,tags,url'}
+    try:
+        o = zapros(FS + '/apiv2/search/text/?' + urllib.parse.urlencode(q), zagolovki={'Authorization': 'Token ' + kl})
+    except OSError as e:
+        return 1, 'Freesound не ответил (%s).' % e
+    var = []
+    for r in o.get('results', []):
+        l = licenziya(r.get('license'))
+        if l is None:                                         # страж: фильтр Freesound + своя проверка
+            continue
+        var.append({'id': r['id'], 'imya': r.get('name', ''), 'avtor': r.get('username', ''), 'licenziya': l,
+                    'ssylka': r.get('url') or '%s/s/%d/' % (FS, r['id']), 'sek': r.get('duration', 0),
+                    'prevyu': (r.get('previews') or {}).get('preview-hq-mp3', ''), 'teg': (r.get('tags') or [])[:6],
+                    'vid': vid or ugadat_vid(slova + ' ' + r.get('name', '')), 'istochnik': 'freesound'})
+    return pokazat(var, slova)
+
+
+def pokazat(var, slova):
+    os.makedirs(POLKI, exist_ok=True)
+    json.dump(var, open(POSL, 'w'), ensure_ascii=False)
+    if not var:
+        return 0, 'Ничего законного по «%s». Попробуй английские слова или cc-by.' % slova
+    return 0, '\n'.join('%d. %s — %s, %.1f с, %s → %s' % (i + 1, v['imya'][:50], v['avtor'], v['sek'], v['licenziya'], v['vid'])
+                        for i, v in enumerate(var)) + '\nСлушать: zvukoteka slushat N. Взять: zvukoteka beri N [N…] [ВИД].'
+
+
+def poslednij():
+    try:
+        return json.load(open(POSL))
+    except (OSError, ValueError):
+        return []
+
+
+def slushat(a):
+    var = poslednij()
+    try:
+        v = var[int(a[0]) - 1]
+    except (IndexError, ValueError):
+        return 1, 'Нет такого варианта — сначала zvukoteka ishchi.'
+    try:
+        mp3 = zapros(v['prevyu'], zagolovki=UA, syroe=True)
+        if not (mp3[:3] == b'ID3' or mp3[:2] in (b'\xff\xfb', b'\xff\xf3', b'\xff\xf2')):   # голос моста играет MP3
+            r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-t', str(MAKS_SEK), '-f', 'mp3',
+                                '-b:a', '128k', 'pipe:1'], input=mp3, capture_output=True, timeout=60)
+            if r.returncode != 0 or not r.stdout:
+                return 1, 'Не перевёл превью в MP3 (ffmpeg).'
+            mp3 = r.stdout
+        zapros(MOST + '/say?mode=uho', mp3, {'Content-Type': 'audio/mpeg'}, tajmaut=60, syroe=True)
+    except OSError as e:
+        return 1, 'Не сыграл превью (%s).' % e
+    return 0, 'Сыграл в ухо: %s (%s).' % (v['imya'], v['avtor'])
+
+
+def polka():
+    try:
+        return json.load(open(os.path.join(POLKI, 'polka.json')))
+    except (OSError, ValueError):
+        return []
+
+
+def sohranit_polku(p):
+    os.makedirs(POLKI, exist_ok=True)
+    json.dump(p, open(os.path.join(POLKI, 'polka.json'), 'w'), ensure_ascii=False, indent=1)
+
+
+def v_wav(vhod, vyhod, ot=0.0, dlit=MAKS_SEK):
+    """Любой звук → WAV 48 кГц стерео 16 бит: без тишины в начале, пик −1 dBFS, не длиннее MAKS_SEK."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '%.3f' % ot, '-i', vhod,
+                        '-t', '%.3f' % min(dlit, MAKS_SEK),
+                        '-af', 'silenceremove=start_periods=1:start_threshold=-60dB,volume=0dB', '-ar', '48000', '-ac', '2',
+                        '-c:a', 'pcm_s16le', vyhod + '.tmp.wav'], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise OSError('ffmpeg: ' + r.stderr.strip()[:200])
+    pik = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', vyhod + '.tmp.wav', '-af', 'astats=measure_perchannel=none',
+                          '-f', 'null', '-'], capture_output=True, text=True, timeout=120).stderr
+    m = re.search(r'Peak level dB: (-?[\d.]+)', pik)
+    usil = -1.0 - float(m.group(1)) if m else 0.0
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', vyhod + '.tmp.wav', '-af', 'volume=%.2fdB' % usil,
+                        '-c:a', 'pcm_s16le', vyhod], capture_output=True, text=True, timeout=120)
+    os.remove(vyhod + '.tmp.wav')
+    if r.returncode != 0:
+        raise OSError('ffmpeg: ' + r.stderr.strip()[:200])
+
+
+def beri(a):
+    var = poslednij()
+    vid = next((w for w in a if w in VIDY), None)
+    nomera = [int(w) for w in a if w.isdigit()]
+    if not var or not nomera:
+        return 1, 'Сначала zvukoteka ishchi, потом zvukoteka beri 2 5.'
+    tok = oauth()
+    p = polka()
+    est = {z['id'] for z in p}
+    vzyal = []
+    for n in nomera:
+        if not 1 <= n <= len(var):
+            continue
+        v = dict(var[n - 1])
+        if licenziya(v['licenziya']) is None or v['id'] in est:
+            continue
+        v['vid'] = vid or v['vid']
+        slug = re.sub(r'[^a-z0-9]+', '-', v['imya'].lower()).strip('-')[:30] or 'zvuk'
+        fayl = '%s-%s-%s.wav' % (v['vid'], slug, v['id'])
+        with tempfile.TemporaryDirectory() as d:
+            iz = os.path.join(d, 'iz')
+            try:
+                if v.get('istochnik', 'freesound') != 'freesound':
+                    open(iz, 'wb').write(zapros(v['url'], zagolovki=UA, syroe=True, tajmaut=120))
+                    v['kachestvo'] = 'оригинал'
+                elif tok:
+                    open(iz, 'wb').write(zapros('%s/apiv2/sounds/%d/download/' % (FS, v['id']), zagolovki={'Authorization': 'Bearer ' + tok},
+                                                tajmaut=120, syroe=True))
+                    v['kachestvo'] = 'оригинал'
+                else:
+                    open(iz, 'wb').write(zapros(v['prevyu'], syroe=True, tajmaut=60))
+                    v['kachestvo'] = 'превью 128 кбит/с'
+                os.makedirs(os.path.join(POLKI, v['vid']), exist_ok=True)
+                v_wav(iz, os.path.join(POLKI, v['vid'], fayl))
+            except OSError as e:
+                return 1, 'Не взял «%s»: %s' % (v['imya'], e)
+        v.update(fayl=v['vid'] + '/' + fayl, nota=45 if v['vid'] == 'bas' else 60, vzyat=time.strftime('%Y-%m-%d'))
+        v.pop('prevyu', None); v.pop('url', None)
+        p.append(v)
+        vzyal.append('%s (%s, %s)' % (v['imya'], v['licenziya'], v['kachestvo']))
+    sohranit_polku(p)
+    if not vzyal:
+        return 1, 'Ничего не взял (уже на полке или номер не тот).'
+    t = 'На полку: ' + '; '.join(vzyal) + '. В студию — zvukoteka sinhron.'
+    if any(z['vid'] in ('bas', 'akkord') for z in p[-len(vzyal):]):
+        t += ' Бас/аккорд: проверь ноту (zvukoteka nota ID НОТА), иначе мимо лада.'
+    if not tok and any(z.get('kachestvo', '').startswith('превью') for z in p[-len(vzyal):]):
+        t += ' (Оригиналы — после zvukoteka vhod.)'
+    return 0, t
+
+
+def na_polku(v, iz, ot=0.0, dlit=MAKS_SEK):
+    """Готовый файл [iz] → WAV на полку с паспортом [v] (страж уже пройден). Ответ — строка для отчёта."""
+    p = polka()
+    if any(str(z['id']) == str(v['id']) for z in p):
+        return 'уже на полке'
+    slug = re.sub(r'[^a-z0-9]+', '-', v['imya'].lower()).strip('-')[:30] or 'zvuk'
+    fayl = '%s-%s-%s.wav' % (v['vid'], slug, v['id'])
+    os.makedirs(os.path.join(POLKI, v['vid']), exist_ok=True)
+    v_wav(iz, os.path.join(POLKI, v['vid'], fayl), ot, dlit)
+    v.update(fayl=v['vid'] + '/' + fayl, nota=45 if v['vid'] == 'bas' else 60, vzyat=time.strftime('%Y-%m-%d'))
+    p.append(v)
+    sohranit_polku(p)
+    return '%s (%s)' % (v['imya'], v['licenziya'])
+
+
+def razbor_dop(a):
+    """[avtor ИМЯ] [ВИД] [ot СЕК] [dlit СЕК] [imya ИМЯ] → словарь."""
+    d = {'vid': None, 'ot': 0.0, 'dlit': float(MAKS_SEK), 'avtor': '', 'imya': ''}
+    i = 0
+    while i < len(a):
+        w = a[i]
+        if w in VIDY:
+            d['vid'] = w
+        elif w in ('avtor', 'imya', 'ot', 'dlit') and i + 1 < len(a):
+            v = a[i + 1]
+            d[w] = float(v.replace(',', '.')) if w in ('ot', 'dlit') else v
+            i += 1
+        i += 1
+    return d
+
+
+def skachat(a):
+    if len(a) < 2:
+        return 1, 'zvukoteka skachat ССЫЛКА ЛИЦЕНЗИЯ [avtor ИМЯ] [ВИД] [ot СЕК] [dlit СЕК]'
+    url, lic = a[0], licenziya(a[1])
+    if lic is None:
+        return 1, 'Лицензия «%s» — нельзя (берём CC0, CC BY, CC BY-SA, своё). Не уверен — не бери.' % a[1]
+    d = razbor_dop(a[2:])
+    if lic not in ('CC0', 'своё') and not d['avtor']:
+        return 1, '%s — нужен автор для титров: … avtor ИМЯ' % lic
+    imya = d['imya'] or re.sub(r'\.[a-z0-9]+$', '', urllib.parse.unquote(url.rstrip('/').rsplit('/', 1)[-1]))[:40] or 'zvuk'
+    v = {'id': 'sv-%08x' % (abs(hash(url)) % 0xFFFFFFFF), 'imya': imya, 'avtor': d['avtor'], 'licenziya': lic, 'ssylka': url,
+         'vid': d['vid'] or ugadat_vid(imya), 'istochnik': 'ссылка', 'kachestvo': 'оригинал', 'teg': []}
+    with tempfile.TemporaryDirectory() as t:
+        iz = os.path.join(t, 'iz')
+        try:
+            if urllib.parse.urlparse(url).path.lower().endswith(AUDIO):
+                open(iz, 'wb').write(zapros(url, zagolovki=UA, syroe=True, tajmaut=120))
+            else:
+                r = subprocess.run(['yt-dlp', '-q', '--no-playlist', '-x', '--audio-format', 'wav', '-o', iz + '.%(ext)s', url],
+                                   capture_output=True, text=True, timeout=300)
+                if r.returncode != 0:
+                    return 1, 'Не скачал (yt-dlp): %s' % (r.stderr.strip()[-200:] or 'ошибка')
+                iz = iz + '.wav'
+            otv = na_polku(v, iz, d['ot'], d['dlit'])
+        except FileNotFoundError:
+            return 1, 'Нет yt-dlp: pip install -U yt-dlp (прямой файл — без него).'
+        except OSError as e:
+            return 1, 'Не взял: %s' % e
+    return 0, 'На полку: %s. В студию — zvukoteka sinhron.' % otv
+
+
+def vyrezat(a):
+    if len(a) < 3:
+        return 1, 'zvukoteka vyrezat ТРЕК ОТ ДЛИТ [ВИД] — например: zvukoteka vyrezat "Vice City" 32 4 petlya'
+    try:
+        ot, dl = float(a[1].replace(',', '.')), float(a[2].replace(',', '.'))
+    except ValueError:
+        return 1, 'ОТ и ДЛИТ — секунды.'
+    klyuch = a[0].lower()
+    try:
+        fajly = [f for f in os.listdir(MUZYKA) if f.lower().endswith(AUDIO) and klyuch in f.lower()]
+    except OSError:
+        fajly = []
+    if not fajly:
+        return 1, 'В %s нет трека «%s».' % (MUZYKA, a[0])
+    f = sorted(fajly, key=len)[0]
+    try:
+        av = json.load(open(os.path.join(MUZYKA, 'avtory.json'), encoding='utf-8')).get(os.path.splitext(f)[0], '')
+    except (OSError, ValueError):
+        av = ''
+    m = re.match(r'(.*)\(([^()]*)\)\s*$', av)
+    avtor, lic0 = (m.group(1).strip(), m.group(2)) if m else ('', '')
+    if re.search(r'(^|[^a-z])nd([^a-z]|$)|noderiv', lic0.lower().replace('-', ' ')):
+        return 1, '«%s» — %s: без переделок, резать нельзя.' % (f, lic0)
+    lic = licenziya(lic0)
+    if lic is None:
+        return 1, 'У «%s» лицензия «%s» — резать нельзя (нужна CC0 / CC BY / CC BY-SA).' % (f, lic0 or 'неизвестна')
+    d = razbor_dop(a[3:])
+    v = {'id': 'mz-%08x' % (abs(hash((f, ot, dl))) % 0xFFFFFFFF), 'imya': '%s %d с' % (os.path.splitext(f)[0][:30], int(ot)),
+         'avtor': avtor, 'licenziya': lic, 'ssylka': 'трек «%s» (/root/muzyka)' % os.path.splitext(f)[0], 'vid': d['vid'] or 'petlya',
+         'istochnik': 'muzyka', 'kachestvo': 'из трека', 'teg': []}
+    try:
+        otv = na_polku(v, os.path.join(MUZYKA, f), ot, dl)
+    except OSError as e:
+        return 1, 'Не вырезал: %s' % e
+    return 0, 'На полку: %s — %s, %.1f с с %.1f с. В студию — zvukoteka sinhron.' % (otv, avtor or 'автор?', min(dl, MAKS_SEK), ot)
+
+
+def polki():
+    p = polka()
+    if not p:
+        return 0, 'Полки пусты. zvukoteka ishchi …'
+    po = {}
+    for z in p:
+        po.setdefault(z['vid'], []).append(z)
+    return 0, '\n'.join('%s (%d): %s' % (v, len(l), '; '.join('%s %s — %s %s' % (z['id'], z['imya'][:30], z['avtor'], z['licenziya'])
+                                                                 for z in l)) for v, l in sorted(po.items()))
+
+
+def sinhron():
+    p = [z for z in polka() if licenziya(z.get('licenziya')) and os.path.exists(os.path.join(POLKI, z['fayl']))]
+    if not p:
+        return 1, 'Полки пусты — нечего отдавать.'
+    man = {'imya': 'zvukoteka', 'istochnik': 'freesound.org', 'zvuki': [
+        {'fayl': os.path.basename(z['fayl']), 'imya': z['imya'][:40], 'vid': z['vid'], 'avtor': z['avtor'], 'licenziya': z['licenziya'],
+         'ssylka': z['ssylka'], 'nota': z.get('nota', 60), 'teg': z.get('teg', [])} for z in p]}
+    try:
+        o = zapros(MOST + '/studiya/pak?imya=zvukoteka', json.dumps(man, ensure_ascii=False).encode('utf-8'))
+        if not o.get('ok'):
+            return 1, 'Мост не принял полки: %s %s' % (o.get('oshibka', ''), '; '.join(o.get('otkaz', [])))
+        ok = 0
+        for z in p:
+            r = zapros(MOST + '/studiya/pak/fayl?' + urllib.parse.urlencode({'pak': 'zvukoteka', 'imya': os.path.basename(z['fayl'])}),
+                       open(os.path.join(POLKI, z['fayl']), 'rb').read(), tajmaut=60)
+            ok += 1 if r.get('ok') else 0
+    except OSError as e:
+        return 1, 'Мост не ответил (%s) — запусти Quest Claude Bridge 2 (2.8.22+).' % e
+    otk = o.get('otkaz') or []
+    return 0, 'В студии: %d звуков из Звукотеки (пак «zvukoteka»)%s. Окно пульта → «СТУДИЯ» → название строки.' % (
+        ok, ('; страж отказал: ' + '; '.join(otk)) if otk else '')
+
+
+def nota(a):
+    if len(a) < 2 or not a[1].isdigit():
+        return 1, 'zvukoteka nota ID НОТА (A2 = 45, C3 = 48, C4 = 60)'
+    p = polka()
+    for z in p:
+        if str(z['id']) == a[0]:
+            z['nota'] = max(0, min(127, int(a[1])))
+            sohranit_polku(p)
+            return 0, 'Нота «%s» — %d. В мост — zvukoteka sinhron.' % (z['imya'], z['nota'])
+    return 1, 'На полке нет %s.' % a[0]
+
+
+def ubrat(a):
+    p = polka()
+    for z in p:
+        if a and str(z['id']) == a[0]:
+            try:
+                os.remove(os.path.join(POLKI, z['fayl']))
+            except OSError:
+                pass
+            p.remove(z)
+            sohranit_polku(p)
+            return 0, 'Убрал «%s». В мост — zvukoteka sinhron.' % z['imya']
+    return 1, 'На полке такого нет (zvukoteka polki).'
+
+
+def glavnaya(a):
+    if not a:
+        return polki()
+    k, r = a[0], a[1:]
+    deystviya = {'ishchi': ishchi, 'slushat': slushat, 'beri': beri, 'vhod': vhod, 'nota': nota, 'ubrat': ubrat,
+                 'skachat': skachat, 'vyrezat': vyrezat}
+    if k in deystviya:
+        return deystviya[k](r)
+    if k == 'polki':
+        return polki()
+    if k == 'sinhron':
+        return sinhron()
+    return 1, __doc__.split('\n\n', 1)[1].strip()
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)

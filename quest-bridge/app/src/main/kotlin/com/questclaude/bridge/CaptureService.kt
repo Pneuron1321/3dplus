@@ -135,6 +135,62 @@ class CaptureService : Service() {
     /** «Клип клип клип» по [sekZapros] с (2.8.12: 2,5 мин; до 5) в «Фильмы/Plus», на одно и то же время. 2.8.13 — что
      *  сохранять, решает KlipNastroyki: клип шлема (высокое качество или копия эфира), чистая игра из Моста 3 (его круг),
      *  камера телефона (по умолчанию выкл). Ответ — {"efir":{…},"most3":{…},"kamera":{…},"sinhron":…}; выключенного нет. */
+    private val snimokZanyat = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 2.8.20 «снимок» (Snimok): кадр эфира целиком — как уходит в кодировщик (игра, окно камеры, все плашки) — JPEG в
+     * «Изображения/Plus». Эфира нет (или развилка не отдала кадр за 2 с) — вид шлема из захвата глаз, без плашек.
+     */
+    private fun snimok(): String {
+        if (!snimokZanyat.compareAndSet(false, true)) return "{\"oshibka\":\"снимок уже сохраняется\"}"
+        try {
+            val ms = System.currentTimeMillis()
+            var otkuda = "efir"
+            var bmp: Bitmap? = null
+            val rz = razvilka
+            if (rz != null && efir != null) {
+                val gotovo = CountDownLatch(1)
+                var kadr: Triple<Int, Int, ByteArray>? = null
+                if (rz.zakazatSnimok { w, h, b -> kadr = Triple(w, h, b); gotovo.countDown() } &&
+                    !gotovo.await(Snimok.ZHDAT_MS, TimeUnit.MILLISECONDS)) rz.otmenitSnimok()
+                kadr?.let { (w, h, b) ->
+                    bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(Snimok.perevernut(b, w, h)))
+                    }
+                }
+            }
+            if (bmp == null) {
+                otkuda = "shlem"
+                bmp = synchronized(lock) {
+                    val f = full
+                    if (f == null || lastW <= 0 || lastH <= 0 || f.isRecycled) null else Bitmap.createBitmap(f, 0, 0, lastW, lastH)
+                }
+            }
+            val b = bmp ?: return "{\"oshibka\":\"кадра нет — захват не идёт\"}"
+            val w = b.width; val h = b.height
+            val jpeg = ByteArrayOutputStream(1 shl 20).also { b.compress(Bitmap.CompressFormat.JPEG, Snimok.KACHESTVO, it) }.toByteArray()
+            b.recycle()
+            val imya = Snimok.imya(ms)
+            val r = contentResolver
+            val uri = r.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, imya)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Snimok.PAPKA)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }) ?: return "{\"oshibka\":\"галерея не дала создать файл\"}"
+            try {
+                r.openOutputStream(uri)!!.use { it.write(jpeg) }
+                r.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                try { r.delete(uri, null, null) } catch (x: Exception) { }
+                return "{\"oshibka\":${FrameServer.json("снимок не записался: ${e.message ?: e.javaClass.simpleName}")}}"
+            }
+            return Snimok.json(imya, w, h, jpeg.size, otkuda)
+        } catch (e: Exception) {
+            return "{\"oshibka\":${FrameServer.json("снимок не вышел: ${e.message ?: e.javaClass.simpleName}")}}"
+        } finally { snimokZanyat.set(false) }
+    }
+
     private fun klipKlip(sekZapros: Int = KlipNastroyki.sek, vse: Boolean = false): String {
         val t0 = System.currentTimeMillis()                                 // конец клипа — миг просьбы
         val sek0 = sekZapros.coerceIn(10, KlipMp4.MAKS_SEK - 5)
@@ -298,6 +354,7 @@ class CaptureService : Service() {
         Hub.micTapy += rechYa
         // 2.7.8: «клип клип клип» — два клипа по 3 минуты: камера телефона и эфир (что в очках, со слоями), без пережатия
         Hub.klipKlip = { sek, vse -> klipKlip(sek, vse) }
+        Hub.snimok = { snimok() }                       // 2.8.20: «снимок» — кадр эфира в «Изображения/Plus»
         Hub.klipUpr = { q -> klipUpr(q) }
         Hub.klipPrimenit = { primenitKlip() }
         Hub.opoveshchenie = Opoveshchenie(this) { razvilka }
@@ -818,7 +875,7 @@ class CaptureService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         // только главное окно моста: закрыли окно чата (своя задача) — мост живёт дальше
-        if (Hub.glavnoeOkno(rootIntent)) Hub.zakrytVsyo(this)
+        if (Hub.glavnoeOkno(rootIntent)) Hub.zakrytVsyo(this, "крестиком (задачу убрали)")
     }
 
     override fun onDestroy() {
@@ -835,6 +892,7 @@ class CaptureService : Service() {
         Hub.rechi.efir = false
         Hub.gosti = null
         Hub.klipKlip = null
+        Hub.snimok = null
         Hub.klipUpr = null
         Hub.klipPrimenit = null
         Hub.opoveshchenie = null

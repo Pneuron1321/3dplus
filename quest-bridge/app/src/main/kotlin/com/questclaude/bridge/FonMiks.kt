@@ -37,6 +37,18 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
     /** Полосы эквалайзера 0…1 (низкие → высокие), с плавным спадом — для плашки. */
     val spektr = FloatArray(POLOS)
     private val mono = FloatArray(BLOK)
+    /** 2.8.21: DJ-пульт — фильтр, полосы, эхо, «тише» (DjZvuk); всё в нуле — музыка как пришла. */
+    val dj = DjZvuk()
+    /** 2.8.21: запись пульта (DjZapis) — музыка после пульта, до громкостей; null — не пишем. */
+    @Volatile var zapis: ((FloatArray, FloatArray, Int) -> Unit)? = null
+    private val sl0 = FloatArray(BLOK)
+    private val sr0 = FloatArray(BLOK)
+    /** 2.8.21: две деки пульта — поверх фоновой музыки; «В УХО» — только в шлем (ul, ur). */
+    val deki = Deki()
+    /** 2.8.22: студия (сетка, синтез, паки) — тоже поверх музыки, через пульт. */
+    val studiya = Studiya(StudiyaZvuki())
+    private val ul = FloatArray(BLOK)
+    private val ur = FloatArray(BLOK)
 
     /** Кадров в очереди. */
     val ochered: Int get() = synchronized(lock) { ostalos }
@@ -107,23 +119,39 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         synchronized(lock) {
             while (got < n && kuski.isNotEmpty()) {
                 val k = kuski.first()
-                val l = k[poz].toFloat()
-                val r = k[poz + 1].toFloat()
-                val t = got.toFloat() / n                    // множитель — плавно внутри куска, без щелчков
-                val a = (s0 + (s1 - s0) * t) * gs
-                val sl = Mikser.myagko(l * a)
-                val sr = Mikser.myagko(r * a)
-                shlem[2 * got] = sl; shlem[2 * got + 1] = sr
-                if (efir != null) {
-                    val b = (e0 + (e1 - e0) * t) * ge
-                    efir[2 * got] = Mikser.myagko(l * b); efir[2 * got + 1] = Mikser.myagko(r * b)
-                }
-                kv += sl.toDouble() * sl + sr.toDouble() * sr
-                mono[got] = (l + r) / 2f
+                sl0[got] = k[poz].toFloat(); sr0[got] = k[poz + 1].toFloat()
                 poz += 2; got++; ostalos--
                 if (poz >= k.size) { kuski.removeFirst(); poz = 0 }
             }
             if (got > 0) lock.notifyAll()
+        }
+        val dekiIgrayut = deki.igrayut()                                  // 2.8.21: деки — весь шаг
+        val studiyaZvuchit = studiya.zvuchit()                            // 2.8.22: студия — тоже
+        if (dekiIgrayut || studiyaZvuchit) {
+            for (j in got until n) { sl0[j] = 0f; sr0[j] = 0f }
+            if (dekiIgrayut) {
+                java.util.Arrays.fill(ul, 0, n, 0f); java.util.Arrays.fill(ur, 0, n, 0f)
+                deki.smeshat(n, sl0, sr0, ul, ur)
+            }
+            if (studiyaZvuchit) studiya.dat(sl0, sr0, n, 32768f)
+            got = n
+        }
+        if (got > 0 && !dj.neytralno()) dj.obrabotat(sl0, sr0, got)     // 2.8.21: DJ-пульт — до громкостей
+        if (got > 0) zapis?.invoke(sl0, sr0, got)                         // и в запись пульта
+        for (j in 0 until got) {
+            val l = sl0[j]
+            val r = sr0[j]
+            val t = j.toFloat() / n                          // множитель — плавно внутри куска, без щелчков
+            val a = (s0 + (s1 - s0) * t) * gs
+            val sl = Mikser.myagko(if (dekiIgrayut) (l + ul[j]) * a else l * a)     // «В УХО» — только в шлем
+            val sr = Mikser.myagko(if (dekiIgrayut) (r + ur[j]) * a else r * a)
+            shlem[2 * j] = sl; shlem[2 * j + 1] = sr
+            if (efir != null) {
+                val b = (e0 + (e1 - e0) * t) * ge
+                efir[2 * j] = Mikser.myagko(l * b); efir[2 * j + 1] = Mikser.myagko(r * b)
+            }
+            kv += sl.toDouble() * sl + sr.toDouble() * sr
+            mono[j] = (l + r) / 2f
         }
         java.util.Arrays.fill(shlem, 2 * got, 2 * n, 0)
         if (efir != null) java.util.Arrays.fill(efir, 2 * got, 2 * n, 0)

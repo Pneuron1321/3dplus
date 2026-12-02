@@ -187,6 +187,62 @@ class KlipyStranicaTest {
         assertEquals("image/jpeg", p.tip); assertArrayEquals(byteArrayOf(-1, -40, -1, 12), p.telo)
     }
 
+    /** 2.8.20: снимок кадра эфира — карточкой: смотреть картинку, «Скачать» — .jpg. */
+    @Test fun snimokVSpiske() {
+        galereya.klipy += KlipyStranica.Klip(14, "plus-snimok-20261022-204500.jpg", t - 900_000, 0, 420_000, foto = true)
+        s.otkrytNa(soket = false)
+        val h = tekst(s.obrabotat("GET", "/k/kl1abcdefg/"))
+        assertTrue(h.indexOf("p/14.jpg") in 0 until h.indexOf("p/12.jpg"))          // самый новый — сверху
+        assertTrue(h.contains("<b class=\"sn\">Снимок</b>"))
+        assertTrue(h.contains("<a class=\"kadr\" href=\"v/14.jpg\">"))
+        assertTrue(h.contains("href=\"d/14.jpg\" download>Скачать</a>"))
+        assertTrue(h.contains("410 КБ"))
+        assertFalse(h.contains("igrat(this,14)"))                                     // не видео
+        val d = s.obrabotat("GET", "/k/kl1abcdefg/d/14.jpg")
+        assertEquals(200, d.kod); assertEquals("image/jpeg", d.tip)
+        assertEquals("attachment; filename=\"plus-snimok-20261022-204500.jpg\"", zag(d, "Content-Disposition"))
+        val v = s.obrabotat("GET", "/k/kl1abcdefg/v/14.jpg")
+        assertEquals("image/jpeg", v.tip); assertNull(zag(v, "Content-Disposition"))
+        assertEquals("attachment; filename=\"snimok.jpg\"", KlipyStranica.vlozhenie("Снимок", foto = true))
+        assertEquals("attachment; filename=\"a.jpg\"", KlipyStranica.vlozhenie("a", foto = true))
+        assertEquals("Снимок" to "sn", KlipyStranica.kto("plus-snimok-20261201-213005.jpg"))
+        assertEquals("Шлем" to "dr", KlipyStranica.kto("plus-klip-shlem-20261201-212800.mp4"))     // был «Камера»
+        assertEquals("Камера" to "kam", KlipyStranica.kto("plus-klip-kamera-20261201-212800.mp4"))
+    }
+
+    /** 2.8.21: запись DJ-пульта — карточкой с плеером «♪» и «Скачать» .m4a. */
+    @Test fun miksVSpiske() {
+        galereya.klipy += KlipyStranica.Klip(15, "plus-miks-20261202-201500.m4a", t - 60_000, 754_000, 17_000_000, audio = true)
+        s.otkrytNa(soket = false)
+        val h = tekst(s.obrabotat("GET", "/k/kl1abcdefg/"))
+        assertTrue(h.contains("<b class=\"zp\">Микс</b>"))
+        assertTrue(h.contains("<audio controls preload=\"none\" src=\"v/15.m4a\"></audio>"))
+        assertTrue(h.contains("href=\"d/15.m4a\" download>Скачать</a>"))
+        assertTrue(h.contains("12:34 · 16 МБ"))
+        val d = s.obrabotat("GET", "/k/kl1abcdefg/d/15.m4a")
+        assertEquals(200, d.kod); assertEquals("audio/mp4", d.tip)
+        assertEquals("attachment; filename=\"plus-miks-20261202-201500.m4a\"", zag(d, "Content-Disposition"))
+        assertEquals("attachment; filename=\"miks.m4a\"", KlipyStranica.vlozhenie("Микс", audio = true))
+    }
+
+    /** 2.8.20: значок айфона plus.local:8770/klipy — тот же список, ссылки уже с ключом; закрыто — как открыть. */
+    @Test fun dverDlyaZnachka() {
+        val z = s.dverHtml()
+        assertTrue(z.contains("Сейчас закрыто") && z.contains("Клипы Плюса"))
+        assertFalse(z.contains("kl"+"1abcdefg"))
+        s.otkrytNa(soket = false)
+        val h = s.dverHtml()
+        val a = "http://192.168.1.50:$port/k/kl1abcdefg/"
+        assertTrue(h.contains("href=\"${a}d/12.mp4\" download>Скачать</a>"))
+        assertTrue(h.contains("src=\"${a}p/11.jpg\""))
+        assertTrue(h.contains("v.src='${a}v/'+id+'.mp4'"))
+        assertTrue(h.contains("<meta name=\"apple-mobile-web-app-title\" content=\"Клипы Плюса\">"))
+        assertTrue(h.contains("На экран «Домой»"))
+        assertFalse(h.contains("не пересылай"))
+        s.zakrytVse()
+        assertTrue(s.dverHtml().contains("Сейчас закрыто"))
+    }
+
     @Test fun statusBezKlyucha() {
         assertTrue(s.status().contains("\"otkryta\":false"))
         val o = s.otkryt()

@@ -31,7 +31,11 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         private set
     private val micTap: (ShortArray, Int) -> Unit = { c, k -> miks.mic(c, k, System.currentTimeMillis()) }
 
-    init { zagruzit() }
+    /** 2.8.22 студия: проект и паки — рядом с настройками (files). */
+    private val studiyaPapka = File(nastroyki.parentFile ?: dir, "studiya")
+    @Volatile var studiyaIzmenenMs = 0L
+
+    init { zagruzit(); studiyaZagruzit() }
 
     /** Полоска «сейчас играет» в кадре: просили показать и музыка звучит (или звучала меньше 3 с назад). */
     fun plashkaVidna(now: Long = System.currentTimeMillis()): Boolean =
@@ -59,6 +63,69 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     }
 
     override fun zhdatKomandu(ms: Long): String = pult.zhdat(ms)
+
+    /** 2.8.21 DJ-пульт: ручки звука (DjZvuk.upr) и что сейчас. */
+    override fun dj(q: Map<String, String>): String {
+        miks.dj.upr(q)
+        return "{\"dj\":${miks.dj.json()},\"gromkost\":{\"shlem\":${proc(miks.gromShlem)},\"efir\":${proc(miks.gromEfir)}}," +
+            "\"duck\":${okr2(miks.duck)}}"
+    }
+
+    private fun studiyaZagruzit() {
+        miks.studiya.zvuki.papka = File(studiyaPapka, "paki")
+        try { miks.studiya.proekt.izJson(File(studiyaPapka, "proekt.json").readText()) } catch (e: Exception) { }
+        miks.studiya.sverit()
+    }
+
+    /** Проект студии — в файл (окно зовёт после правок пальцами, не чаще раза в секунду). */
+    fun studiyaSohranit() {
+        studiyaIzmenenMs = 0L
+        try {
+            studiyaPapka.mkdirs()
+            val t = File(studiyaPapka, "proekt.json.tmp")
+            t.writeText(miks.studiya.proekt.json())
+            t.renameTo(File(studiyaPapka, "proekt.json"))
+        } catch (e: Exception) { }
+    }
+
+    fun studiyaSohranitEsliNado(now: Long = System.currentTimeMillis()) {
+        val t = studiyaIzmenenMs
+        if (t > 0 && now - t > 1000) studiyaSohranit()
+    }
+
+    /** 2.8.22: студия по HTTP (Плюс, Продюсер, `studiya` в шлеме). */
+    override fun studiya(put: String, q: Map<String, String>, telo: ByteArray?): String {
+        val s = miks.studiya
+        fun otvet(z: List<String>) = s.json().dropLast(1) + ",\"zamechaniya\":${StudiyaZvuki.spisokJson(z)}}"
+        fun dek(v: String?) = v?.let { try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }.orEmpty()
+        val r = when (put) {
+            "/studiya" -> { val z = s.upr(q); if (q.isNotEmpty()) studiyaSohranit(); otvet(z) }
+            "/studiya/proekt" -> if (telo == null) s.proekt.json() else {
+                val p = if (q["novyj"] == "1") StudiyaProekt() else s.proekt
+                val z = p.izJson(String(telo, Charsets.UTF_8))
+                if (p !== s.proekt) s.zamenitProekt(p)
+                val z2 = s.sverit()
+                studiyaSohranit()
+                otvet(z + z2)
+            }
+            "/studiya/zvuki" -> s.zvukiJson()
+            "/studiya/paki" -> s.zvuki.pakiJson()
+            "/studiya/pak" -> when {
+                q["udalit"] == "1" -> "{\"ok\":${s.zvuki.udalitPak(dek(q["imya"]))}}"
+                telo == null -> "{\"ok\":false,\"oshibka\":\"тело — pack.json\"}"
+                else -> s.zvuki.prinyatManifest(dek(q["imya"]), String(telo, Charsets.UTF_8))
+            }
+            "/studiya/pak/fayl" -> if (telo == null) "{\"ok\":false,\"oshibka\":\"тело — WAV\"}"
+                else s.zvuki.prinyatFayl(dek(q["pak"]), dek(q["imya"]), telo)
+            "/studiya/sobrat" -> {
+                val ctx = Hub.app ?: return "{\"ok\":false,\"oshibka\":\"служб нет\"}"
+                StudiyaSborka.sobrat(ctx, s, q["krugov"]?.toIntOrNull(), q["petlya"] == "1")
+            }
+            else -> "{\"oshibka\":\"нет такого\"}"
+        }
+        if (s.zvuchit()) budit()
+        return r
+    }
 
     override fun stop(): String {
         miks.stop()
@@ -102,6 +169,9 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         return status()
     }
 
+    /** 2.8.21: деки пульта заиграли — поток музыки нужен, даже если фоновой очереди нет. */
+    fun budit() = zapustit()
+
     @Synchronized private fun zapustit() {
         if (potok != null) return
         Hub.micTapy += micTap
@@ -132,7 +202,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 else {
                     tishina += FonMiks.BLOK * 1000L / Vstavka.RATE
                     if (tishina > TISHINA_MS) {                         // очередь пуста давно — поток прочь (новый кусок поднимет)
-                        val konec = synchronized(this) { if (miks.ochered == 0) { potok = null; true } else false }
+                        val konec = synchronized(this) { if (miks.ochered == 0 && !miks.deki.igrayut() && !miks.studiya.zvuchit()) { potok = null; true } else false }
                         if (konec) break
                         tishina = 0
                     }

@@ -88,7 +88,21 @@ import kotlin.concurrent.thread
  *   GET /titry/rech?zhdat=S  -> следующая фраза для субтитров (WAV 16 кГц; X-Golos, X-Nachalo, X-Tihih, X-Db), 204 — нет
  *   GET /titry/upr?ya=0|1&igra=0|1&gosti=0|1&gde=u_plitki|vnizu -> какие голоса слушать, где субтитры гостей
  *   GET /klipy, /klipy/otkryt, /klipy/zakryt -> страница клипов для айфона (2.7.0, KlipyStranica): на 15 минут,
- *                              адрес с ключом — только на экране приложения; ответ: {"otkryta","sek","ip","port","klipov",…}
+ *                              адрес с ключом — только на экране приложения; ответ: {"otkryta","sek","ip","port","klipov",…};
+ *                              2.8.20: открыть — и значок айфона http://plus.local:8770/klipy на те же 15 минут
+ *   GET /ear/klip?proba=10   -> 2.8.20: проба клипа на 10 минут — уши дают сигнал «услышал бы», клип не сохраняют; proba=0 — кончить
+ *   GET /dj[?filtr=-0.5&nizkie=&srednie=&vysokie=&eho=&eho_ms=&kill_n=1&tishe=1&sbros=1] -> DJ-пульт (2.8.21): ручки звука
+ *                              музыки — {"dj":{…},"gromkost":{"shlem","efir"},"duck"}; окно «Плюс · DJ» — то же пальцами
+ *   GET /studiya[?pusk=1&bpm=…] -> студия (2.8.22): сетка 8×16, узоры A–D, звуки — команды Studiya.upr, ответ — состояние
+ *                              и проект; GET|POST /studiya/proekt (JSON проекта: слить; ?novyj=1 — с чистого), /studiya/zvuki —
+ *                              все звуки, POST /studiya/pak?imya=ПАК (pack.json, страж лицензий), POST /studiya/pak/fayl?pak=&imya=
+ *                              (WAV), /studiya/paki, /studiya/pak?imya=&udalit=1, /studiya/sobrat[?krugov=N&petlya=1] — трек в
+ *                              «Музыка/Plus-treki» с паспортом
+ *   GET /dj/zapis[?start=1&golos=1|stop=1] -> запись пульта (2.8.21): микс в «Музыка/Plus/plus-miks-….m4a» —
+ *                              {"idet","sek","golos","imya","sohranen","papka"}
+ *   GET /snimok[?aifon=0]    -> «снимок» (2.8.20, Snimok): кадр эфира целиком (что видят зрители; без эфира — вид шлема)
+ *                              JPEG в «Изображения/Plus»: {"ok","put","w","h","kb","otkuda":"efir|shlem"}; страница клипов
+ *                              айфону открывается сама (KlipNastroyki.aifon), aifon=0 — нет
  *
  * Listens on 127.0.0.1 only: the headset view is not exposed to the Wi-Fi.
  * The laptop reaches it through `adb forward tcp:8766 tcp:8766`, and apps on
@@ -169,6 +183,8 @@ class FrameServer(
         fun stranica(): String = "{\"oshibka\":\"нет страницы\"}"
         /** Клип камеры (2.5.9): последние sek (до 150) секунд видео телефона как есть — в «Фильмы/Plus». */
         fun klip(q: Map<String, String>): String = "{\"oshibka\":\"клипов нет\"}"
+        /** 2.8.20: страница айфона на sek секунд только ради значка клипов (/klipy), без страницы камеры. */
+        fun dverKlipov(sek: Int): String = "{\"oshibka\":\"нет страницы\"}"
     }
 
     /**
@@ -222,6 +238,11 @@ class FrameServer(
         fun komanda(q: Map<String, String>): String
         /** Плеер ждёт команду до ms; нет — «{}». */
         fun zhdatKomandu(ms: Long): String
+        /** 2.8.21 DJ-пульт: ручки звука (filtr, nizkie, srednie, vysokie, eho, eho_ms, kill_n|s|v, tishe, sbros=1). */
+        fun dj(q: Map<String, String>): String = "{\"oshibka\":\"пульта нет\"}"
+        /** 2.8.22 студия: put — /studiya, /studiya/proekt, /studiya/zvuki, /studiya/pak, /studiya/pak/fayl, /studiya/paki,
+         *  /studiya/sobrat; telo — тело POST (JSON проекта или пака, WAV), null — GET. */
+        fun studiya(put: String, q: Map<String, String>, telo: ByteArray?): String = "{\"oshibka\":\"студии нет\"}"
     }
 
     /** Гости эфира (Gosti; в тестах — подделка). Ответы — JSON; ключи и адрес туннеля сюда не попадают. */
@@ -383,7 +404,10 @@ class FrameServer(
                 }
             }
             "/ear/klip" -> {                       // 2.8.17: слово клипа — ?slovo=sks («кс-кс-кс») | klip; 2.8.18: &primanki=1|0
-                val izm = KlipSlovo.postavit(query["slovo"]) or KlipSlovo.postavitPrimanki(query["primanki"])
+                // 2.8.20: &proba=10 — 10 минут проба (сигнал вместо клипа), proba=0 — кончить
+                val pr = query["proba"]?.let { v -> if (v == "vykl" || v == "net") 0.0 else v.replace(',', '.').toDoubleOrNull() }
+                val izm = KlipSlovo.postavit(query["slovo"]) or KlipSlovo.postavitPrimanki(query["primanki"]) or
+                    KlipSlovo.postavitProbu(pr)
                 reply(out, 200, "application/json; charset=utf-8",
                     (KlipSlovo.json().dropLast(1) + ",\"izmeneno\":$izm}").toByteArray(Charsets.UTF_8))
             }
@@ -449,6 +473,45 @@ class FrameServer(
                         "{${KlipNastroyki.json()},\"zahvat\":false}".toByteArray(Charsets.UTF_8))
                 }
                 else reply(out, 200, "application/json; charset=utf-8", f(query).toByteArray(Charsets.UTF_8))
+            }
+            "/dj/zapis" -> {                              // 2.8.21: запись пульта — ?start=1[&golos=1] | stop=1 | golos=1|0
+                val z = Hub.djZapisDai()
+                if (z == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
+                else reply(out, 200, "application/json; charset=utf-8", when {
+                    query["start"] == "1" -> z.start(query["golos"] == "1" || (query["golos"] == null && z.golos))
+                    query["stop"] == "1" -> z.stop()
+                    else -> { query["golos"]?.let { z.golos = it == "1" }; z.status() }
+                }.toByteArray(Charsets.UTF_8))
+            }
+            "/studiya", "/studiya/proekt", "/studiya/zvuki", "/studiya/pak", "/studiya/pak/fayl", "/studiya/paki", "/studiya/sobrat" -> {
+                val f = fon()                             // 2.8.22: студия — сетка, звуки, паки, «собрать»
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
+                else if (length > 12_000_000) reply(out, 413, "application/json", "{\"ok\":false,\"oshibka\":\"больше 12 МБ\"}".toByteArray())
+                else {
+                    val telo = if (length > 0) {
+                        val chars = CharArray(length)
+                        var got = 0
+                        c.soTimeout = 15000
+                        while (got < length) { val k = reader.read(chars, got, length - got); if (k < 0) break; got += k }
+                        ByteArray(got) { chars[it].code.toByte() }                      // ISO-8859-1: символ = байт
+                    } else null
+                    c.soTimeout = 0                                                      // «собрать» — до минуты
+                    reply(out, 200, "application/json; charset=utf-8", f.studiya(path, query, telo).toByteArray(Charsets.UTF_8))
+                }
+            }
+            "/dj" -> {                                    // 2.8.21: DJ-пульт — ручки звука музыки (окно «Плюс · DJ» — то же)
+                val f = fon()
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"музыки нет — мост не запущен\"}".toByteArray())
+                else reply(out, 200, "application/json; charset=utf-8", f.dj(query).toByteArray(Charsets.UTF_8))
+            }
+            "/snimok" -> {                                // 2.8.20: снимок кадра эфира в «Изображения/Plus»
+                val f = Hub.snimok
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"захват не идёт\"}".toByteArray())
+                else {
+                    val r = f()
+                    if (r.contains("\"ok\":true") && query["aifon"] != "0") Hub.aifonPosle()
+                    reply(out, 200, "application/json; charset=utf-8", r.toByteArray(Charsets.UTF_8))
+                }
             }
             "/klip" -> {                                  // 2.7.8: клип (?sek=; 2.8.19: без повторов, &vse=1 — целиком)
                 val f = Hub.klipKlip
@@ -685,7 +748,11 @@ class FrameServer(
                 val k = klipy()
                 if (k == null) reply(out, 503, "application/json", "{\"oshibka\":\"страница клипов не запущена\"}".toByteArray())
                 else reply(out, 200, "application/json; charset=utf-8", when (path) {
-                    "/klipy/otkryt" -> k.otkryt()
+                    "/klipy/otkryt" -> k.otkryt().let { r ->              // 2.8.20: и значок айфона на те же 15 минут
+                        val dv = if (r.contains("\"ok\":true")) try { kamera()?.dverKlipov(KlipyStranica.SEK) } catch (e: Exception) { null } else null
+                        if (dv?.contains("\"adres\"") == true) r.replaceFirst("{", "{\"znachok\":\"http://${MdnsImya.IMYA}:${KameraStranica.PORT}/klipy\",")
+                        else r
+                    }
                     "/klipy/zakryt" -> k.zakryt()
                     else -> k.status()
                 }.toByteArray(Charsets.UTF_8))

@@ -27,16 +27,23 @@ class KameraStranica(
 ) {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var doMs = 0L
+    @Volatile private var kameraDoMs = 0L                     // 2.8.20: до каких пор отдаём саму страницу камеры (с ключом)
     @Volatile private var priyom: Thread? = null
 
     val otkryta: Boolean get() = server != null && System.currentTimeMillis() < doMs
 
+    /** Отдаём ли страницу камеры (с её ключом): открыта ради камеры или гостей, а не только ради значка клипов. */
+    val kameraOtkryta: Boolean get() = otkryta && System.currentTimeMillis() < kameraDoMs
+
     /** Секунд до закрытия (0 — закрыта). */
     val ostalos: Int get() = if (otkryta) ((doMs - System.currentTimeMillis()) / 1000).toInt() else 0
 
-    /** Открыть (или продлить — не укоротить) на sek секунд. */
-    @Synchronized fun otkryt(sek: Int = SEK) {
+    /** Открыть (или продлить — не укоротить) на sek секунд. kamera=false (2.8.20, значок клипов /klipy) — без самой
+     *  страницы камеры: её ключ на эти 15 минут не выдаём, только другие страницы (dop). */
+    @Synchronized fun otkryt(sek: Int = SEK, kamera: Boolean = true) {
         val do0 = System.currentTimeMillis() + sek * 1000L
+        if (kamera) kameraDoMs = if (server != null) maxOf(kameraDoMs, do0) else do0
+        else if (server == null) kameraDoMs = 0
         doMs = if (server != null) maxOf(doMs, do0) else do0      // камера (2 мин) не укорачивает гостей (10 мин)
         if (server != null) return
         val s = ServerSocket()
@@ -65,7 +72,7 @@ class KameraStranica(
         // порт свободен, только когда поток в accept() проснулся (как у FrameServer.stop)
         priyom?.takeIf { it !== Thread.currentThread() }?.join(1000)
         if (server === s) {
-            server = null; doMs = 0
+            server = null; doMs = 0; kameraDoMs = 0
             try { pri(false) } catch (e: Exception) { }
         }
     }
@@ -87,7 +94,7 @@ class KameraStranica(
         val put = zapros.split(' ').getOrNull(1)?.substringBefore('?') ?: ""
         val a = rtmp()
         val d = if (otkryta && put != "/" && put != "/index.html") try { dop(put) } catch (e: Exception) { null } else null
-        val (kod, telo) = if ((put == "/" || put == "/index.html") && otkryta && a != null) 200 to html(a)
+        val (kod, telo) = if ((put == "/" || put == "/index.html") && kameraOtkryta && a != null) 200 to html(a)
             else if (d != null) 200 to d
             else 404 to "<!doctype html><meta charset=\"utf-8\"><p>Страница закрыта: в приложении 2 нажми «КАМЕРА ТЕЛЕФОНА» ещё раз " +
                 "(ссылки гостей — Плюсу: «покажи ссылки гостей»).</p>"

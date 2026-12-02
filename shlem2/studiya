@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""studiya — СТУДИЯ в DJ-пульте моста (2.8.22, этап 1, docs/STUDIYA.md): своя музыка из синтеза моста и звуков
+Звукотеки — сетка 8 строк × 16 шагов, узоры A–D, цепь, лад. То же, что вкладка «СТУДИЯ» в окне «Плюс · DJ», но
+словами: Плюс делает «бит 90, лоу-фай» по голосу. Всё сделанное — своё (паспорт трека: что из чего).
+
+  studiya                       — что играет, темп, лад, сетка текущего узора
+  studiya igraj | stop          — играть / остановить
+  studiya bit [BPM] [ЖАНР]      — заполнить сетку жанром (узоры A–D, ход аккордов, звуки), цепь вкл. Жанры — studiya zhanry
+  studiya bpm N | lad ля минор | uzor B | tsep vkl|vykl | sving 58 | akkord 6 | grom 80
+  studiya stroka N "x...x..."   — строка N (1–8) текущего узора: «.» пусто, «x» удар, «X» акцент
+  studiya zvuki [вид]           — какие звуки есть (вид: bochka malyj het otkr hlopok perk bas akkord fx…)
+  studiya zvuk N ID             — звук строки N (ID из списка)
+  studiya tiho N vkl|vykl       — заглушить строку
+  studiya ochistit [A]          — очистить узор
+  studiya sobrat [КРУГОВ] [petlya] — собрать трек в «Музыка/Plus-treki» (сразу на деках), паспорт — /root/.studiya/pasporta
+  studiya sohranit ИМЯ | otkryt ИМЯ | proekty | novyj — проекты в /root/.studiya/proekty
+"""
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+
+MOST = os.environ.get('STUDIYA_MOST', 'http://127.0.0.1:8766')
+DOM = os.environ.get('STUDIYA_DOM', '/root/.studiya')
+STROKI = ['БОЧКА', 'МАЛЫЙ', 'ХЭТ', 'ОТКР. ХЭТ', 'ХЛОПОК', 'ПЕРКУССИЯ', 'БАС', 'АККОРД']
+
+# Жанры: темп, свинг, лад, ход аккордов A–D, звуки строк, сетка (A=B=C) и «сбивка» D. Узоры — шаблоны жанра, не
+# чужие мелодии (жанр, темп и приёмы авторским правом не охраняются).
+ZHANRY = {
+    'lofi': dict(imya='лоу-фай', bpm=86, sving=58, tonika='A', lad='minor', stupeni=[1, 6, 4, 5],
+                 zvuki=['bochka-myagkaya', 'malyj-loufai', 'het-sheyker', 'otkr-het', 'shchelchok', 'konga', 'bas-sab', 'akkord-epiano'],
+                 setka=['x.....x...x.....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................', '................',
+                        '..........x.....', 'x.....x...x.....', 'x.......x.......'],
+                 sbivka=['x.....x...x..x..', '....x.......x.xx', 'x.x.x.x.x.x.x.xX', '..............x.', '............x...',
+                         '..........x...x.', 'x.....x...x...x.', 'x.......x.......']),
+    'hiphop': dict(imya='хип-хоп', bpm=92, sving=56, tonika='D', lad='minor', stupeni=[1, 4, 6, 5],
+                   zvuki=['bochka-panch', 'malyj-klassika', 'het-zakrytyj', 'otkr-het', 'hlopok', 'tom-nizkij', 'bas-pila', 'akkord-shchipok'],
+                   setka=['x......x..x.....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................', '............x...',
+                          '................', 'x......x..x.....', 'x...............'],
+                   sbivka=['x......x..x..x..', '....x.......x.x.', 'x.x.x.x.x.x.xxxx', '..............x.', '....x.......x...',
+                           '..............xx', 'x......x..x...x.', 'x.......x.......']),
+    'house': dict(imya='хаус', bpm=124, sving=54, tonika='F', lad='minor', stupeni=[1, 6, 3, 7],
+                  zvuki=['bochka-panch', 'malyj-rim', 'het-zakrytyj', 'otkr-het', 'hlopok', 'kovbell', 'bas-fm', 'akkord-organ'],
+                  setka=['x...x...x...x...', '................', 'x.x.x.x.x.x.x.x.', '..x...x...x...x.', '....x.......x...',
+                         '................', '..x...x...x...x.', '..x.....x.x.....'],
+                  sbivka=['x...x...x...x...', '............x.xx', 'x.x.x.x.x.x.x.x.', '..x...x...x...x.', '....x.......x...',
+                          '..........x...x.', '..x...x...x.x.x.', '..x.....x.x.....']),
+    'techno': dict(imya='техно', bpm=132, sving=50, tonika='A', lad='phrygian', stupeni=[1, 1, 2, 1],
+                   zvuki=['bochka-tehno', 'malyj-rim', 'het-metall', 'otkr-het', 'hlopok', 'klave', 'bas-akid', 'akkord-kolokol'],
+                   setka=['x...x...x...x...', '................', '..x...x...x...x.', '..x...x...x...x.', '....x.......x...',
+                          '.x.....x...x....', 'x.xx.x.xx.x.x.xx', '................'],
+                   sbivka=['x...x...x...x...', '............xxxx', '..x...x...x...x.', '..x...x...x...x.', '....x.......x...',
+                           '.x.....x...x..x.', 'x.xx.x.xx.x.x.xx', 'x...............']),
+    'trap': dict(imya='трэп', bpm=140, sving=50, tonika='C', lad='minor', stupeni=[1, 6, 7, 5],
+                 zvuki=['bochka-808', 'malyj-klassika', 'het-zakrytyj', 'otkr-het', 'hlopok', 'tom-vysokij', 'bas-sab', 'akkord-kolokol'],
+                 setka=['x.........x.....', '........x.......', 'x.x.x.xxx.x.x.x.', '................', '........x.......',
+                        '................', 'x.........x.....', 'x...............'],
+                 sbivka=['x......x..x.....', '........x.......', 'x.x.xxxxx.x.xxxx', '..............x.', '........x.......',
+                         '.............xxx', 'x......x..x.....', 'x.......x.......']),
+    'dnb': dict(imya='драм-н-бейс', bpm=172, sving=50, tonika='E', lad='minor', stupeni=[1, 6, 7, 4],
+                zvuki=['bochka-panch', 'malyj-klassika', 'het-zakrytyj', 'otkr-tarelka', 'hlopok', 'konga', 'bas-pila', 'akkord-podushka'],
+                setka=['x.........x.....', '....x.......x...', 'x.x.x.x.x.x.x.x.', '................', '................',
+                       '................', 'x.........x.....', 'x...............'],
+                sbivka=['x.........x.....', '....x..x....x.xx', 'x.x.x.x.x.x.x.x.', 'x...............', '................',
+                        '..............x.', 'x.......x.x.....', 'x...............']),
+    # для миссий и квестов: настроения из docs/STUDIYA.md
+    'boj': dict(imya='бой (миссия)', bpm=128, sving=50, tonika='D', lad='harm', stupeni=[1, 6, 4, 5],
+                zvuki=['bochka-808', 'malyj-klassika', 'het-metall', 'otkr-tarelka', 'hlopok', 'tom-nizkij', 'bas-pila', 'akkord-podushka'],
+                setka=['x..x..x...x..x..', '....x.......x...', 'x.x.x.x.x.x.x.x.', 'x...............', '....x.......x...',
+                       '..x...x...x...x.', 'x..x..x...x..x..', 'x.......x.......'],
+                sbivka=['x..x..x...x..x..', '....x.......xxxx', 'x.x.x.x.x.x.x.x.', 'x...............', '....x.......x...',
+                        'x.x.x.x.x.xxxxxx', 'x..x..x...x..x..', 'x.......x.......']),
+    'tajna': dict(imya='тайна (квест)', bpm=76, sving=50, tonika='E', lad='phrygian', stupeni=[1, 2, 1, 7],
+                  zvuki=['bochka-myagkaya', 'malyj-rim', 'het-sheyker', 'otkr-tarelka', 'shchelchok', 'konga', 'bas-sab', 'akkord-kolokol'],
+                  setka=['x.......x.......', '............x...', '..x...x...x...x.', '................', '................',
+                         '......x.......x.', 'x...............', 'x.......x.......'],
+                  sbivka=['x.......x.....x.', '............x...', '..x...x...x...x.', 'x...............', '..............x.',
+                          '......x.....x.x.', 'x.......x.......', 'x...............']),
+    'pogonya': dict(imya='погоня (миссия)', bpm=150, sving=50, tonika='G', lad='minor', stupeni=[1, 7, 6, 7],
+                    zvuki=['bochka-tehno', 'malyj-klassika', 'het-zakrytyj', 'otkr-het', 'hlopok', 'tom-vysokij', 'bas-akid', 'akkord-shchipok'],
+                    setka=['x...x...x...x...', '....x.......x...', 'xxxxxxxxxxxxxxxx', '..x...x...x...x.', '................',
+                           '................', 'x.xxx.xxx.xxx.xx', 'x.......x.......'],
+                    sbivka=['x...x...x...x...', '....x.....x.xxxx', 'xxxxxxxxxxxxxxxx', '..x...x...x...x.', '............x...',
+                            '........x.x.x.xx', 'x.xxx.xxx.xxx.xx', 'x.......x.......']),
+}
+SINONIMY = {'лоуфай': 'lofi', 'лоу-фай': 'lofi', 'lo-fi': 'lofi', 'хипхоп': 'hiphop', 'хип-хоп': 'hiphop', 'хаус': 'house',
+            'техно': 'techno', 'трэп': 'trap', 'трап': 'trap', 'драмнбейс': 'dnb', 'драм-н-бейс': 'dnb', 'd&b': 'dnb',
+            'бой': 'boj', 'битва': 'boj', 'босс': 'boj', 'тайна': 'tajna', 'загадка': 'tajna', 'квест': 'tajna',
+            'погоня': 'pogonya', 'chase': 'pogonya', 'battle': 'boj', 'mystery': 'tajna'}
+LADY = {'минор': 'minor', 'мажор': 'major', 'дорийский': 'dorian', 'миксолидийский': 'mixolydian', 'гармонический': 'harm',
+        'фригийский': 'phrygian'}
+
+
+def most(put, q=None, telo=None, tajmaut=20):
+    url = MOST + put + ('?' + urllib.parse.urlencode(q) if q else '')
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=telo, method='POST' if telo is not None else 'GET'),
+                                    timeout=tajmaut) as r:
+            return json.loads(r.read().decode('utf-8'))
+    except OSError as e:
+        raise SystemExit('Мост не ответил (%s): запусти Quest Claude Bridge 2 — «ВСЁ СРАЗУ». Студия — в мосте 2.8.22+.' % e)
+
+
+def zamechaniya(o):
+    z = o.get('zamechaniya') or []
+    return ('\nЗамечания: ' + '; '.join(z)) if z else ''
+
+
+def sostoyanie(o):
+    p = o['proekt']
+    u = p['uzor']
+    uz = p['uzory'][u]
+    t = ['Студия: %s, узор %s%s, %d BPM, %s, свинг %d %%, громкость %d %%.' % (
+        'ИГРАЕТ' if o.get('igraet') else 'стоит', u, ' (цепь A→D, звучит %s)' % o.get('uzor_igraet') if p.get('tsep') else '',
+        p['bpm'], p.get('lad_imya', ''), p.get('sving', 50), round(p.get('grom', 0.8) * 100)),
+        'Узор %s, аккорд %s:' % (u, uz.get('akkord', ''))]
+    for i, s in enumerate(uz['kletki']):
+        z = (o.get('zvuki') or [{}] * 8)[i]
+        tiho = ' (тихо)' if p['stroki'][i].get('vykl') else ''
+        t.append(' %d %-10s %-22s %s%s' % (i + 1, STROKI[i], (z.get('imya') or '?')[:22], s, tiho))
+    return '\n'.join(t)
+
+
+def zhanr(slova):
+    bpm = None
+    g = None
+    for w in slova:
+        if re.fullmatch(r'\d{2,3}', w):
+            bpm = int(w)
+            continue
+        k = w.lower()
+        g = k if k in ZHANRY else SINONIMY.get(k, g)
+    return bpm, g
+
+
+def bit(slova):
+    bpm, g = zhanr(slova)
+    g = g or 'lofi'
+    z = ZHANRY[g]
+    bpm = bpm or z['bpm']
+    if not 60 <= bpm <= 200:
+        return 1, 'Темп — 60…200.'
+    uzory = {}
+    for i, b in enumerate('ABCD'):
+        uzory[b] = {'stupen': z['stupeni'][i], 'kletki': z['sbivka'] if b == 'D' else z['setka']}
+    proekt = {'bpm': bpm, 'sving': z['sving'], 'tonika': z['tonika'], 'lad': z['lad'], 'tsep': True, 'uzor': 'A',
+              'stroki': [{'zvuk': 'sint:' + s, 'vykl': False} for s in z['zvuki']], 'uzory': uzory}
+    o = most('/studiya/proekt', {'novyj': '1'}, json.dumps(proekt, ensure_ascii=False).encode('utf-8'))
+    most('/studiya', {'pusk': '1'})
+    o['igraet'] = True
+    return 0, 'Бит «%s» %d BPM готов и играет (узоры A–D по кругу, D — со сбивкой).\n' % (z['imya'], bpm) + sostoyanie(o) + zamechaniya(o)
+
+
+def sobrat(a):
+    q = {}
+    for w in a:
+        if w.isdigit():
+            q['krugov'] = w
+        elif w in ('petlya', 'петля'):
+            q['petlya'] = '1'
+    o = most('/studiya/sobrat', q, tajmaut=180)
+    if not o.get('ok'):
+        return 1, 'Не собрал: %s' % o.get('oshibka', '?')
+    pas = o.get('pasport') or {}
+    d = os.path.join(DOM, 'pasporta')
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, o['imya'].rsplit('.', 1)[0] + '.json'), 'w') as f:
+        json.dump(pas, f, ensure_ascii=False, indent=1)
+    t = 'Собрано: %s — %.0f с, %d кругов. Лежит в «Музыка/Plus-treki» — на деках: «ДЕКИ» → «ТРЕК». %s.' % (
+        o['imya'], o.get('sek', 0), o.get('krugov', 0), pas.get('chistota', ''))
+    if pas.get('titry'):
+        t += '\nТитры (обязательно в описание видео):\n  ' + '\n  '.join(pas['titry'])
+    return 0, t
+
+
+def glavnaya(a):
+    if not a:
+        return 0, sostoyanie(most('/studiya'))
+    k, r = a[0].lower(), a[1:]
+    if k in ('igraj', 'pusk', 'играй'):
+        return 0, sostoyanie(most('/studiya', {'pusk': '1'}))
+    if k in ('stop', 'стоп'):
+        return 0, sostoyanie(most('/studiya', {'stop': '1'}))
+    if k in ('bit', 'бит'):
+        return bit(r)
+    if k == 'zhanry':
+        return 0, 'Жанры: ' + '; '.join('%s — %s, %d BPM' % (g, z['imya'], z['bpm']) for g, z in ZHANRY.items())
+    if k == 'bpm' and r:
+        o = most('/studiya', {'bpm': r[0]})
+        return 0, sostoyanie(o) + zamechaniya(o)
+    if k == 'lad' and r:
+        q = {'tonika': r[0]}
+        if len(r) > 1:
+            q['lad'] = LADY.get(r[1].lower(), r[1])
+        o = most('/studiya', q)
+        return 0, sostoyanie(o) + zamechaniya(o)
+    prostye = {'uzor': 'uzor', 'sving': 'sving', 'akkord': 'stupen', 'grom': 'grom'}
+    if k in prostye and r:
+        o = most('/studiya', {prostye[k]: r[0]})
+        return 0, sostoyanie(o) + zamechaniya(o)
+    if k == 'tsep' and r:
+        return 0, sostoyanie(most('/studiya', {'tsep': '1' if r[0] in ('vkl', '1', 'да') else '0'}))
+    if k == 'ochistit':
+        return 0, sostoyanie(most('/studiya', {'ochistit': r[0] if r else '1'}))
+    if k == 'stroka' and len(r) >= 2 and r[0].isdigit():
+        n = int(r[0])
+        s = (r[1] + '.' * 16)[:16]
+        o = most('/studiya')
+        for i, c in enumerate(s):
+            o = most('/studiya', {'kletka': '%d,%d,%d' % (n, i + 1, {'x': 1, 'X': 2}.get(c, 0))})
+        return 0, sostoyanie(o) + zamechaniya(o)
+    if k == 'zvuki':
+        sp = most('/studiya/zvuki')
+        if isinstance(sp, dict):
+            sp = []
+        if r:
+            sp = [z for z in sp if z['vid'] == r[0]]
+        return 0, '\n'.join('%s — %s (%s, %s)' % (z['id'], z['imya'], z['vid'], z['licenziya']) for z in sp) or 'Звуков нет.'
+    if k == 'zvuk' and len(r) >= 2 and r[0].isdigit():
+        o = most('/studiya', {'stroka': r[0], 'zvuk': r[1]})
+        most('/studiya', {'proba': r[0]})
+        return 0, sostoyanie(o) + zamechaniya(o)
+    if k == 'tiho' and r and r[0].isdigit():
+        vkl = len(r) < 2 or r[1] in ('vkl', '1', 'да')
+        return 0, sostoyanie(most('/studiya', {'stroka': r[0], 'vykl': '1' if vkl else '0'}))
+    if k == 'sobrat':
+        return sobrat(r)
+    if k in ('sohranit', 'otkryt') and r:
+        imya = re.sub(r'[^\w-]', '_', r[0])[:40]
+        d = os.path.join(DOM, 'proekty')
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, imya + '.json')
+        if k == 'sohranit':
+            with open(f, 'w') as h:
+                json.dump(most('/studiya/proekt'), h, ensure_ascii=False)
+            return 0, 'Проект сохранён: %s' % f
+        if not os.path.exists(f):
+            return 1, 'Нет проекта «%s» (studiya proekty).' % imya
+        o = most('/studiya/proekt', {'novyj': '1'}, open(f, 'rb').read())
+        return 0, 'Открыт «%s».\n' % imya + sostoyanie(o) + zamechaniya(o)
+    if k == 'proekty':
+        d = os.path.join(DOM, 'proekty')
+        sp = sorted(f[:-5] for f in os.listdir(d) if f.endswith('.json')) if os.path.isdir(d) else []
+        return 0, ('Проекты: ' + ', '.join(sp)) if sp else 'Сохранённых проектов нет (studiya sohranit ИМЯ).'
+    if k == 'novyj':
+        o = most('/studiya/proekt', {'novyj': '1'}, b'{}')
+        return 0, 'Чистый проект.\n' + sostoyanie(o)
+    return 1, __doc__.split('\n\n', 1)[1].strip()
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)

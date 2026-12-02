@@ -3,6 +3,7 @@ package com.questclaude.bridge
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -132,6 +133,8 @@ class FrameServerTest {
         override fun pleer(json: String?): String = if (json != null) pult.zapisat(json) else pult.sostoyanie
         override fun komanda(q: Map<String, String>): String = "{\"ok\":${pult.komanda(q["k"].orEmpty(), q["a"].orEmpty())}}"
         override fun zhdatKomandu(ms: Long): String = pult.zhdat(ms)
+        var djQ: Map<String, String>? = null
+        override fun dj(q: Map<String, String>): String { djQ = q; return "{\"dj\":{}}" }
     }
     @Volatile private var fonOn = true
 
@@ -445,6 +448,46 @@ class FrameServerTest {
             assertEquals("{\"klip\":{\"slovo\":\"klip\",\"fraza\":\"клип клип клип\",\"primanki\":true},\"itogi\":[{\"ms\":7,\"t\":\"скс скс\",\"c\":[1.00,0.50]}]}",
                 String(get("/ear/slyshal").body, Charsets.UTF_8))
         } finally { KlipSlovo.zanovo() }
+    }
+
+    @Test fun djZapisBezMosta() {                    // 2.8.21: службы не запущены (на столе их нет) — записи нет, ответ понятный
+        val r = get("/dj/zapis?start=1")
+        assertEquals(503, r.code)
+        assertTrue(String(r.body, Charsets.UTF_8).contains("мост не запущен"))
+    }
+
+    @Test fun djRuchki() {                          // 2.8.21: DJ-пульт по адресу — те же ручки, что в окне
+        assertEquals("{\"dj\":{}}", String(get("/dj?filtr=-0.5&kill_n=1").body, Charsets.UTF_8))
+        assertEquals(mapOf("filtr" to "-0.5", "kill_n" to "1"), fon.djQ)
+    }
+
+    @Test fun earKlipProba() {                      // 2.8.20
+        KlipSlovo.zanovo()
+        try {
+            val r = String(get("/ear/klip?proba=10").body, Charsets.UTF_8)
+            assertTrue(r, r.contains("\"proba\":{\"sek\":600,\"slyshal\":0}") && r.contains("\"izmeneno\":true"))
+            assertTrue(KlipSlovo.proba())
+            val r2 = String(get("/ear/klip?proba=vykl").body, Charsets.UTF_8)
+            assertTrue(r2, r2.contains("\"izmeneno\":true")); assertFalse(KlipSlovo.proba())
+            assertTrue(String(get("/ear/klip?proba=chush").body, Charsets.UTF_8).contains("\"izmeneno\":false"))
+        } finally { KlipSlovo.zanovo() }
+    }
+
+    @Test fun snimokIKlipUpr() {                    // 2.8.20
+        val bylo = Hub.snimok
+        KlipNastroyki.zanovo()
+        try {
+            Hub.snimok = null
+            assertEquals(503, get("/snimok").code)                                  // захват не идёт
+            var zvali = 0
+            Hub.snimok = { zvali++; "{\"ok\":true,\"put\":\"Pictures/Plus/plus-snimok-1.jpg\",\"w\":1920,\"h\":1080,\"kb\":400,\"otkuda\":\"efir\"}" }
+            val r = String(get("/snimok?aifon=0").body, Charsets.UTF_8)
+            assertTrue(r, r.contains("\"ok\":true") && r.contains("plus-snimok-1.jpg"))
+            assertEquals(1, zvali)
+            val u = String(get("/klip/upr?aifon=0&snimok=odno").body, Charsets.UTF_8)   // без захвата — сами настройки
+            assertTrue(u, u.contains("\"aifon\":false") && u.contains("\"snimok\":\"odno\""))
+            assertTrue(KlipNastroyki.snimokOdno)
+        } finally { Hub.snimok = bylo; KlipNastroyki.zanovo() }
     }
 
     @Test fun earDosluh() {

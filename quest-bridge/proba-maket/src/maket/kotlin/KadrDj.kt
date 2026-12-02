@@ -1,0 +1,90 @@
+package com.questclaude.bridge
+
+import android.content.Context as AContext
+import android.graphics.Bitmap as ABitmap
+import android.graphics.Canvas as ACanvas
+import android.graphics.Typeface as ATypeface
+import java.io.File
+
+/** Стенд макета: DJ-пульт (2.8.21) НАСТОЯЩИМ кодом (DjPult + DjRisunok) — окно 1600×900 и 1280×720, с нажатиями. */
+fun kadryDj(out: File) {
+    val ctx = AContext()
+    val zag = VizorKist.shrift(ctx, Vizor.SHRIFT_ZAGOLOVKOV, 700, ATypeface.DEFAULT_BOLD)
+    val tekst = VizorKist.shrift(ctx, Vizor.SHRIFT_TEKSTA, 600, ATypeface.DEFAULT)
+    val ris = DjRisunok(zag, tekst)
+    val nichego = object : DjPult.Deystviya {
+        override fun komanda(k: String, a: String) {}
+        override fun ruchka(id: String, v: Float) {}
+        override fun kill(n: Int, da: Boolean) {}
+        override fun gromkost(id: String, v: Float, konec: Boolean) {}
+        override fun pad(n: Int) {}
+        override fun derzhat(id: String, da: Boolean) {}
+        override fun sbros() {}
+        override fun tik() {}
+        override fun zapis() {}
+        override fun golosVZapis(da: Boolean) {}
+        override fun deka(n: Int, k: String, v: Float) {}
+        override fun kross(v: Float) {}
+        override fun spisok(n: Int) {}
+        override fun zagruzit(n: Int, t: DjPult.Trek) {}
+        override fun studiya(k: String, a: Int, b: Int, v: Int) {}
+        override fun spisokZvukov(r: Int) {}
+    }
+    for ((imya, w, h) in listOf(Triple("dj-pult", 1600, 900), Triple("dj-pult-1280", 1280, 720), Triple("dj-deki", 1600, 900),
+            Triple("dj-deki-spisok", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
+            Triple("dj-studiya-zvuki", 1600, 900))) {
+        val p = DjPult(nichego)
+        p.raskladka(w.toFloat(), h.toFloat())
+        p.igraet = true; p.plejerZhiv = true
+        p.trek = "Vice City Nights"; p.avtor = "Kevin MacLeod (CC BY 4.0)"; p.pleylist = "vice"
+        p.pleylisty = listOf("vice", "pixel", "pixel-b", "novye")
+        floatArrayOf(0.35f, 0.62f, 0.8f, 0.7f, 0.55f, 0.48f, 0.4f, 0.3f, 0.22f, 0.12f).copyInto(p.spektr)
+        p.znach["filtr"] = -0.45f; p.znach["eho"] = 0.3f; p.znach["nizkie"] = 0.25f; p.znach["vysokie"] = -0.4f
+        p.znach["kill1"] = 1f; p.znach["shlem"] = 1f; p.znach["efir"] = 0.72f
+        if (imya == "dj-pult") { p.zapisIdet = true; p.zapisSek = 754; p.zapisUroven = 0.62f; p.znach["golos"] = 1f }
+        if (imya == "dj-pult") {
+            p.kasanie(1, DjPult.VNIZ, p.el("pad0").r.cx, p.el("pad0").r.cy, 1000)       // пэд под пальцем
+            p.navesti(p.el("sled").r.cx, p.el("sled").r.cy)                             // наведение — кайма
+        }
+        if (imya.startsWith("dj-deki")) {
+            p.stranica = DjPult.DEKI
+            val volna = { sid: Int -> FloatArray(DekaZvuk.OBZOR) { i -> (0.35f + 0.4f * kotlin.math.abs(kotlin.math.sin(i * 0.11f + sid)) * (0.6f + 0.4f * kotlin.math.sin(i * 0.013f))).coerceIn(0f, 1f) } }
+            p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; dolya = 0.42f; cue = 0.18f; pozMs = 103_000; dlitMs = 245_000; gotovo = 1f; volna(0).copyInto(obzor) }
+            p.deki[1].apply { nazvanie = "Neon Highway (Kevin MacLeod)"; igraet = false; dolya = 0.05f; cue = 0.05f; pozMs = 12_000; dlitMs = 231_000; gotovo = 0.64f; volna(2).copyInto(obzor) }
+            p.znach["kross"] = -0.35f; p.znach["temp_a"] = 0.25f; p.znach["kanal_a"] = 0.9f; p.znach["kanal_b"] = 0.7f; p.znach["uho_b"] = 1f
+            if (imya == "dj-deki-spisok") {
+                p.treki = listOf("Vice City Nights", "Neon Highway", "Pixel Rush", "Midnight Drive", "Arcade Hearts", "Retro Sunset",
+                    "Chrome Dreams").mapIndexed { i, t -> DjPult.Trek(i.toLong(), t, if (i < 6) "Треки Плюса" else "Записи пульта", 180_000L + i * 13_000) }
+                p.spisokDlya = 1
+            }
+        }
+        if (imya.startsWith("dj-studiya")) {                                    // 2.8.22: студия — демо-бит, играет узор B
+            p.stranica = DjPult.STUDIYA
+            val pr = StudiyaProekt()
+            pr.izJson("""{"bpm":92,"sving":58,"uzor":"B","tsep":true,"uzory":{"A":{"kletki":["x......."]},"B":{"stupen":6,"kletki":[
+              "x.....x...x.....","....x.......x...","x.x.x.x.x.x.x.xX","..............x.","............x...","......x.....x...",
+              "x.....x...x.....","x.......x......."]},"C":{"kletki":["x"]}}}""")
+            pr.stroki[3].vykl = true
+            val st = p.st
+            st.igraet = true; st.shag = 6; st.uzorIgraet = 1; st.uzor = 1; st.bpm = 92; st.tsep = true; st.stupenN = 6
+            st.stupen = pr.rimskaya(6); st.lad = pr.ladImya(); st.uroven = 0.71f
+            for (r in 0 until 8) {
+                for (k in 0 until 16) st.setka[r][k] = pr.kletka(1, r, k).toByte()
+                val z = Presety.najti(pr.stroki[r].zvuk)!!
+                st.imena[r] = z.imya; st.vidy[r] = z.vid; st.vykl[r] = pr.stroki[r].vykl
+                p.znach["mt$r"] = if (pr.stroki[r].vykl) 1f else 0f
+            }
+            for (u in 0 until 4) st.pustye[u] = pr.uzory[u].pust()
+            p.znach["tsep"] = 1f; p.znach["sving"] = 1f; p.znach["st_grom"] = 0.6f
+            if (imya == "dj-studiya") { p.navesti(p.el("sobrat").r.cx, p.el("sobrat").r.cy); st.soobshchenie = "Собрано: plus-studiya-20261202-213005.m4a (64 с) — уже в списке треков дек." }
+            if (imya == "dj-studiya-zvuki") {
+                val zv = StudiyaZvuki().spisok().sortedBy { if (it.vid == "bas") 0 else 1 }
+                p.treki = zv.mapIndexed { i, z -> DjPult.Trek(i.toLong(), z.imya, z.pak, 0, "${Presety.VIDY_IMENA[z.vid]} · ${z.licenziya}") }
+                p.spisokDlya = DjPult.SPISOK_STUDIYA + 6
+            }
+        }
+        val b = ABitmap.createBitmap(w, h, ABitmap.Config.ARGB_8888)
+        ris.narisovat(ACanvas(b), p, w.toFloat(), h.toFloat())
+        File(out, "$imya.png").writeBytes(b.png()); println("ok: $imya")
+    }
+}

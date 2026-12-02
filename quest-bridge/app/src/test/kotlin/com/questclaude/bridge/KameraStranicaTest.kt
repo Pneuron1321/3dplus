@@ -80,4 +80,31 @@ class KameraStranicaTest {
         assertEquals(200, get().first)
         assertEquals(listOf(true), sobytiya)
     }
+
+    /** 2.8.20: страница айфона только ради значка клипов — /klipy есть, страницы камеры (ключа) нет. */
+    @Test fun dverKlipovBezKamery() {
+        val p2 = ServerSocket(0).use { it.localPort }
+        val d = KameraStranica(p2, { rtmp }, lo, dop = { if (it == "/klipy") "<p>KLIPY</p>" else null })
+        fun get2(path: String): Pair<Int, String> {
+            val c = URI("http://127.0.0.1:$p2$path").toURL().openConnection() as HttpURLConnection
+            c.connectTimeout = 2000; c.readTimeout = 2000
+            val code = c.responseCode
+            return code to String((if (code < 400) c.inputStream else c.errorStream).readBytes(), Charsets.UTF_8)
+        }
+        try {
+            d.otkryt(900, kamera = false)
+            assertTrue(d.otkryta); assertFalse(d.kameraOtkryta)
+            assertTrue(d.ostalos in 898..900)
+            assertEquals(200 to "<p>KLIPY</p>", get2("/klipy"))
+            val (kod, html) = get2("/")
+            assertEquals(404, kod); assertFalse(html.contains(rtmp))                   // ключа камеры нет
+            d.otkryt()                                                                 // кнопка камеры — страница есть
+            assertTrue(d.kameraOtkryta)
+            assertTrue(get2("/").second.contains(">$rtmp</textarea>"))
+            assertTrue(d.ostalos >= 898)                                               // 2 мин камеры не укоротили 15
+            d.otkryt(900, kamera = false)
+            assertTrue(d.kameraOtkryta)                                                // значок не закрывает камеру
+        } finally { d.zakryt() }
+        assertFalse(d.otkryta); assertFalse(d.kameraOtkryta)
+    }
 }

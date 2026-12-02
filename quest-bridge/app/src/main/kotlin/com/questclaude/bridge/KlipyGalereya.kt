@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
  * показывает их только с «Видео» (READ_MEDIA_VIDEO; до 13 — READ_EXTERNAL_STORAGE). Без разрешения
  * страница покажет клипы камеры и скажет, как открыть игру. Путь к файлу не нужен: файл открывается
  * по номеру (content://…/video/<id>), а номер — только из списка этой папки.
+ * 2.8.20: и снимки моста (Snimok) из «Изображения/Plus» — свои файлы, разрешений не нужно; номера MediaStore общие на
+ * видео и картинки, путаницы нет.
  */
 class KlipyGalereya(ctx: Context) : KlipyStranica.Galereya {
     private val ctx = ctx.applicationContext
@@ -44,13 +46,33 @@ class KlipyGalereya(ctx: Context) : KlipyStranica.Galereya {
                 out += KlipyStranica.Klip(id, imya, c.getLong(2) * 1000L, dlit, c.getLong(4))
             }
         }
+        try {                                                   // 2.8.20: снимки — свои картинки, разрешений не нужно
+            ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE), gde,
+                arrayOf(Snimok.PAPKA + "/", Snimok.PAPKA), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext()) out += KlipyStranica.Klip(c.getLong(0), c.getString(1) ?: "snimok.jpg",
+                    c.getLong(2) * 1000L, 0L, c.getLong(3), foto = true)
+            }
+        } catch (e: Exception) { }
+        try {                                                   // 2.8.21: записи DJ-пульта — свои файлы «Музыка/Plus»
+            ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE,
+                MediaStore.Audio.AudioColumns.DURATION), gde,
+                arrayOf(DjZapis.PAPKA + "/", DjZapis.PAPKA), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext()) out += KlipyStranica.Klip(c.getLong(0), c.getString(1) ?: "miks.m4a",
+                    c.getLong(2) * 1000L, c.getLong(4), c.getLong(3), audio = true)
+            }
+        } catch (e: Exception) { }
         return out
     }
 
-    private fun uri(id: Long) = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+    private fun uri(id: Long, foto: Boolean = false, audio: Boolean = false) = ContentUris.withAppendedId(when {
+        foto -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        audio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        else -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI }, id)
 
     override fun otkryt(k: KlipyStranica.Klip): KlipyStranica.Fayl? {
-        val pfd = ctx.contentResolver.openFileDescriptor(uri(k.id), "r") ?: return null
+        val pfd = ctx.contentResolver.openFileDescriptor(uri(k.id, k.foto, k.audio), "r") ?: return null
         return object : KlipyStranica.Fayl {
             override val dlina: Long = pfd.statSize.takeIf { it >= 0 } ?: k.bait
             override fun s(ot: Long): InputStream {
@@ -65,9 +87,11 @@ class KlipyGalereya(ctx: Context) : KlipyStranica.Galereya {
 
     /** Кадр: миниатюра MediaStore (Android сам её кэширует), нет — кадр на 1-й секунде; JPEG 480 px. */
     override fun prevyu(k: KlipyStranica.Klip): ByteArray? {
+        if (k.audio) return null                                // у записи кадра нет — на странице «♪»
         val bmp = try {
-            ctx.contentResolver.loadThumbnail(uri(k.id), Size(480, 270), null)
+            ctx.contentResolver.loadThumbnail(uri(k.id, k.foto), Size(480, 270), null)
         } catch (e: Exception) {
+            if (k.foto) return null                             // снимок без миниатюры — страница покажет пустой кадр
             val r = MediaMetadataRetriever()
             try {
                 r.setDataSource(ctx, uri(k.id))

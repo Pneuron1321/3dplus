@@ -43,6 +43,20 @@ object Hub {
     @Volatile var gostiZvuchat = false
     /** «Клип клип клип» (2.7.8): сохранить клипы камеры и эфира по 3 минуты; ставит служба глаз. Ответ — JSON. */
     @Volatile var klipKlip: ((Int, Boolean) -> String)? = null   // секунд, целиком (2.8.19: иначе без повторов — KlipPovtor)
+    /** 2.8.21: запись DJ-пульта (DjZapis) — одна на мост; нужен Context (ставит первая служба). */
+    @Volatile var djZapis: DjZapis? = null
+    @Synchronized fun djZapisDai(): DjZapis? = djZapis ?: app?.let { DjZapis(it).also { z -> djZapis = z } }
+
+    /** 2.8.20 «снимок» (Snimok): кадр эфира целиком в «Изображения/Plus»; ставит служба глаз. Ответ — JSON. */
+    @Volatile var snimok: (() -> String)? = null
+
+    /** 2.8.20: после клипа или снимка — страница клипов айфону на 15 минут и значок plus.local:8770/klipy
+     *  (KlipNastroyki.aifon; выкл — только по команде «открой клипы»). */
+    fun aifonPosle() {
+        if (!KlipNastroyki.aifon) return
+        val k = klipy ?: return
+        try { if (k.otkryt().contains("\"ok\":true")) kamera?.dverKlipov(KlipyStranica.SEK) } catch (e: Exception) { }
+    }
     /** Камера получила ключевой кадр — эфиру тоже (2.7.9: клипы на одно время); ставит служба глаз на время эфира. */
     @Volatile var klyuchevoyEfira: (() -> Unit)? = null
     /** Режим клипа шлема (2.7.9): otdelno | efir | vykl; ставит служба глаз. */
@@ -77,14 +91,15 @@ object Hub {
     /** Это задача главного окна моста (а не окна чата и не входа карты). */
     fun glavnoeOkno(i: android.content.Intent?): Boolean = i?.component?.className?.endsWith(".MainActivity") == true
 
-    fun zakrytVsyo(ctx: android.content.Context) {
+    fun zakrytVsyo(ctx: android.content.Context, kak: String = "крестиком") {
         zakryt = true
+        try { djZapis?.stop() } catch (e: Exception) { }        // 2.8.21: запись пульта — дописать файл
         try { fon?.stop() } catch (e: Exception) { }
         try { say?.stop() } catch (e: Exception) { }
         try { ctx.stopService(android.content.Intent(ctx, CaptureService::class.java)) } catch (e: Exception) { }
         try { ctx.stopService(android.content.Intent(ctx, EarService::class.java)) } catch (e: Exception) { }
         try { Shlem.sleepAsUsual(ctx) } catch (e: Exception) { }   // открытие моста выключало сон — вернуть как было
-        Pamyat.zapis("мост закрыт крестиком — всё выключено")
+        Pamyat.zapis("мост закрыт $kak — всё выключено")
     }
     /** Звук карты захвата (2.6.0, /karta…): ставит первая служба, как музыку. */
     @Volatile var karta: KartaZvuk? = null

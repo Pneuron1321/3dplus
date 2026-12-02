@@ -40,7 +40,11 @@ class Kamera(
     /** Страница ссылок гостей (2.5.0) — та же страница айфона, путь /gosti; ставит служба глаз. */
     @Volatile var gostiStranica: (() -> String?)? = null
     private val aifon = KameraStranica(KameraStranica.PORT, { adresSKlyuchom() }, dop = { put ->
-        if (put == "/gosti") gostiStranica?.invoke() else null
+        when (put) {
+            "/gosti" -> gostiStranica?.invoke()
+            "/klipy", "/klipy/" -> Hub.klipy?.dverHtml()          // 2.8.20: значок «Клипы Плюса» на айфоне
+            else -> null
+        }
     }, pri = { on ->
         if (on) {
             try { gruppa(true) } catch (e: Exception) { }
@@ -294,6 +298,16 @@ class Kamera(
             return "{\"oshibka\":${FrameServer.json("страница не открылась: ${e.message}")}}"
         }
         return "{\"adres\":\"http://${MdnsImya.IMYA}:${KameraStranica.PORT}\",\"ip\":\"http://$ip:${KameraStranica.PORT}\"," +
+            "\"sek\":${aifon.ostalos}}"
+    }
+
+    /** 2.8.20: открыть страницу айфона ради значка клипов (plus.local:8770/klipy) — без страницы камеры и её ключа. */
+    override fun dverKlipov(sek: Int): String {
+        val ip = ip() ?: return "{\"oshibka\":\"шлем не в Wi-Fi\"}"
+        try { aifon.otkryt(sek, kamera = false) } catch (e: Exception) {
+            return "{\"oshibka\":${FrameServer.json("страница не открылась: ${e.message}")}}"
+        }
+        return "{\"adres\":\"http://${MdnsImya.IMYA}:${KameraStranica.PORT}/klipy\",\"ip\":\"http://$ip:${KameraStranica.PORT}/klipy\"," +
             "\"sek\":${aifon.ostalos}}"
     }
 

@@ -78,8 +78,11 @@ class Triggers(
      */
     class Povtor(val slovo: String, val skolko: Int, val action: String)
 
-    fun povtor(lang: String, words: List<Word>): Hit? {
+    /** Повтор слова подряд (уверенно, [unk] между — не мешает); action — только правила этого действия (2.8.20: клип
+     *  и снимок — разные). */
+    fun povtor(lang: String, words: List<Word>, action: String? = null): Hit? {
         for (p in povtory[lang].orEmpty()) {
+            if (action != null && p.action != action) continue
             var n = 0
             for (x in words) {
                 if (x.word == "[unk]") continue
