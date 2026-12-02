@@ -5,9 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -76,58 +74,5 @@ class SvetPerehodTest {
             EfirPerehod.ustanovit("proba"); assertTrue(EfirPerehod.proba)
             EfirPerehod.ustanovit("svet"); EfirPerehod.zagruzit(d); assertTrue(EfirPerehod.vkl)
         } finally { d.deleteRecursively(); EfirPerehod.proba = false }
-    }
-
-    /** Превью для Александра: build/svet-prevyu — эфир (шлем → игра) и шлем (окно Моста 3 зажигается), кадры PNG. */
-    @Test fun prevyu() {
-        val w = 640; val h = 360
-        val dir = File("build/svet-prevyu"); dir.deleteRecursively(); dir.mkdirs()
-        val igra = IntArray(w * h) { i -> igraPiksel(i % w, i / w, w, h) }
-        val shlemF = File("../../docs/maket/dj-studiya.png")
-        val shlem = if (shlemF.exists()) ImageIO.read(shlemF).let { s ->
-            IntArray(w * h) { i -> s.getRGB((i % w) * s.width / w, (i / w) * s.height / h) }
-        } else IntArray(w * h) { 0xFF202530.toInt() }
-        val chernyj = IntArray(w * h) { 0xFF000000.toInt() }
-        for ((imya, staroe, vid) in listOf(Triple("efir", shlem, SvetPerehod.VHOD), Triple("shlem", chernyj, SvetPerehod.VHOD),
-                Triple("fokus", igra, SvetPerehod.FOKUS))) {
-            val dlit = SvetPerehod.dlitMs(vid)
-            val kadrov = (dlit * 30 / 1000).toInt()
-            var n = 0
-            fun zapisat(t: Float?) {
-                val im = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
-                val px = IntArray(w * h)
-                for (y in 0 until h) for (x in 0 until w) {
-                    val i = y * w + x
-                    if (t == null) { px[i] = if (n == 0) staroe[i] else igra[i]; continue }
-                    SvetPerehod.piksel((x + 0.5f) / w, 1f - (y + 0.5f) / h, w.toFloat() / h, t, vid, o)
-                    val a = staroe[i]; val b = igra[i]
-                    fun k(s: Int, c: Int) = (((b shr s) and 255) * (1f - o[3]) + ((a shr s) and 255) * o[3] + o[c] * 255f).toInt().coerceIn(0, 255)
-                    px[i] = (0xFF shl 24) or (k(16, 0) shl 16) or (k(8, 1) shl 8) or k(0, 2)
-                }
-                im.setRGB(0, 0, w, h, px, 0, w)
-                ImageIO.write(im, "png", File(dir, "%s-%03d.png".format(imya, n++)))
-            }
-            repeat(8) { zapisat(null) }                                         // до — старое
-            for (k in 0..kadrov) zapisat(k / kadrov.toFloat())
-            repeat(12) { zapisat(1f) }                                           // после — новое
-        }
-        assertTrue(File(dir, "efir-010.png").exists())
-    }
-
-    /** «Игра» для превью: небо, солнце, горы, сетка земли (своё, рисует код). */
-    private fun igraPiksel(x: Int, y: Int, w: Int, h: Int): Int {
-        val u = x / w.toFloat(); val v = y / h.toFloat()
-        val gor = 0.55f + 0.08f * sin(u * 9f) + 0.05f * sin(u * 23f + 1f)
-        var r: Float; var g: Float; var b: Float
-        if (v < gor) {
-            r = 0.9f - v * 0.6f; g = 0.35f + v * 0.2f; b = 0.55f + v * 0.3f
-            val ds = kotlin.math.hypot(u - 0.68f, (v - 0.36f) * 0.56f)
-            if (ds < 0.07f) { r = 1f; g = 0.85f; b = 0.4f }
-        } else if (v < gor + 0.04f) { r = 0.15f; g = 0.08f; b = 0.25f } else {
-            val z = 1f / (v - 0.55f + 0.02f)
-            val lin = (sin(((u - 0.5f) * z * 6f) * PI.toFloat()) > 0.96f) || (sin((z * 2f) * PI.toFloat()) > 0.97f)
-            r = if (lin) 1f else 0.12f; g = if (lin) 0.3f else 0.05f; b = if (lin) 0.8f else 0.2f
-        }
-        return (0xFF shl 24) or ((r * 255).toInt().coerceIn(0, 255) shl 16) or ((g * 255).toInt().coerceIn(0, 255) shl 8) or (b * 255).toInt().coerceIn(0, 255)
     }
 }
