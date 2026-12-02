@@ -32,17 +32,57 @@ object KlipSlovo {
     @Volatile var probaDoMs = 0L; private set
     @Volatile var probaSchet = 0; private set
 
+    /**
+     * 2.8.26 (файл Плюса 02.12: «кс-кс-кс» ловится ~50 % — «скс» 0,56, «кс» 0,53, «кс кс» 0,75/0,66; Александр: считать
+     * ВСЕ варианты, что уши услышали): [porog] — уверенность слов клипа (−1 — как у ушей, 0,75); [vse] — любые 2+ слова
+     * «кс»/«скс» от порога за 6 с (и в разных итогах), одно «скс» от порога — тоже; одно «кс» — нет. По умолчанию — как
+     * было (правило 30.11: похожее на команду — только после проверки его живым голосом: `efir klip proba`).
+     */
+    @Volatile var porog = -1.0; private set
+    @Volatile var vse = false; private set
+    private val nakop = java.util.ArrayDeque<LongArray>()
+
+    fun porogIli(umolch: Double) = if (porog > 0) porog else umolch
+
+    /** Слова клипа из разных итогов: [k] уверенных сейчас; набралось 2 за [NAKOP_MS] — клип (и счёт заново). */
+    @Synchronized fun nakopit(k: Int, now: Long): Boolean {
+        while (nakop.isNotEmpty() && now - nakop.first()[0] > NAKOP_MS) nakop.removeFirst()
+        nakop.addLast(longArrayOf(now, k.toLong()))
+        if (nakop.sumOf { it[1] } >= 2) { nakop.clear(); return true }
+        return false
+    }
+
+    /** porog=0.5 | net (как у ушей); varianty=vse|strogo. true — поменялось. */
+    fun postavitPorog(p: String?, v: String?): Boolean {
+        var izm = false
+        p?.trim()?.lowercase()?.let { x ->
+            val n = if (x in setOf("net", "umolch", "0", "-1")) -1.0 else x.replace(',', '.').toDoubleOrNull()?.coerceIn(0.3, 0.95) ?: return@let
+            if (n != porog) { porog = n; izm = true }
+        }
+        v?.trim()?.lowercase()?.let { x ->
+            val n = when (x) { "vse", "все", "1" -> true; "strogo", "строго", "0" -> false; else -> return@let }
+            if (n != vse) { vse = n; izm = true }
+        }
+        if (izm) zapisat()
+        return izm
+    }
+
+    const val NAKOP_MS = 6000L
+
     fun zagruzit(d: File) {
         dir = d
         val p = try { File(d, FAJL).readText().trim().split(' ') } catch (e: Exception) { emptyList() }
         p.getOrNull(0)?.takeIf { it in PO_KRUGU }?.let { slovo = it }
         primanki = p.getOrNull(1) != "0"
+        p.firstOrNull { it.startsWith("p=") }?.removePrefix("p=")?.toDoubleOrNull()?.let { porog = it }
+        vse = p.any { it == "v=vse" }
         versiya++
     }
 
     private fun zapisat() {
         versiya++
-        dir?.let { try { File(it, FAJL).writeText(slovo + if (primanki) "" else " 0") } catch (e: Exception) { } }
+        dir?.let { try { File(it, FAJL).writeText(slovo + (if (primanki) "" else " 0") +
+            (if (porog > 0) " p=$porog" else "") + (if (vse) " v=vse" else "")) } catch (e: Exception) { } }
     }
 
     /** oba | sks | klip (и «оба», «кс-кс-кс», «клип»); true — поменялось. */
@@ -110,9 +150,10 @@ object KlipSlovo {
     fun json(now: Long = System.currentTimeMillis()): String {
         val p = if (proba(now) || probaSchet > 0)
             ",\"proba\":{\"sek\":${if (proba(now)) (probaDoMs - now + 999) / 1000 else 0},\"slyshal\":$probaSchet}" else ""
-        return "{\"slovo\":\"$slovo\",\"fraza\":\"${fraza()}\",\"primanki\":$primanki$p}"
+        return "{\"slovo\":\"$slovo\",\"fraza\":\"${fraza()}\",\"primanki\":$primanki,\"porog\":${if (porog > 0) porog.toString() else "null"}," +
+            "\"varianty\":\"${if (vse) "vse" else "strogo"}\"$p}"
     }
 
     /** Для тестов: как при первом запуске. */
-    internal fun zanovo() { slovo = OBA; primanki = true; dir = null; probaDoMs = 0; probaSchet = 0; versiya++ }
+    internal fun zanovo() { slovo = OBA; primanki = true; dir = null; probaDoMs = 0; probaSchet = 0; porog = -1.0; vse = false; nakop.clear(); versiya++ }
 }

@@ -56,6 +56,39 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     }
     @Volatile private var muzSost: String? = null
     @Volatile private var muzRazobr: Triple<Double, Double, Double>? = null
+    /** 2.8.26: свои пэды (микрофон, сэмпл деки, файл). */
+    val svoiPady = SvoiPady(File(nastroyki.parentFile ?: dir, "pady"))
+
+    /** Пэд [n]: свой звук, если есть (иначе — пусть окно играет свой из assets); ответ — сыграл ли свой. */
+    fun padSvoj(n: Int): Boolean {
+        val z = svoiPady.dat(n) ?: return false
+        miks.pady.igrat(z); budit()
+        return true
+    }
+
+    override fun pad(q: Map<String, String>, telo: ByteArray?): String {
+        val n = (q["n"]?.toIntOrNull() ?: 0) - 1
+        if (n !in 0 until SvoiPady.PADOV) return "{\"ok\":false,\"oshibka\":\"пэд — 1…7\",${svoiPady.json().drop(1)}"
+        val t: String = when {
+            telo != null && telo.size >= 2 -> svoiPady.postavit(n, SvoiPady.izBajt(telo))?.let { "пэд ${n + 1}: свой звук, ${"%.1f".format(Locale.ROOT, it)} с" } ?: "пэд ${n + 1}: тишина — не поставил"
+            q["zapis"] == "1" -> if (svoiPady.nachat(n, Hub.micTapy)) "пэд ${n + 1}: пишу с микрофона" else "уже пишу"
+            q["zapis"] == "0" -> svoiPady.konchit(Hub.micTapy)?.let { (k, s) -> "пэд ${k + 1}: записан, ${"%.1f".format(Locale.ROOT, s)} с" } ?: "записи нет (тихо)"
+            q["sbros"] == "1" -> if (svoiPady.sbros(n)) "пэд ${n + 1}: снова как был" else "пэд ${n + 1}: и так свой не стоял"
+            q["deka"] != null -> {
+                val d = DekaTreki.nomerDeki(q["deka"]) ?: return "{\"ok\":false,\"oshibka\":\"дека — a или b\"}"
+                val dk = miks.deki.deka(d)
+                val z = dk.sempl(q["doli"]?.replace(',', '.')?.toDoubleOrNull() ?: 1.0)
+                if (z == null) "на деке ${dk.imya} нечего взять" else svoiPady.postavit(n, z)?.let { "пэд ${n + 1}: сэмпл деки ${dk.imya}, ${"%.1f".format(Locale.ROOT, it)} с" } ?: "сэмпл пустой"
+            }
+            q["igraj"] == "1" -> if (padSvoj(n)) "пэд ${n + 1}" else "пэд ${n + 1}: свой не стоит (обычный — кнопкой в пульте)"
+            else -> ""
+        }
+        return "{\"ok\":true,\"soobshchenie\":${FrameServer.json(t)},${svoiPady.json().drop(1)}"
+    }
+
+    /** 2.8.26: фоновая музыка «по кругу» (тот же трек снова) — из состояния плеера. */
+    val muzPovtor: Boolean get() = pult.sostoyanie.contains("\"povtor\":true")
+
     /** Скорость фоновой музыки (и когда стоит). */
     @Volatile var muzSk = 1.0
         private set
@@ -117,7 +150,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
 
     /** 2.8.21 DJ-пульт: ручки звука (DjZvuk.upr) и что сейчас. */
     override fun dj(q: Map<String, String>): String {
-        val igra = IgraMiks.upr(q)                                          // 2.8.24: сведение со звуком шлема
+        val igra = IgraMiks.upr(q) || (q["stik_naoborot"]?.let { DjPult.STIK_NAOBOROT = it == "1"; true } ?: false)   // 2.8.24 / 2.8.26
         if (miks.dj.upr(q) || igra) djSohranit()
         return "{\"dj\":${miks.dj.json()},\"gromkost\":{\"shlem\":${proc(miks.gromShlem)},\"efir\":${proc(miks.gromEfir)}}," +
             "\"duck\":${okr2(miks.duck)},\"igra\":${IgraMiks.json()}}"
@@ -271,6 +304,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 if (nomer == 0) dk.kanalA = x else dk.kanalB = x; izm = true
             }
             q["uho"]?.let { v -> if (nomer == 0) dk.uhoA = v == "1" else dk.uhoB = v == "1"; izm = true }
+            dekaDop(nomer, q)?.let { t -> dop += ",\"soobshchenie\":${FrameServer.json(t)}"; izm = true }   // 2.8.26
             q["dolya"]?.replace(',', '.')?.toDoubleOrNull()?.let { x ->          // 2.8.24: подвинуть на долю (±0,5 — полдоли)
                 if (dd.period > 0) { dd.sdvinut(x.coerceIn(-4.0, 4.0) * dd.period); izm = true }
             }
@@ -297,6 +331,47 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             if (!Hub.djOknoVidno) DjPanel.vygruzitPozzhe()
         }
         return "{\"ok\":true$dop,\"deki\":${dk.json()},\"muzyka_igraet\":${muzykaIgraet()},\"okno\":${Hub.djOknoVidno}}"
+    }
+
+    /**
+     * 2.8.26 — деке: povtor=1|0 (по кругу), petlya=1/4…16|0, petlya_x=2|0.5, roll=1/4…|0 (держать/отпустить), metka=1–4
+     * [&udalit=1], tormoz=1, gain=дБ, filtr|nizkie|srednie|vysokie=−1…1, ubrat=n|s|v &da=1|0, fx=eho|flanger|reverb|gejt|krash|
+     * shum|net, fx_sila=0…1 (или %), fx_dolya=1/4…4, fx_vkl=1|0, diapazon=8|16|50, jog=±1. Ответ — что сделано (или null).
+     * То же зовёт окно пульта (вкладка FX) и правый стик.
+     */
+    fun dekaDop(n: Int, q: Map<String, String>): String? {
+        val d = miks.deki.deka(n)
+        val fx = miks.deki.fx[n]
+        val t = ArrayList<String>()
+        fun dol(s: String?): Double? = s?.trim()?.let { x -> if ('/' in x) x.split('/').let { (a, b) -> (a.toDoubleOrNull() ?: return null) / (b.toDoubleOrNull() ?: return null) } else x.replace(',', '.').toDoubleOrNull() }
+        q["povtor"]?.let { d.povtor = it == "1"; t += if (d.povtor) "по кругу" else "не по кругу" }
+        q["petlya"]?.let { v -> val x = dol(v) ?: 0.0
+            if (x <= 0) { d.petlya = false; t += "петля выкл" } else { d.petlyu(x); if (!d.igraet && d.est) dekaPusk(n, true); t += "петля ${DekaFx.dolyaStr(x)}" } }
+        q["petlya_x"]?.let { v -> dol(v)?.let { d.petlyaRaz(it); t += "петля ${DekaFx.dolyaStr(d.petlyaDoli)}" } }
+        q["roll"]?.let { v -> val x = dol(v) ?: 0.0; if (x > 0) { d.rollNazhat(x); t += "ролл ${DekaFx.dolyaStr(x)}" } else { d.rollOtpustit(); t += "ролл отпущен" } }
+        q["metka"]?.toIntOrNull()?.let { m -> t += d.metka(m - 1, q["udalit"] == "1"); if (d.igraet) budit() }
+        if (q["tormoz"] == "1") { d.tormoz(q["sek"]?.toDoubleOrNull() ?: 0.8); t += "тормоз" }
+        q["gain"]?.replace(',', '.')?.toFloatOrNull()?.let { d.gainDb = it.coerceIn(-24f, 12f); t += "гейн ${"%+.1f".format(Locale.ROOT, d.gainDb)} дБ" }
+        for ((k, f) in listOf<Pair<String, (Float) -> Unit>>("filtr" to { v -> fx.eq.filtr = v }, "nizkie" to { v -> fx.eq.nizkie = v },
+                "srednie" to { v -> fx.eq.srednie = v }, "vysokie" to { v -> fx.eq.vysokie = v }))
+            q[k]?.replace(',', '.')?.toFloatOrNull()?.let { f(it.coerceIn(-1f, 1f)); t += k }
+        q["ubrat"]?.let { b -> val i = "nsv".indexOf(b.take(1)); if (i >= 0) { fx.eq.kill[i] = q["da"] != "0"; t += "убрать ${listOf("низкие", "середину", "верх")[i]}" } }
+        q["fx"]?.let { v -> DekaFx.tipIz(v)?.let { fx.tip = it; fx.vkl = it != DekaFx.NET; t += "эффект ${DekaFx.IMENA[it]}" } }
+        q["fx_sila"]?.replace(',', '.')?.toFloatOrNull()?.let { fx.sila = (if (it > 1f) it / 100f else it).coerceIn(0f, 1f); t += "сила ${(fx.sila * 100).toInt()} %" }
+        q["fx_dolya"]?.let { v -> dol(v)?.let { fx.dolya = it.coerceIn(1.0 / 16, 8.0); t += "доля ${DekaFx.dolyaStr(fx.dolya)}" } }
+        q["fx_vkl"]?.let { fx.vkl = it == "1" && fx.tip != DekaFx.NET; t += if (fx.vkl) "эффект вкл" else "эффект выкл" }
+        q["diapazon"]?.toIntOrNull()?.let { d.diapazon = (it.coerceIn(8, 50) / 100f); d.temp = d.temp.coerceIn(-d.diapazon, d.diapazon); t += "темп ±${it.coerceIn(8, 50)} %" }
+        q["jog"]?.replace(',', '.')?.toFloatOrNull()?.let { d.bend = (d.bend + it * 0.04f).coerceIn(-0.5f, 0.5f) }
+        q["klyuch"]?.let { d.klyuch = it == "1"; t += if (d.klyuch) "KEY LOCK: темп без смены высоты" else "KEY LOCK выкл" }
+        if (q["vhod"] == "1") t += d.petlyaVhod()
+        if (q["vyhod"] == "1") t += d.petlyaVyhod()
+        q["sempl"]?.toIntOrNull()?.let { p ->                                // сэмпл деки — в пэд p
+            val z = d.sempl(q["doli"]?.replace(',', '.')?.toDoubleOrNull() ?: 1.0)
+            t += if (z == null) "нечего взять" else svoiPady.postavit(p - 1, z)?.let { "сэмпл в пэд $p (${"%.1f".format(Locale.ROOT, it)} с)" } ?: "сэмпл пустой"
+        }
+        if (t.isEmpty()) return null
+        if (miks.deki.igrayut()) budit()
+        return "${d.imya}: " + t.joinToString(", ")
     }
 
     /** 2.8.24: «▶» деки (окно и Плюс): [igrat] null — переключить; выгружен звук — загрузить и играть с места; заиграла — фон на паузу. */

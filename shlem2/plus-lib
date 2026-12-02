@@ -399,7 +399,7 @@ def efir(a):
             k, out = 0, ['Клип по голосу — %s мин. Тихие клипы %s.' % (
                 ('%g' % (s_ / 60)).replace('.', ','), 'включены: о сохранении молчу, сигнал есть'
                 if d.get('tiho') else 'выключены: уши говорят, что сохранили')]
-    elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki', 'proba'):
+    elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki', 'proba', 'porog', 'varianty'):
         # 2.8.17: слово клипа; 2.8.19: oba (по умолчанию: «кс-кс-кс» и «клип клип») | sks | klip; slyshal — что слышат
         # уши; 2.8.18: primanki vkl|vykl — приманки правила «кс-кс-кс» («скажи», «скорее»…)
         if a[1] == 'slovo':
@@ -407,6 +407,13 @@ def efir(a):
             r = zapros(U, '/ear/klip' + q, 5)
         elif a[1] == 'primanki':
             q = '?primanki=' + ('1' if a[2] == 'vkl' else '0') if len(a) > 2 and a[2] in ('vkl', 'vykl') else ''
+            r = zapros(U, '/ear/klip' + q, 5)
+        elif a[1] in ('porog', 'varianty'):
+            # 2.8.26 (файл Плюса 02.12: «кс-кс-кс» ловится ~50 %): porog 0.5 | net (как у ушей, 0,75); varianty vse | strogo —
+            # «все»: любые 2+ «кс»/«скс» от порога за 6 с, одно «скс» — тоже. Сначала efir klip proba — потом на эфир.
+            v = a[2].replace(',', '.') if len(a) > 2 else ''
+            q = ('?porog=' + v if v and (v == 'net' or re.fullmatch(r'0?\.\d+', v)) else '') if a[1] == 'porog' else \
+                ('?varianty=' + v if v in ('vse', 'strogo') else '')
             r = zapros(U, '/ear/klip' + q, 5)
         elif a[1] == 'proba':
             # 2.8.20 (01.12, калибровка): на N минут (по умолчанию 10) уши ловят команду клипа, но вместо клипа — сигнал
@@ -434,8 +441,13 @@ def efir(a):
             else:
                 k, out = 0, ['Пробы нет — клип по голосу сохраняется как обычно («%s»).%s' % (
                     d.get('fraza'), (' Последняя проба: услышали %d раз.' % p.get('slyshal', 0)) if p else '')]
-        elif a[1] in ('slovo', 'primanki'):
+        elif a[1] in ('porog', 'varianty') and 'varianty' not in d:
+            k, out = 1, ['Порог и варианты клипа — с моста 2.8.26; этот старее.']
+        elif a[1] in ('slovo', 'primanki', 'porog', 'varianty'):
             pr = '' if 'primanki' not in d else (' Приманки «кс-кс-кс» %s.' % ('включены' if d.get('primanki') else 'выключены'))
+            if 'varianty' in d:
+                pr += ' Порог слов клипа %s, варианты — %s.' % (('%g' % d['porog']).replace('.', ',') if d.get('porog') else '0,75 (как у ушей)',
+                                                             'все (2+ «кс»/«скс» за 6 с, одно «скс»)' if d['varianty'] == 'vse' else 'строго')
             k, out = 0, ['Клип сейчас — «%s»%s.%s Переключить: efir klip slovo oba|sks|klip (кнопка — в «🎬 КЛИПЫ»).'
                          % (d.get('fraza'), ' (только что)' if d.get('izmeneno') else '', pr)]
         else:
@@ -1432,6 +1444,8 @@ def dj(a):
     q = ''
     if a and a[0] == 'zapis':
         return dj_zapis(U, a[1:])
+    if a and a[0] == 'pad':
+        return dj_pad(U, a[1:])
     if a:
         c, v = a[0], (a[1].replace(',', '.') if len(a) > 1 else '')
         if c in DJ_RUCHKI and re.fullmatch(r'-?\d+(\.\d+)?', v):
@@ -1442,6 +1456,8 @@ def dj(a):
             q = '?tishe=' + ('1' if v == 'vkl' else '0')
         elif c == 'sbros':
             q = '?sbros=1'
+        elif c == 'stik' and len(a) > 2 and a[1] == 'naoborot' and a[2] in ('vkl', 'vykl'):   # мост 2.8.26: правый стик наоборот
+            q = '?stik_naoborot=' + ('1' if a[2] == 'vkl' else '0')
         elif c == 'igra':                                     # мост 2.8.24: сведение со звуком шлема
             w = [x.replace(',', '.').rstrip('%') for x in a[1:]]
             if not w:
@@ -1465,6 +1481,39 @@ def dj(a):
     if d.get('oshibka'):
         return 1, ['DJ-пульт: ' + str(d['oshibka'])], None
     return 0, [dj_skazat(d)], None
+
+
+def dj_pad(U, a):
+    """dj pad N fayl ПУТЬ — свой звук в пэд N (1–7) из файла (mp3/wav/m4a…: ffmpeg → 48 кГц моно, до 15 с); dj pad N sbros — пэд
+    снова как был; dj pad N — сыграть свой; dj pad — какие свои стоят. С микрофона — в пульте: держи пэд дольше секунды."""
+    if not a:
+        r = zapros(U, '/dj/pad', 5)
+    elif not a[0].isdigit() or not 1 <= int(a[0]) <= 7:
+        return 1, [dj_pad.__doc__.replace('\n    ', ' ')], None
+    elif len(a) >= 3 and a[1] == 'fayl':
+        put = os.path.expanduser(' '.join(a[2:]))
+        if not os.path.isfile(put):
+            return 1, ['Нет файла %s.' % put], None
+        try:
+            telo = subprocess.run(['ffmpeg', '-v', 'error', '-i', put, '-t', '15', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'],
+                                  capture_output=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            return 1, ['ffmpeg не смог: %s' % e], None
+        if len(telo) < 4800:
+            return 1, ['В файле нет звука (ffmpeg ничего не дал).'], None
+        r = zapros(U, '/dj/pad?n=%s' % a[0], 30, telo)
+    elif len(a) >= 2 and a[1] == 'sbros':
+        r = zapros(U, '/dj/pad?n=%s&sbros=1' % a[0], 5)
+    else:
+        r = zapros(U, '/dj/pad?n=%s&igraj=1' % a[0], 5)
+    if r is None:
+        return 1, [MOLCHIT], None
+    if r[0] == 404:
+        return 1, ['Свои пэды — с моста 2.8.26; этот старее.'], None
+    d = razobrat(r[1]) or {}
+    svoi = [str(i + 1) for i, x in enumerate(d.get('svoi') or []) if x]
+    return (0 if d.get('ok', True) else 1), [((d.get('soobshchenie') or d.get('oshibka') or '') + '. ' if (d.get('soobshchenie') or d.get('oshibka')) else '') +
+                                            'Свои пэды: %s.' % (', '.join(svoi) or 'нет')], None
 
 
 def dj_zapis(U, a):

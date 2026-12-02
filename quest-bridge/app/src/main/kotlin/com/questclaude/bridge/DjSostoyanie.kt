@@ -23,6 +23,7 @@ object DjSostoyanie {
         return "{\"dj\":${m.dj.json()},\"deki\":{\"a\":${deka(d.a)},\"b\":${deka(d.b)},\"kross\":${f(d.kross)},\"kanal_a\":${f(d.kanalA)}," +
             "\"kanal_b\":${f(d.kanalB)},\"uho_a\":${d.uhoA},\"uho_b\":${d.uhoB}}," +
             "\"igra\":{\"gromkost\":${f(IgraMiks.gromkost)},\"avto\":${IgraMiks.avto},\"glubina\":${f(IgraMiks.glubina)}}," +
+            "\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"dop\":[${dop(m, 0)},${dop(m, 1)}]," +
             "\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
             "\"tik\":${okno.tik}}}"
     }
@@ -58,8 +59,33 @@ object DjSostoyanie {
             g.bool("avto")?.let { IgraMiks.avto = it }
             g.num("glubina")?.let { IgraMiks.glubina = it.toFloat().coerceIn(0f, 0.9f) }
         }
+        DjPult.STIK_NAOBOROT = o.bool("stik_naoborot") ?: false
+        (o["dop"] as? List<*>)?.forEachIndexed { i, x -> @Suppress("UNCHECKED_CAST") (x as? Map<String, Any?>)?.let { if (i < 2) dopPrimenit(it, m, i) } }
         val ok = o.obj("okno")
         return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true)
+    }
+
+    /** 2.8.26: своё деки — по кругу, метки, гейн, диапазон темпа, полосы, фильтр, эффект (без «вкл» — после перезапуска тихо). */
+    private fun dop(m: FonMiks, n: Int): String {
+        val d = m.deki.deka(n); val x = m.deki.fx[n]
+        return "{\"povtor\":${d.povtor},\"klyuch\":${d.klyuch},\"metki\":[${d.metki.joinToString(",")}],\"gain\":${f(d.gainDb)},\"diapazon\":${f(d.diapazon)}," +
+            "\"filtr\":${f(x.eq.filtr)},\"nizkie\":${f(x.eq.nizkie)},\"srednie\":${f(x.eq.srednie)},\"vysokie\":${f(x.eq.vysokie)}," +
+            "\"kill\":[${x.eq.kill.joinToString(",")}],\"fx\":${x.tip},\"sila\":${f(x.sila)},\"dolya\":${x.dolya}}"
+    }
+
+    private fun dopPrimenit(o: Map<String, Any?>, m: FonMiks, n: Int) {
+        val d = m.deki.deka(n); val x = m.deki.fx[n]
+        o.bool("povtor")?.let { d.povtor = it }
+        o.bool("klyuch")?.let { d.klyuch = it }
+        (o["metki"] as? List<*>)?.forEachIndexed { i, v -> if (i < 4) d.metki[i] = (v as? Number)?.toLong() ?: -1L }
+        o.num("gain")?.let { d.gainDb = it.toFloat().coerceIn(-24f, 12f) }
+        o.num("diapazon")?.let { d.diapazon = it.toFloat().coerceIn(0.08f, 0.5f) }
+        o.num("filtr")?.let { x.eq.filtr = it.toFloat() }; o.num("nizkie")?.let { x.eq.nizkie = it.toFloat() }
+        o.num("srednie")?.let { x.eq.srednie = it.toFloat() }; o.num("vysokie")?.let { x.eq.vysokie = it.toFloat() }
+        (o["kill"] as? List<*>)?.forEachIndexed { i, v -> if (i < 3) x.eq.kill[i] = v == true }
+        o.num("fx")?.let { x.tip = it.toInt().coerceIn(0, DekaFx.IMENA.size - 1) }
+        o.num("sila")?.let { x.sila = it.toFloat().coerceIn(0f, 1f) }
+        o.num("dolya")?.let { x.dolya = it.coerceIn(1.0 / 16, 8.0) }
     }
 
     /** Волна 0…1 → строка цифр 0–9 (400 знаков). */

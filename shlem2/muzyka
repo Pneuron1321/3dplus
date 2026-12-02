@@ -26,6 +26,7 @@
 #   muzyka skorost 1.25 | + | - — скорость 0,5–2 (высота голоса та же — ffmpeg atempo); + / − — по ступеням
 #                             0,5 0,75 0,9 1 1,1 1,25 1,5 2; слышно сразу (с того же места)
 #   muzyka spisok           — какие треки есть
+#   muzyka povtor vkl|vykl  — «ПО КРУГУ»: этот трек снова и снова (кнопка в пульте — то же)
 #   muzyka zapisi           — свежие записи (пульт «Музыка/Plus», петли студии «Музыка/Plus-treki»), новые первыми
 #   muzyka ochered [N] ТРЕК — поставить в очередь N-м из следующих (1 — следующим, 3 — третьим; 02.12); без
 #                             трека — что дальше; ochered ubrat ТРЕК | ochered sbros. Заказанное играет, даже если
@@ -863,7 +864,7 @@ def demon_fon():
                 poz += d
                 if konec:
                     otmenit(gotov)
-                    trek = vybrat(None, trek)
+                    trek = trek if cfg_chitat().get('povtor') else vybrat(None, trek)   # 02.12: «ПО КРУГУ» — тот же снова
                     poz, gotov = 0.0, None
             else:
                 otmenit(gotov)
@@ -939,7 +940,7 @@ def sostoyanie_pleera():
             'pleylisty': pleylisty(), 'aktivnyy': aktivnyy(), 'treki': [imya(f) for f in treki()],
             # 02.12: полоска трека — мост считает слышимую секунду сам: poz_konec − очередь × скорость
             'poz_konec': st.get('poz_konec', 0) if vkl else 0, 'dlit_s': st.get('dlit', 0) if vkl else 0,
-            'skorost': float(cfg.get('skorost', 1.0) or 1.0)}
+            'skorost': float(cfg.get('skorost', 1.0) or 1.0), 'povtor': bool(cfg.get('povtor'))}
 
 
 def dlit_kesh():
@@ -989,8 +990,8 @@ def vypolnit(k, a):
     komanda = {'vkl': ['vkl'] + ([a] if a else []), 'stop': ['stop'], 'sled': ['sleduyushchiy'],
                'pred': ['predydushchiy'], 'gromkost': ['gromkost', a, 'bystro'], 'vse': ['pleylist', '-', 'vse'],
                'pleylist': ['pleylist', a, 'vkl'], 'udalit': ['udalit', a],
-               'poz': ['poz', a], 'skorost': ['skorost', a]}.get(k)
-    if not komanda or (k in ('gromkost', 'pleylist', 'udalit', 'poz', 'skorost') and not a):
+               'poz': ['poz', a], 'skorost': ['skorost', a], 'povtor': ['povtor', 'vkl' if a == '1' else 'vykl']}.get(k)
+    if not komanda or (k in ('gromkost', 'pleylist', 'udalit', 'poz', 'skorost', 'povtor') and not a):
         return
     with contextlib.redirect_stdout(io.StringIO()):
         main(komanda)
@@ -1191,7 +1192,7 @@ def demon_staryy():
                 poz = poz_nach + min(probilo, d)
                 tishina_s = None
                 if poz >= dlitelnost(p) - 1:
-                    trek = vybrat(None, trek)
+                    trek = trek if cfg_chitat().get('povtor') else vybrat(None, trek)
                     poz = 0.0
                 if ig.res == 'error':
                     time.sleep(3)
@@ -1438,6 +1439,19 @@ def main(a):
             print('Играют все треки.')
             return 0
         print('Плейлист %s: %s.' % (num, ', '.join(imya(f) for f in pl_chitat(num)) or 'пуст'))
+        return 0
+    if cmd in ('povtor', 'po-krugu', 'krug'):            # 02.12: «ПО КРУГУ» — играть этот трек снова и снова
+        cfg = cfg_chitat()
+        if rest in ('vkl', 'da', '1', 'on'):
+            cfg['povtor'] = True
+        elif rest in ('vykl', 'net', '0', 'off'):
+            cfg['povtor'] = False
+        elif rest:
+            print('muzyka povtor vkl|vykl')
+            return 1
+        cfg_pisat(cfg)
+        st = sostoyanie()
+        print(('По кругу: «%s» будет играть снова и снова.' % (st.get('trek') or 'текущий трек')) if cfg.get('povtor') else 'Не по кругу — дальше следующий трек.')
         return 0
     if cmd in ('zapisi', 'svezhie'):                      # 02.12: что я только что записал
         z = zapisi()

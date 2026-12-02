@@ -33,7 +33,7 @@ class DjPultTest {
     private fun tron(palec: Int, chto: Int, id: String, dy: Float = 0f, t: Long = 0) = p.kasanie(palec, chto, el(id).cx, el(id).cy + dy, t)
 
     @Test fun raskladkaBezNalozheniyICeliKrupnye() {
-        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.STUDIYA)) {
+        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA)) {
             p.raskladka(w.first, w.second)
             p.stranica = str
             val e = p.elementy.filter { p.vidno(it) }
@@ -352,9 +352,13 @@ class DjPultTest {
         assertTrue(log.none { it.startsWith("komanda poz") })                // пока тянет — не шлёт
         p.kasanie(1, DjPult.VVERH, e.x + e.w * 0.5f, e.cy, 0)
         assertTrue(log.contains("komanda poz 100")); assertNull(p.muzPozTyanu)
-        tron(2, DjPult.VNIZ, "skor_p"); tron(2, DjPult.VVERH, "skor_p")
-        tron(2, DjPult.VNIZ, "skor_m"); tron(2, DjPult.VVERH, "skor_m")
-        assertTrue(log.contains("komanda skorost +") && log.contains("komanda skorost -"))
+        val sk = el("skor")                                                   // 2.8.26: скорость — ползунком, шлёт, когда отпустил
+        p.kasanie(2, DjPult.VNIZ, sk.cx, sk.cy, 0)
+        p.kasanie(2, DjPult.DVIG, sk.cx + sk.w * 0.45f * 0.322f, sk.cy, 0)   // +0,322 → 2^0,322 ≈ 1,25×
+        assertTrue(log.none { it.startsWith("komanda skorost") })
+        assertEquals(1.25f, p.muzSkorost, 0.02f)
+        p.kasanie(2, DjPult.VVERH, sk.cx + sk.w * 0.45f * 0.322f, sk.cy, 0)
+        assertTrue(log.toString(), log.any { it.startsWith("komanda skorost 1.2") })
     }
 
     @Test fun spisokPapkiPleylistyIMetki() {                               // 2.8.24

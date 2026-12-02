@@ -54,8 +54,9 @@ class Triggers(
                  val vstavki: Set<String> = emptySet())
 
     /** Итог грамматики [words] — «кс-кс-кс»? Hit (уверенность — средняя по словам отрезка); иначе null. */
-    fun seriya(lang: String, words: List<Word>): Hit? {
+    fun seriya(lang: String, words: List<Word>, porog: Double = minConf, vse: Boolean = false): Hit? {
         val s = seriya[lang] ?: return null
+        val minConf = porog                                                    // 2.8.26: порог — настройкой (KlipSlovo)
         val w = words.filter { it.word != "[unk]" }
         fun svoe(x: Word) = x.word in s.slova || x.word in s.vstavki
         var i = 0
@@ -67,6 +68,7 @@ class Triggers(
             val sr = if (sl.isEmpty()) 0.0 else sl.sumOf { it.conf } / sl.size
             val glav = sl.any { it.word in s.glavnoe && it.conf >= minConf }
             if (glav && (sl.count { it.conf >= minConf } >= 2 || (j - i == w.size && sr >= minConf))) return Hit(s.action, lang, sr)
+            if (vse && (sl.count { it.conf >= minConf } >= 2 || glav)) return Hit(s.action, lang, sr)   // 2.8.26: «все варианты»
             i = j
         }
         return null
@@ -106,6 +108,14 @@ class Triggers(
         }
         return null
     }
+
+    /** 2.8.26: сколько уверенных (от [porog]) слов клипа в итоге — для счёта по разным итогам (KlipSlovo.nakopit). */
+    fun slovKlipa(lang: String, words: List<Word>, porog: Double): Int {
+        val s = seriya[lang] ?: return 0
+        return words.count { it.word in s.slova && it.conf >= porog }
+    }
+
+    fun seriyaAction(lang: String): String? = seriya[lang]?.action
 
     class Hit(val action: String, val lang: String, val conf: Double)
 

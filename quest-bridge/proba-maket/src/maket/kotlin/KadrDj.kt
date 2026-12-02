@@ -31,7 +31,7 @@ fun kadryDj(out: File) {
         override fun spisokZvukov(r: Int) {}
     }
     for ((imya, w, h) in listOf(Triple("dj-pult", 1600, 900), Triple("dj-pult-1280", 1280, 720), Triple("dj-deki", 1600, 900),
-            Triple("dj-deki-spisok", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
+            Triple("dj-deki-spisok", 1600, 900), Triple("dj-fx", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
             Triple("dj-studiya-zvuki", 1600, 900))) {
         val p = DjPult(nichego)
         p.raskladka(w.toFloat(), h.toFloat())
@@ -41,8 +41,9 @@ fun kadryDj(out: File) {
         floatArrayOf(0.35f, 0.62f, 0.8f, 0.7f, 0.55f, 0.48f, 0.4f, 0.3f, 0.22f, 0.12f).copyInto(p.spektr)
         p.znach["filtr"] = -0.45f; p.znach["eho"] = 0.3f; p.znach["nizkie"] = 0.25f; p.znach["vysokie"] = -0.4f
         p.znach["kill1"] = 1f; p.znach["shlem"] = 1f; p.znach["efir"] = 0.72f
+        if (imya == "dj-pult") { p.svoiPady[1] = true; p.padPishet = 3; p.eqCel = 0 }
         if (imya == "dj-pult") { p.zapisIdet = true; p.zapisSek = 754; p.zapisUroven = 0.62f; p.znach["golos"] = 1f }
-        p.muzDlit = 245f; p.muzPoz = 103f; p.muzSkorost = 1.25f                  // 2.8.24: полоска трека и скорость
+        p.muzDlit = 245f; p.muzPoz = 103f; p.muzSkorost = 1.25f; p.znach["skor"] = p.skorV(1.25f); p.znach["muz_krug"] = 1f                  // 2.8.24: полоска трека и скорость
         if (imya == "dj-pult") {
             p.kasanie(1, DjPult.VNIZ, p.el("pad0").r.cx, p.el("pad0").r.cy, 1000)       // пэд под пальцем
             p.navesti(p.el("sled").r.cx, p.el("sled").r.cy)                             // наведение — кайма
@@ -53,6 +54,7 @@ fun kadryDj(out: File) {
             p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; dolya = 0.42f; cue = 0.18f; pozMs = 103_000; dlitMs = 245_000; gotovo = 1f; bpm = 128f; volna(0).copyInto(obzor) }
             p.deki[1].apply { nazvanie = "Neon Highway (Kevin MacLeod)"; igraet = false; dolya = 0.05f; cue = 0.05f; pozMs = 12_000; dlitMs = 231_000; gotovo = 0.64f; bpm = 125f; volna(2).copyInto(obzor) }
             if (imya == "dj-deki") p.soobshchit("B под A: 128,0 BPM (темп +2,4 %), доли вместе")
+            if (imya == "dj-deki") p.znach["klyuch_a"] = 1f
             if (imya == "dj-deki") { p.znach["igra"] = 0.8f; p.znach["igra_avto"] = 1f; p.igraMuz = 0.72f }
             p.znach["kross"] = -0.35f; p.znach["temp_a"] = 0.25f; p.znach["kanal_a"] = 0.9f; p.znach["kanal_b"] = 0.7f; p.znach["uho_b"] = 1f
             if (imya == "dj-deki-spisok") {
@@ -68,6 +70,15 @@ fun kadryDj(out: File) {
                 }
                 p.spisokDlya = 1
             }
+        }
+        if (imya == "dj-fx") {                                                // 2.8.26: вкладка FX
+            p.stranica = DjPult.FX
+            p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; bpm = 128f; petlyaDoli = 4.0; metki[0] = true; metki[2] = true; fxTip = DekaFx.EHO; fxDolya = 0.5 }
+            p.deki[1].apply { nazvanie = "Neon Highway"; bpm = 125f; petlyaDoli = 0.25; fxTip = DekaFx.FLANGER; fxDolya = 1.0; diapazon = 16 }
+            p.znach["gain_a"] = 0.25f; p.znach["nizkie_a"] = -0.4f; p.znach["filtr_a"] = -0.3f; p.znach["petlya_a"] = 1f; p.znach["povtor_b"] = 1f
+            p.znach["fx_vkl_a"] = 1f; p.znach["fx_sila_a"] = 0.65f; p.znach["fx_sila_b"] = 0.3f; p.znach["vysokie_b"] = 0.5f
+            p.deki[1].vhod = true
+            p.soobshchit("A: петля 4, эффект ЭХО")
         }
         if (imya.startsWith("dj-studiya")) {                                    // 2.8.22: студия — демо-бит, играет узор B
             p.stranica = DjPult.STUDIYA

@@ -31,7 +31,7 @@ class KlipSlovoTest {
         assertEquals(KlipSlovo.OBA, KlipSlovo.sleduyushchee())                         // клип → оба
         assertFalse(KlipSlovo.postavit("klip")); assertFalse(KlipSlovo.postavit("chush")); assertFalse(KlipSlovo.postavit(null))
         assertTrue(KlipSlovo.postavit("оба"))
-        assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true}", KlipSlovo.json())
+        assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true,\"porog\":null,\"varianty\":\"strogo\"}", KlipSlovo.json())
         java.io.File(d, KlipSlovo.FAJL).writeText("musor")
         KlipSlovo.zanovo(); KlipSlovo.zagruzit(d)
         assertEquals(KlipSlovo.OBA, KlipSlovo.slovo)                                  // мусор в файле — по умолчанию
@@ -121,7 +121,7 @@ class KlipSlovoTest {
         try {
             val t = 1_000_000L
             assertFalse(KlipSlovo.proba(t))
-            assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true}", KlipSlovo.json(t))
+            assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true,\"porog\":null,\"varianty\":\"strogo\"}", KlipSlovo.json(t))
             assertTrue(KlipSlovo.postavitProbu(10.0, t))
             assertTrue(KlipSlovo.proba(t + 599_000)); assertFalse(KlipSlovo.proba(t + 600_000))   // ровно 10 минут
             KlipSlovo.probaUslyshal(); KlipSlovo.probaUslyshal()
@@ -136,5 +136,23 @@ class KlipSlovoTest {
             assertFalse(KlipSlovo.postavitProbu(0.0, t)); assertFalse(KlipSlovo.postavitProbu(null, t))
             assertEquals(KlipSlovo.OBA, KlipSlovo.slovo)                                             // слово не трогает
         } finally { KlipSlovo.zanovo() }
+    }
+
+    @Test fun porogIVseVarianty() {                    // 2.8.26: файл Плюса 02.12 — ловится ~50 %, считать все варианты
+        KlipSlovo.zanovo()
+        assertNull(t.seriya("ru", f("скс" to 0.56)))                                   // как было: 0,56 < 0,75
+        assertTrue(KlipSlovo.postavitPorog("0.5", "vse"))
+        val por = KlipSlovo.porogIli(t.minConf)
+        assertEquals(0.5, por, 1e-9)
+        assertEquals(Triggers.SKS, t.seriya("ru", f("скс" to 0.56), por, KlipSlovo.vse)?.action)
+        assertEquals(Triggers.SKS, t.seriya("ru", f("кс" to 0.75, "кс" to 0.66), por, true)?.action)   // «кс кс» — тоже
+        assertNull(t.seriya("ru", f("кс" to 0.9), por, true))                           // одно «кс» — нет
+        assertEquals(1, t.slovKlipa("ru", f("кс" to 0.53), por))
+        assertFalse(KlipSlovo.nakopit(1, 1000)); assertTrue(KlipSlovo.nakopit(1, 5000))  // два «кс» в разных итогах за 6 с
+        assertFalse(KlipSlovo.nakopit(1, 20_000)); assertFalse(KlipSlovo.nakopit(1, 27_000))   // далеко друг от друга — нет
+        assertTrue(KlipSlovo.json().contains("\"porog\":0.5,\"varianty\":\"vse\""))
+        assertFalse(KlipSlovo.postavitPorog("0.5", "vse"))                             // то же — без изменений
+        KlipSlovo.postavitPorog("net", "strogo"); assertEquals(0.75, KlipSlovo.porogIli(0.75), 1e-9)
+        KlipSlovo.zanovo()
     }
 }

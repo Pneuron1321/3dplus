@@ -40,6 +40,36 @@ class DekaZvuk(val imya: String) {
     @Volatile var dolya0 = 0.0
     private var en: FloatArray? = null                  // энергия кусков по Ritm.HOP — пока раскодируется
     private val sdvig = AtomicLong(0L)                  // сдвиг места на ходу (биты Double) — заберёт vzyat
+    // ---- 2.8.26 (Александр 02.12: «нет „трек по кругу“, „зациклить“, 1/4 … спецэффектов, гейна, плавного») ----
+    /** «ПО КРУГУ»: дошёл до конца — снова с начала. */
+    @Volatile var povtor = false
+    /** Петля: [petlyaNach, petlyaKon) кадров трека; длина в долях — [petlyaDoli] (0 — по секундам, ритма нет). */
+    @Volatile var petlya = false
+    @Volatile var petlyaNach = 0.0
+    @Volatile var petlyaKon = 0.0
+    @Volatile var petlyaDoli = 4.0
+    /** «РОЛЛ»: петля, пока держат; отпустили — трек дальше с того места, где был бы (тень идёт рядом). */
+    @Volatile var roll = false; private set
+    @Volatile private var ten = 0.0
+    /** Горячие метки 1–4 (кадр; −1 — пусто). */
+    val metki = LongArray(4) { -1L }
+    /** Гейн деки, дБ (−24…+12). */
+    @Volatile var gainDb = 0f
+    /** Диапазон темпа: 0,08 / 0,16 / 0,5. */
+    @Volatile var diapazon = 0.08f
+    /** «ТОРМОЗ»: скорость падает к нулю за [tormozKadrov], потом стоп (как винил). */
+    @Volatile private var tormozK = 1.0
+    @Volatile private var tormozShag = 0.0
+    /** Джог: подтолкнуть быстрее/медленнее (±), сам гаснет за ~0,3 с. */
+    @Volatile var bend = 0f
+    /** KEY LOCK: темп меняется, высота нет (растяжка WSOLA); джог и тормоз — как у винила. */
+    @Volatile var klyuch = false
+    private val kOkno = FloatArray(K_G) { (0.5 - 0.5 * cos(2 * PI * it / K_G)).toFloat() }
+    private val kAccL = FloatArray(K_G); private val kAccR = FloatArray(K_G)
+    private val kVyhL = FloatArray(K_G * 2); private val kVyhR = FloatArray(K_G * 2)
+    private var kVyh = 0                                     // готовых кадров в kVyh
+    private var kPred = -1L                                  // откуда взято прошлое зерно (−1 — стык не ищем)
+    private var kPoz = -1.0                                  // где растяжка думает, что мы (чужая перемотка — заново)
 
     /** Новый трек: [kadrov] — ожидаемая длина (по длительности); ответ — номер загрузки для [dopisat]/[zakonchit]. */
     @Synchronized fun nachat(nazv: String, novyjId: Long, kadrov: Long, poz0: Double = 0.0, cue0: Long = 0L, igrat: Boolean = false): Int {
@@ -111,6 +141,146 @@ class DekaZvuk(val imya: String) {
         return n == kadrov
     }
 
+    /**
+     * KEY LOCK (2.8.26, Александр: «темп и так далее» — из списка «на потом»): зёрна по [K_G] кадров с окном Ханна внахлёст через
+     * [K_HS]; источник идёт на (1 + темп) × [K_HS] за зерно, стык ищется в ±[K_POISK] кадрах по похожести (WSOLA) — без
+     * «бурундука» и без щелчков. Петля, по кругу, ролл, сдвиг (СВЕСТИ) — как в обычном пути.
+     */
+    private fun vzyatKlyuch(b: ShortBuffer, n: Int, l: FloatArray, r: FloatArray, g0: Float, g1: Float, dp: Float) {
+        val shag = 1.0 + temp.coerceIn(-dp, dp)
+        val sd = java.lang.Double.longBitsToDouble(sdvig.getAndSet(0L))
+        if (sd != 0.0) poz = (poz + sd).coerceIn(0.0, maxOf(0.0, zagruzheno - 2.0))
+        if (abs(poz - kPoz) > 1.0) { kPred = -1L; kVyh = 0; java.util.Arrays.fill(kAccL, 0f); java.util.Arrays.fill(kAccR, 0f) }
+        var src = poz
+        val z = zagruzheno
+        while (kVyh < n) {
+            if (petlya && petlyaKon > petlyaNach + K_G && src >= petlyaKon) { src -= (petlyaKon - petlyaNach); kPred = -1L }
+            var start = Math.round(src)
+            if (start + K_G + K_POISK + 2 >= z) {
+                if (gotov && povtor && z > K_G * 4) { src = 0.0; kPred = -1L; if (roll) ten = 0.0; continue }
+                if (gotov && kVyh == 0) { igraet = false; poz = 0.0; kPoz = -1.0; return }
+                break                                                         // раскодируется — подождём
+            }
+            if (kPred >= 0) {                                                 // стык: где источник похож на продолжение прошлого
+                val nat = kPred + K_HS
+                var luch = start; var luchS = Double.NEGATIVE_INFINITY
+                var d = -K_POISK
+                while (d <= K_POISK) {
+                    val c = start + d
+                    if (c >= 0 && c + K_SRAV < z) {
+                        var sum = 0.0
+                        var i = 0
+                        while (i < K_SRAV) {
+                            val a = (b.get(((nat + i) * 2).toInt()) + b.get(((nat + i) * 2 + 1).toInt())).toDouble()
+                            val x = (b.get(((c + i) * 2).toInt()) + b.get(((c + i) * 2 + 1).toInt())).toDouble()
+                            sum += a * x; i += 4
+                        }
+                        if (sum > luchS) { luchS = sum; luch = c }
+                    }
+                    d += 8
+                }
+                start = luch
+            }
+            for (i in 0 until K_G) {
+                val k = ((start + i) * 2).toInt()
+                kAccL[i] += b.get(k) * kOkno[i]; kAccR[i] += b.get(k + 1) * kOkno[i]
+            }
+            System.arraycopy(kAccL, 0, kVyhL, kVyh, K_HS); System.arraycopy(kAccR, 0, kVyhR, kVyh, K_HS)
+            kVyh += K_HS
+            System.arraycopy(kAccL, K_HS, kAccL, 0, K_G - K_HS); java.util.Arrays.fill(kAccL, K_G - K_HS, K_G, 0f)
+            System.arraycopy(kAccR, K_HS, kAccR, 0, K_G - K_HS); java.util.Arrays.fill(kAccR, K_G - K_HS, K_G, 0f)
+            kPred = start
+            src += K_HS * shag
+            if (roll) ten += K_HS * shag
+        }
+        val m = minOf(n, kVyh)
+        for (j in 0 until m) { val g = g0 + (g1 - g0) * j / n; l[j] += kVyhL[j] * g; r[j] += kVyhR[j] * g }
+        System.arraycopy(kVyhL, m, kVyhL, 0, kVyh - m); System.arraycopy(kVyhR, m, kVyhR, 0, kVyh - m)
+        kVyh -= m
+        poz = src; kPoz = src
+    }
+
+    /** Петля на [doli] долей с этого места (ритма нет — доля = 0,5 с); 0 — выключить. Ответ — длина, с. */
+    fun petlyu(doli: Double): Double {
+        if (doli <= 0) { petlya = false; return 0.0 }
+        val per = if (period > 0) period else RATE * 0.5
+        val nach = if (period > 0) {                                         // к ближайшей доле назад (квантайз)
+            val k = floor((poz - dolya0) / per); dolya0 + k * per
+        } else poz
+        petlyaNach = nach.coerceAtLeast(0.0); petlyaKon = petlyaNach + doli * per; petlyaDoli = doli
+        petlya = true
+        return doli * per / RATE
+    }
+
+    /** 2.8.26 петля руками: IN — начало здесь (петля ещё не идёт). */
+    fun petlyaVhod(): String { petlyaNach = poz; petlya = false; vhodEst = true; return "IN ${mmss(poz)}" }
+    @Volatile var vhodEst = false; private set
+
+    /** OUT — конец здесь, петля пошла (не короче 0,05 с; IN не было — с доли назад). */
+    fun petlyaVyhod(): String {
+        if (!vhodEst || poz <= petlyaNach + RATE * 0.05) { val per = if (period > 0) period else RATE * 0.5; petlyaNach = maxOf(0.0, poz - per) }
+        petlyaKon = poz; petlya = true; vhodEst = false
+        petlyaDoli = (petlyaKon - petlyaNach) / (if (period > 0) period else RATE * 0.5)
+        return "петля ${"%.2f".format(java.util.Locale.ROOT, (petlyaKon - petlyaNach) / RATE)} с"
+    }
+
+    /** 2.8.26 сэмплер: кусок трека моно (для пэда): петля, если идёт, иначе [doli] долей с этого места. */
+    @Synchronized fun sempl(doli: Double = 1.0): ShortArray? {
+        val b = pcm ?: return null
+        val per = if (period > 0) period else RATE * 0.5
+        val nach = (if (petlya) petlyaNach else poz).toLong().coerceAtLeast(0)
+        val kon = (if (petlya) petlyaKon else poz + doli * per).toLong().coerceAtMost(zagruzheno - 1)
+        if (kon - nach < RATE / 20) return null
+        val n = (kon - nach).toInt().coerceAtMost(RATE * 8)
+        return ShortArray(n) { i -> val k = ((nach + i) * 2).toInt(); ((b.get(k) + b.get(k + 1)) / 2).toShort() }
+    }
+
+    /** Петля вдвое короче / длиннее (с того же начала). */
+    fun petlyaRaz(k: Double) {
+        if (!petlya) return
+        val nov = (petlyaDoli * k).coerceIn(1.0 / 32, 32.0)
+        petlyaDoli = nov
+        val per = if (period > 0) period else RATE * 0.5
+        petlyaKon = petlyaNach + nov * per
+        if (poz >= petlyaKon) poz = petlyaNach + (poz - petlyaNach) % (petlyaKon - petlyaNach)
+    }
+
+    /** «РОЛЛ» нажат: петля [doli] с этого места, тень идёт дальше; отпущен — туда, где был бы трек. */
+    fun rollNazhat(doli: Double) {
+        if (!igraet || roll) return
+        ten = poz
+        petlyu(doli)
+        roll = true
+    }
+
+    fun rollOtpustit() {
+        if (!roll) return
+        roll = false; petlya = false
+        sdvinut(ten - poz)
+    }
+
+    /** Горячая метка [n]: пустая — поставить здесь; есть — прыгнуть (и играть). [udalit] — стереть. */
+    fun metka(n: Int, udalit: Boolean = false): String {
+        if (n !in 0..3) return "метки 1–4"
+        if (udalit) { metki[n] = -1; return "метка ${n + 1} стёрта" }
+        if (metki[n] < 0) { metki[n] = poz.toLong(); return "метка ${n + 1} — ${mmss(poz)}" }
+        val k = metki[n].toDouble()
+        if (igraet) sdvinut(k - poz) else poz = k
+        if (!igraet && est) igraet = true
+        return "к метке ${n + 1} (${mmss(k)})"
+    }
+
+    /** «ТОРМОЗ»: остановка как у винила за [sek] с. */
+    fun tormoz(sek: Double = 0.8) {
+        if (!igraet) return
+        tormozK = 1.0
+        tormozShag = 1.0 / (sek.coerceIn(0.1, 4.0) * RATE)
+    }
+
+    val tormozit: Boolean get() = tormozShag > 0
+
+    private fun mmss(kadr: Double): String { val s = (kadr / RATE).toLong(); return "%d:%02d".format(s / 60, s % 60) }
+
     @Synchronized fun zakonchit(v: Int) {
         if (v != versiya) return
         vsego = zagruzheno; gotov = true
@@ -163,16 +333,30 @@ class DekaZvuk(val imya: String) {
     fun vzyat(n: Int, l: FloatArray, r: FloatArray, g0: Float, g1: Float) {
         if (!igraet) return
         val b = pcm ?: return
-        val shag = 1.0 + temp.coerceIn(-0.08f, 0.08f)
+        val dp = diapazon.coerceIn(0.08f, 0.5f)
+        if (klyuch && tormozShag == 0.0 && abs(bend) < 1e-3f && abs(temp) > 1e-4f) { vzyatKlyuch(b, n, l, r, g0, g1, dp); return }
+        kPred = -1L; kVyh = 0; kPoz = -1.0
+        val b0 = bend
+        bend = b0 * 0.7f                                                     // джог гаснет сам
+        var shag = (1.0 + temp.coerceIn(-dp, dp) + b0.coerceIn(-0.5f, 0.5f)) * tormozK
         val sd = java.lang.Double.longBitsToDouble(sdvig.getAndSet(0L))
         var p = if (sd != 0.0) (poz + sd).coerceIn(0.0, maxOf(0.0, zagruzheno - 2.0)) else poz
         val z = zagruzheno
+        val pet = petlya && petlyaKon > petlyaNach + 32
         for (j in 0 until n) {
+            if (tormozShag > 0) {                                            // ТОРМОЗ: скорость к нулю
+                tormozK = maxOf(0.0, tormozK - tormozShag)
+                shag = (1.0 + temp.coerceIn(-dp, dp)) * tormozK
+                if (tormozK <= 0.0) { tormozShag = 0.0; tormozK = 1.0; igraet = false; break }
+            }
+            if (pet && p >= petlyaKon) p -= (petlyaKon - petlyaNach)         // петля / РОЛЛ
             val i = floor(p).toLong()
             if (i + 1 >= z) {
+                if (gotov && povtor && z > 2) { p = 0.0; if (roll) ten = 0.0; continue }   // ПО КРУГУ
                 if (gotov) { igraet = false; p = 0.0; break }      // конец трека
                 break                                             // раскодируется — подождём
             }
+            if (roll) ten += shag
             val f = (p - i).toFloat()
             val g = g0 + (g1 - g0) * j / n
             val k = (i * 2).toInt()
@@ -188,6 +372,11 @@ class DekaZvuk(val imya: String) {
         const val OBZOR = 400
         /** Длиннее — не грузим (память): 12 минут. */
         const val MAKS_SEK = 720
+        /** KEY LOCK: зерно 2048 кадров (43 мс), шаг 1024, поиск стыка ±480 (10 мс), сравнение 512. */
+        const val K_G = 2048
+        const val K_HS = 1024
+        const val K_POISK = 480
+        const val K_SRAV = 512
     }
 }
 
@@ -237,12 +426,14 @@ class Deki {
         if (!d.est) return Svedenie(false, "на деке ${d.imya} пусто")
         if (d.bpm <= 0) return Svedenie(false, "у деки ${d.imya} ритм не найден")
         if (m.bpm <= 0) return Svedenie(false, if (m.est) "у деки ${m.imya} ритм не найден" else "на деке ${m.imya} пусто")
-        val cel = m.bpm * (1 + m.temp)
+        val cel = m.bpm * (1 + m.temp)                                      // темп другой деки — в её диапазоне
         var luch = 1.0
         var t = cel / d.bpm - 1
         for (r in doubleArrayOf(2.0, 0.5)) { val x = cel * r / d.bpm - 1; if (abs(x) < abs(t)) { t = x; luch = r } }
-        if (abs(t) > 0.0801) return Svedenie(false, "далеко: ${Ritm.bpmStr(d.bpm)} и ${Ritm.bpmStr(cel)} BPM — темп только ±8 %")
-        d.temp = t.toFloat().coerceIn(-0.08f, 0.08f)
+        val dp = d.diapazon.coerceIn(0.08f, 0.5f)
+        if (abs(t) > dp + 0.0001) return Svedenie(false, "далеко: ${Ritm.bpmStr(d.bpm)} и ${Ritm.bpmStr(cel)} BPM — темп только " +
+            "±${(dp * 100).toInt()} % (диапазон темпа шире — кнопка ±%)")
+        d.temp = t.toFloat().coerceIn(-dp, dp)
         var faza = ""
         if (m.igraet && d.igraet) {
             val pm = m.faza() * luch                                         // где мастер в долях этой деки
@@ -289,16 +480,34 @@ class Deki {
             val g = (if (d == 0) kanalA else kanalB).coerceIn(0f, 1f) * (if (uho) 1f else minOf(1f, if (d == 0) ka else kb))
             val g0 = if (bylo[d] < 0) g else bylo[d]
             bylo[d] = g
-            if (uho) dk.vzyat(n, ul, ur, g0, g) else dk.vzyat(n, l, r, g0, g)
+            val fx = fx[d]
+            val gain = Math.pow(10.0, dk.gainDb.coerceIn(-24f, 12f) / 20.0).toFloat()
+            if (fx.neytralno() && gain == 1f) {                                // 2.8.26: без своего звука — как раньше, без копий
+                if (uho) dk.vzyat(n, ul, ur, g0, g) else dk.vzyat(n, l, r, g0, g)
+                continue
+            }
+            if (tl.size < n) { tl = FloatArray(n); tr = FloatArray(n) }
+            java.util.Arrays.fill(tl, 0, n, 0f); java.util.Arrays.fill(tr, 0, n, 0f)
+            dk.vzyat(n, tl, tr, gain, gain)                                  // гейн — до полос и эффекта
+            fx.obrabotat(tl, tr, n, dk.period / (1 + dk.temp))
+            val ol = if (uho) ul else l; val or = if (uho) ur else r
+            for (j in 0 until n) { val gg = g0 + (g - g0) * j / n; ol[j] += tl[j] * gg; or[j] += tr[j] * gg }
         }
         return true
     }
+
+    /** 2.8.26: свой звук дек — фильтр, полосы и эффект в такт (DekaFx). */
+    val fx = arrayOf(DekaFx(), DekaFx())
+    private var tl = FloatArray(FonMiks.BLOK)
+    private var tr = FloatArray(FonMiks.BLOK)
 
     fun json(): String {
         fun d(x: DekaZvuk, uho: Boolean, k: Float) = "{\"trek\":${FrameServer.json(x.nazvanie)},\"igraet\":${x.igraet}," +
             "\"poz_ms\":${x.pozMs},\"dlit_ms\":${x.dlitMs},\"gotov\":${x.gotov},\"temp\":${"%.3f".format(java.util.Locale.ROOT, x.temp)}," +
             "\"kanal\":${"%.2f".format(java.util.Locale.ROOT, k)},\"uho\":$uho,\"cue_ms\":${x.cue * 1000 / RATE_MS}," +
-            "\"bpm\":${"%.2f".format(java.util.Locale.ROOT, x.bpm)}," +
+            "\"bpm\":${"%.2f".format(java.util.Locale.ROOT, x.bpm)},\"po_krugu\":${x.povtor},\"petlya\":${if (x.petlya) "\"" + DekaFx.dolyaStr(x.petlyaDoli) + "\"" else "null"}," +
+            "\"metki_ms\":[${x.metki.joinToString(",") { if (it < 0) "null" else (it * 1000 / RATE_MS).toString() }}],\"gain_db\":${"%.1f".format(java.util.Locale.ROOT, x.gainDb)}," +
+            "\"diapazon\":${(x.diapazon * 100).toInt()},\"klyuch\":${x.klyuch},\"fx\":${fx[if (x === a) 0 else 1].json()}," +
             // 2.8.24 для Плюса: сколько раскодировано, выгружен ли звук («▶» загрузит снова), ошибка загрузки
             "\"zagruzheno\":${if (x.vsego > 0) (x.zagruzheno * 100 / x.vsego).coerceIn(0, 100) else 0},\"vygruzhen\":${x.vygruzhen}," +
             "\"oshibka\":${x.oshibka?.let { FrameServer.json(it) } ?: "null"}}"

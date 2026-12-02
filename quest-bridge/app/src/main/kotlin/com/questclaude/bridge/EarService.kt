@@ -712,8 +712,17 @@ class EarService : Service() {
         Pamyat.zapis("посреди фразы: ${h.action}")
     }
 
-    private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? =
-        (if (KlipSlovo.ks()) t.seriya(lang, words) else null) ?: (if (KlipSlovo.klip()) t.povtor(lang, words, "klip") else null)
+    private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? {
+        if (KlipSlovo.ks()) {
+            val por = KlipSlovo.porogIli(t.minConf)                          // 2.8.26: порог и «все варианты» — настройкой
+            t.seriya(lang, words, por, KlipSlovo.vse)?.let { return it }
+            if (KlipSlovo.vse) {
+                val k = t.slovKlipa(lang, words, por)
+                if (k > 0 && KlipSlovo.nakopit(k, SystemClock.uptimeMillis())) t.seriyaAction(lang)?.let { return Triggers.Hit(it, lang, por) }
+            }
+        }
+        return if (KlipSlovo.klip()) t.povtor(lang, words, "klip") else null
+    }
 
     @Volatile private var klipBylMs = 0L
 

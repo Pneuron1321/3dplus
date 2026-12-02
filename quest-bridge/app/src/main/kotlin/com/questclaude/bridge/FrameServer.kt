@@ -246,6 +246,8 @@ class FrameServer(
         fun studiya(put: String, q: Map<String, String>, telo: ByteArray?): String = "{\"oshibka\":\"студии нет\"}"
         /** 2.8.24: каталог треков от muzyka (POST — сохранить, null — отдать): список «как файлы» с метками плейлистов. */
         fun katalog(json: String?): String = "{}"
+        /** 2.8.26: свои пэды (Fon.pad): n=1–7, zapis=1|0, sbros=1, deka=a|b — сэмпл, тело — звук 48 кГц моно 16 бит. */
+        fun pad(q: Map<String, String>, telo: ByteArray?): String = "{\"ok\":false,\"oshibka\":\"пэдов нет\"}"
         /** 2.8.24: деки для Плюса (Fon.deki). */
         fun deki(q: Map<String, String>): String = "{\"ok\":false,\"oshibka\":\"дек нет\"}"
     }
@@ -412,7 +414,7 @@ class FrameServer(
                 // 2.8.20: &proba=10 — 10 минут проба (сигнал вместо клипа), proba=0 — кончить
                 val pr = query["proba"]?.let { v -> if (v == "vykl" || v == "net") 0.0 else v.replace(',', '.').toDoubleOrNull() }
                 val izm = KlipSlovo.postavit(query["slovo"]) or KlipSlovo.postavitPrimanki(query["primanki"]) or
-                    KlipSlovo.postavitProbu(pr)
+                    KlipSlovo.postavitProbu(pr) or KlipSlovo.postavitPorog(query["porog"], query["varianty"])   // 2.8.26
                 reply(out, 200, "application/json; charset=utf-8",
                     (KlipSlovo.json().dropLast(1) + ",\"izmeneno\":$izm}").toByteArray(Charsets.UTF_8))
             }
@@ -504,6 +506,22 @@ class FrameServer(
                     } else null
                     c.soTimeout = 0                                                      // «собрать» — до минуты
                     reply(out, 200, "application/json; charset=utf-8", f.studiya(path, query, telo).toByteArray(Charsets.UTF_8))
+                }
+            }
+            "/dj/pad" -> {                                // 2.8.26: свои пэды — микрофон, сэмпл деки, файл со шлема
+                val f = fon()
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
+                else if (length > 2_000_000) reply(out, 413, "application/json", "{\"ok\":false,\"oshibka\":\"больше 2 МБ (≈20 с)\"}".toByteArray())
+                else {
+                    val telo = if (length > 0) {
+                        val chars = CharArray(length)
+                        var got = 0
+                        c.soTimeout = 15000
+                        while (got < length) { val k = reader.read(chars, got, length - got); if (k < 0) break; got += k }
+                        ByteArray(got) { chars[it].code.toByte() }                      // ISO-8859-1: символ = байт
+                    } else null
+                    c.soTimeout = 0
+                    reply(out, 200, "application/json; charset=utf-8", f.pad(query, telo).toByteArray(Charsets.UTF_8))
                 }
             }
             "/deki" -> {                                  // 2.8.24: деки — Плюсу (поставить трек, играть, место, кроссфейдер)

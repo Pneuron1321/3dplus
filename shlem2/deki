@@ -29,6 +29,20 @@ ND (без переделок, avtory.json) на деки не кладутся:
   deki dolya a|b 0.5        — подвинуть деку на полдоли (−0.5 — назад), если после «свести» удары вразнобой
   deki perehod a|b [СЕК]    — плавный переход на деку (по умолчанию 8 с): сводит, играет её, мост сам ведёт
                               кроссфейдер, потом другую — стоп («--ostavit» — пусть играет)
+  Мост 2.8.26 (вкладка FX пульта — то же):
+  deki krug a|b vkl|vykl    — «ПО КРУГУ»: трек снова с начала
+  deki petlya a|b 1/4|1|4|vykl — петля на столько долей с ближайшей доли; koroche|dlinnee — вдвое
+  deki roll a|b 1/4 [СЕК]   — повтор доли СЕК секунд (по умолчанию 1), потом трек дальше, как будто играл
+  deki metka a|b 1–4 [ster] — горячая метка: пустая — ставит здесь, есть — прыжок; ster — стереть
+  deki tormoz a|b           — остановка как у винила
+  deki gain a|b +3          — гейн деки, дБ (−24…+12)
+  deki niz|seredina|verh a|b −1…1 — полосы деки; deki ubrat a|b niz|seredina|verh vkl|vykl
+  deki filtr a|b −0.5       — фильтр деки (− срез верха, + срез низа)
+  deki fx a|b eho|flanger|reverb|gejt|krash|shum|vykl [СИЛА%] [ДОЛЯ] — эффект в такт
+  deki diapazon a|b 8|16|50 — диапазон темпа, %
+  deki klyuch a|b vkl|vykl  — KEY LOCK: темп меняется, высота нет
+  deki in a|b / deki out a|b — петля руками: начало здесь / конец здесь (петля пошла)
+  deki sempl a|b ПЭД [ДОЛЯ] — сэмпл деки (петля или доля с места) в пэд 1–7
 """
 import json
 import os
@@ -208,6 +222,16 @@ def opis_deki(k, d):
         dop.append('громкость %d %%' % round(kan * 100))
     if d.get('uho'):
         dop.append('только в ухо')
+    if d.get('po_krugu'):
+        dop.append('по кругу')
+    if d.get('petlya'):
+        dop.append('петля %s' % d['petlya'])
+    g = float(d.get('gain_db') or 0)
+    if abs(g) >= 0.05:
+        dop.append('гейн %+.1f дБ' % g)
+    fx = d.get('fx') or {}
+    if fx.get('vkl'):
+        dop.append('эффект %s %s%%, доля %s' % (fx.get('tip'), int(float(fx.get('sila') or 0) * 100), fx.get('dolya')))
     return '%s: «%s» %s %s / %s%s' % (k.upper(), d['trek'], sost, mmss(d.get('poz_ms')), mmss(d.get('dlit_ms')),
                                        (', ' + ', '.join(dop)) if dop else '')
 
@@ -329,6 +353,65 @@ def upravlenie(a):
         except ValueError:
             return 1, 'deki dolya %s 0.5 | -0.5' % k
         r = most(deka=k, dolya='%g' % x)
+    elif cmd in ('krug', 'povtor'):
+        r = most(deka=k, povtor='1' if ost in ('vkl', 'da', '1', '') else '0')
+    elif cmd == 'petlya':
+        if ost in ('koroche', 'menshe'):
+            r = most(deka=k, petlya_x='0.5')
+        elif ost in ('dlinnee', 'bolshe'):
+            r = most(deka=k, petlya_x='2')
+        else:
+            r = most(deka=k, petlya='0' if ost in ('vykl', 'net', '0') else (ost or '4'))
+    elif cmd == 'roll':
+        w = ost.split()
+        d, sek = (w[0] if w else '1/4'), 1.0
+        try:
+            sek = min(8.0, max(0.2, float(w[1].replace(',', '.')))) if len(w) > 1 else 1.0
+        except ValueError:
+            pass
+        most(deka=k, roll=d)
+        time.sleep(sek)
+        r = most(deka=k, roll='0')
+    elif cmd == 'metka':
+        w = ost.split()
+        if not w or not w[0].isdigit():
+            return 1, 'deki metka %s 1–4 [ster]' % k
+        r = most(deka=k, metka=w[0], **({'udalit': '1'} if 'ster' in w or 'udalit' in w else {}))
+    elif cmd == 'tormoz':
+        r = most(deka=k, tormoz='1')
+    elif cmd == 'gain':
+        r = most(deka=k, gain=ost.replace(',', '.').replace('дб', '').strip() or '0')
+    elif cmd in ('niz', 'seredina', 'verh', 'filtr'):
+        r = most(deka=k, **{{'niz': 'nizkie', 'seredina': 'srednie', 'verh': 'vysokie', 'filtr': 'filtr'}[cmd]: ost.replace(',', '.') or '0'})
+    elif cmd == 'ubrat':
+        w = ost.split()
+        if not w or w[0] not in ('niz', 'seredina', 'verh'):
+            return 1, 'deki ubrat %s niz|seredina|verh vkl|vykl' % k
+        r = most(deka=k, ubrat={'niz': 'n', 'seredina': 's', 'verh': 'v'}[w[0]], da='0' if 'vykl' in w else '1')
+    elif cmd == 'fx':
+        w = ost.split()
+        if not w:
+            return 1, 'deki fx %s eho|flanger|reverb|gejt|krash|shum|vykl [сила%%] [доля]' % k
+        q = {'deka': k, 'fx': 'net' if w[0] in ('vykl', 'net') else w[0]}
+        for x in w[1:]:
+            if x.endswith('%') or (x.replace('.', '').isdigit() and '/' not in x and float(x) > 4):
+                q['fx_sila'] = x.rstrip('%')
+            else:
+                q['fx_dolya'] = x
+        r = most(**q)
+    elif cmd in ('klyuch', 'key'):
+        r = most(deka=k, klyuch='0' if ost in ('vykl', 'net', '0') else '1')
+    elif cmd == 'in':
+        r = most(deka=k, vhod='1')
+    elif cmd == 'out':
+        r = most(deka=k, vyhod='1')
+    elif cmd == 'sempl':
+        w = ost.split()
+        if not w or not w[0].isdigit():
+            return 1, 'deki sempl %s ПЭД(1–7) [доля]' % k
+        r = most(deka=k, sempl=w[0], **({'doli': w[1]} if len(w) > 1 else {}))
+    elif cmd == 'diapazon':
+        r = most(deka=k, diapazon=ost.rstrip('%') or '8')
     elif cmd == 'perehod':
         try:
             sek = min(60.0, max(1.0, float(ost.replace(',', '.')))) if ost else 8.0
@@ -337,7 +420,9 @@ def upravlenie(a):
         return perehod(k, sek, '--ostavit' in a)
     else:
         return 1, __doc__.split('\n\n')[-1].strip()
-    return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+    if not r.get('ok'):
+        return 1, r.get('oshibka', '') + '.'
+    return 0, ((r['soobshchenie'] + '. ') if r.get('soobshchenie') else '') + opis(r)
 
 
 def glavnaya(a):
@@ -349,7 +434,8 @@ def glavnaya(a):
         return sinhron()
     if a[0] in ('spisok', 'treki', 'zapisi', 'svezhie', 'status', 'stop', 'kross', 'postav', 'postavit', 'zagruzit', 'igraj',
                 'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'kanal', 'gromkost', 'uho', 'perehod', 'svesti',
-                'sync', 'dolya'):
+                'sync', 'dolya', 'krug', 'povtor', 'petlya', 'roll', 'metka', 'tormoz', 'gain', 'niz', 'seredina', 'verh', 'filtr',
+                'ubrat', 'fx', 'diapazon', 'klyuch', 'key', 'in', 'out', 'sempl'):
         return upravlenie(a)
     return 1, __doc__.split('\n\n')[-1].strip()
 
