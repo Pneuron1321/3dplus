@@ -65,7 +65,8 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     init {
         isFocusable = true
-        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f }   // 2.8.23: как закрыли
+        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f      // 2.8.23: как закрыли
+            for ((n, da) in listOf(o.shtorkaA, o.shtorkaB).withIndex()) { pult.shtorka[n] = da; pult.shtorkaDolya[n] = if (da) 1f else 0f } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
     }
@@ -77,7 +78,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             if (pult.otpustitVse()) invalidate()
             Hub.fon?.let { f ->
                 if (f.studiyaIzmenenMs > 0) f.studiyaSohranit()                     // 2.8.22: проект студии — в файл
-                f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f)
+                f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f, pult.shtorka[0], pult.shtorka[1])
                 f.djSohranit()                                                      // 2.8.23: ручки, деки, вкладка
             }
             // 2.8.23: окно закрыто — через минуту деки, что стоят, отдадут память (поток не держим: одна отложенная проверка)
@@ -149,6 +150,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             pult.izMosta("fx_vkl_$s", if (fx.vkl) 1f else 0f); pult.izMosta("fx_sila_$s", fx.sila)
             pult.izMosta("gain_$s", pult.gainV(z.gainDb)); pult.izMosta("filtr_$s", fx.eq.filtr)
             pult.izMosta("nizkie_$s", fx.eq.nizkie); pult.izMosta("srednie_$s", fx.eq.srednie); pult.izMosta("vysokie_$s", fx.eq.vysokie)
+            for (i in 0..2) pult.izMosta("ubrat${i}_$s", if (fx.eq.kill[i]) 1f else 0f)              // 2.8.27: шторка
             pult.izMosta("temp_$s", z.temp / z.diapazon.coerceAtLeast(0.08f))
             pult.izMosta("kanal_$s", if (n == 0) dk.kanalA else dk.kanalB)
             pult.izMosta("uho_$s", if ((if (n == 0) dk.uhoA else dk.uhoB)) 1f else 0f)

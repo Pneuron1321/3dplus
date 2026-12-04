@@ -595,6 +595,29 @@ def zagruzit_titr():
         return None
 
 
+OTVETY = os.environ.get('GOLOS_OTVETY', '/root/.ushi/otvety')     # 04.12: что сказали Плюс и соведущая, 14 дней
+
+
+def otvet_v_dnevnik(vid, tekst):
+    """Строка ответа в /root/.ushi/otvety/ДАТА.log: «ЧЧ:ММ:СС [кто] текст» — разбор вечера без догадок."""
+    if not tekst.strip():
+        return
+    try:
+        os.makedirs(OTVETY, exist_ok=True)
+        den = time.strftime('%Y-%m-%d')
+        put = os.path.join(OTVETY, den + '.log')
+        nov = not os.path.exists(put)
+        with open(put, 'a') as f:
+            f.write('%s [%s] %s\n' % (time.strftime('%H:%M:%S'), {'ved': 'соведущая', 'joy': 'Джой'}.get(vid, 'Плюс'),
+                                       ' '.join(tekst.split())))
+        if nov:                              # новый день — старше 14 дней прочь
+            for f in os.listdir(OTVETY):
+                if f.endswith('.log') and time.time() - os.path.getmtime(os.path.join(OTVETY, f)) > 14 * 86400:
+                    os.remove(os.path.join(OTVETY, f))
+    except OSError:
+        pass
+
+
 def iz_huka(raw):
     """JSON хука Stop → текст ответа."""
     try:
@@ -1168,6 +1191,8 @@ class Golos:
         if vid in PLUS_VIDY:               # 26.11: про сохранённый клип (или «👂») — только Александру
             tekst, v_uho = tolko_v_uho(tekst)
         tekst = bez_imeni(dlya_uha(tekst))   # 06.11: без обращений по имени
+        if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
+            otvet_v_dnevnik(vid, tekst)      # 04.12: «нет журнала моих ответов» — теперь есть, с датой
         klyuch = re.sub(r'\W+', '', tekst.lower())
         if vid == 'pre' and (not klyuch or klyuch in self.skazano):
             if popytka < 3:                # журнал мог ещё не дописаться — заглянем позже

@@ -345,6 +345,38 @@ REKLAMA = re.compile(r'(?i)\b(?:best|cheap|buy|get|more|free|real)\b[\w\s,]{0,25
                      r'subs|views)\b|\b(?:streamboo|dogehype|bigfollows|viewerboost|twitchboost)\b|'
                      r'\bbecome (?:famous|popular)\b|\b(?:promote|grow) (?:your|ur) (?:stream|channel)\b|'
                      r'накрут\w*|\b(?:зрител|подписчик|фолловер)\w* (?:деш[её]во|недорого)')
+# 04.12 (Александр: «не читай такие сообщения про спам вслух»; «Best viewers with streamboo .com», Kick: «add me on
+# discord»): рекламные обороты — не читать и не нести Плюсу. Свои шаблоны — /root/.chat-spam.txt (строка — регулярное
+# выражение, без учёта регистра; # — заметка). Само слово «discord» не спам: живой зритель может спросить про discord.
+SPAM_FAJL = os.environ.get('CHAT_SPAM', '/root/.chat-spam.txt')
+SPAM = re.compile(r'(?iu)\b(?:add|follow|dm|message|text)\s+me\s+(?:on|in|at|via)\s+(?:discord|insta\w*|ig|snap\w*|telegram|tg|'
+                  r'whats\s?app|tiktok)\b|\b(?:dm|message)\s+me\b|\bcheck\s+(?:out\s+)?my\s+(?:bio|profile|channel|stream|page)\b|'
+                  r'\bfollow\s*(?:4|for)\s*follow\b|\bf4f\b|\bsub\s*(?:4|for)\s*sub\b|\b(?:streamboo|dogehype|bigfollows|'
+                  r'viewerboost|twitchboost|streamcord|viewerlabs)\b|\b(?:cheap|buy)\s+(?:viewers|followers|views|subs)\b')
+SPAM_SVOI = {'mt': None, 're': None}
+
+
+def spam(t):
+    """Рекламный оборот (встроенный список и /root/.chat-spam.txt)."""
+    if SPAM.search(t or ''):
+        return True
+    try:
+        mt = os.path.getmtime(SPAM_FAJL)
+    except OSError:
+        return False
+    if SPAM_SVOI['mt'] != mt:
+        SPAM_SVOI['mt'] = mt
+        sh = []
+        for l in open(SPAM_FAJL, encoding='utf-8', errors='replace'):
+            l = l.strip()
+            if l and not l.startswith('#'):
+                try:
+                    re.compile(l)
+                    sh.append('(?:%s)' % l)
+                except re.error:
+                    sh.append(re.escape(l))
+        SPAM_SVOI['re'] = re.compile('|'.join(sh), re.I | re.U) if sh else None
+    return bool(SPAM_SVOI['re'] and SPAM_SVOI['re'].search(t or ''))
 GRUBO = re.compile(r'(?iu)\b(nigg\w*|fag\w*|retard\w*|kys|kill yourself|пидор\w*|хохл\w*|жид\w*|чурк\w*)\b')
 K_SPLUS = re.compile(r'(?iu)(?<![\w])@?(splus|s\+|plus|плюс\w*)(?![\w])')
 K_SASHE = re.compile(r'(?iu)(?<![\w])(саш\w*|сан[её]к\w*|alex\w*|sasha|3xsks\w*|стример\w*|streamer)(?![\w])')
@@ -497,7 +529,7 @@ class Splus:
         threading.Thread(target=self.otvetit, args=(vid, m, pm, s), daemon=True).start()
 
     def narushenie_po_tekstu(self, vid, t, now):
-        if REKLAMA.search(t):
+        if REKLAMA.search(t) or spam(t):
             return 'реклама'
         if SSYLKA.search(t):
             return 'ссылка'

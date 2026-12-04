@@ -89,6 +89,21 @@ class MainActivity : Activity() {
                 fonK.text = fonNadpis()
             }
             addView(fonK)
+            // 2.8.27 (Александр 03.12: «отсвечивает в некоторых местах — вырежи эти кусочки»): блики на фоне — найти и
+            // вырезать одним нажатием; есть зоны — нажатие их убирает
+            lateinit var blK: Button
+            fun blNadpis(t: String? = null) = t ?: if (Oformlenie.bliki.isEmpty()) "БЛИКИ НА ФОНЕ: НАЙТИ И ВЫРЕЗАТЬ"
+                else "БЛИКИ НА ФОНЕ: ВЫРЕЗАНО ${Oformlenie.bliki.size} (нажми — вернуть)"
+            blK = button(blNadpis()) {
+                if (Oformlenie.bliki.isNotEmpty()) { Oformlenie.fonUpr(mapOf("blik" to "vykl")); blK.text = blNadpis(); return@button }
+                blK.text = "БЛИКИ НА ФОНЕ: ИЩУ…"
+                thread(name = "bliki", isDaemon = true) {
+                    val o = Oformlenie.blikUpr("iskat")
+                    runOnUiThread { blK.text = blNadpis(o?.let { "БЛИКИ: ${it.uppercase()}" }
+                        ?: if (Oformlenie.bliki.isEmpty()) "БЛИКИ НА ФОНЕ: НЕ НАШЁЛ (нажми — ещё раз)" else null) }
+                }
+            }
+            addView(blK)
             // 2.8.12 (Александр 23.11): камера зеркально — одним нажатием
             lateinit var zk: Button
             fun zNadpis() = "ЗЕРКАЛО КАМЕРЫ: " + (if (Oformlenie.zerkalo) "вкл" else "выкл") + " (нажми — " + (if (Oformlenie.zerkalo) "выключить" else "включить") + ")"

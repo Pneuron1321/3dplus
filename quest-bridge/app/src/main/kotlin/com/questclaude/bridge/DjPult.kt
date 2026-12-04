@@ -1,6 +1,7 @@
 package com.questclaude.bridge
 
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -84,9 +85,10 @@ class DjPult(private val d: Deystviya) {
     }
 
     /** Элемент: id, вид, надпись, где в сетке 1600×900 (x, y, w, h), на какой странице ("" — на обеих), предел
-     *  фейдера. RUCHKA и GORIZ — −1…1 (середина 0), RUCHKA0 — 0…1. */
+     *  фейдера. RUCHKA и GORIZ — −1…1 (середина 0), RUCHKA0 — 0…1. [shN] — в шторке микшера деки 0|1 (2.8.27; ручки шторки —
+     *  те же id, что на FX и в центре: одно значение, одна команда). */
     class El(val id: String, val tip: Tip, val nadpis: String, val sx: Float, val sy: Float, val sw: Float, val sh: Float,
-             val str: String = MIKS, val maks: Float = MAKS_GROMKOST) {
+             val str: String = MIKS, val maks: Float = MAKS_GROMKOST, val shN: Int = -1) {
         val r = Pr()
     }
 
@@ -143,7 +145,27 @@ class DjPult(private val d: Deystviya) {
         El("igra", Tip.FADER, "ИГРА", 852f, 214f, 80f, 340f, DEKI),
         El("igra_avto", Tip.PEREKL, "АВТО: УСТУПАТЬ ИГРЕ", 668f, 612f, 264f, 76f, DEKI),
         El("kross", Tip.GORIZ, "КРОССФЕЙДЕР", 668f, 704f, 264f, 92f, DEKI),
-    ) + studiyaEl() + fxEl(0, 24f) + fxEl(1, 816f)
+    ) + studiyaEl() + fxEl(0, 24f) + fxEl(1, 816f) + shtorkaEl(0, 24f) + shtorkaEl(1, 960f)
+
+    /**
+     * 2.8.27 шторка «МИКШЕР» деки [n] на вкладке «ДЕКИ» (Александр 02.12: «во вкладке деки нету прямого доступа к микшерам
+     * каждой деки — шторка вбок: A влево, B вправо, открывалась-закрывалась»). Ложится на карточку деки (x0…x0+616):
+     * громкость канала (у края к центру), ГЕЙН, НИЗ, СЕРЕДИНА, ВЕРХ, ФИЛЬТР, три «УБРАТЬ», эффект (6 видов), СИЛА, ВКЛ; ✕ — закрыть.
+     */
+    private fun shtorkaEl(n: Int, x0: Float): List<El> {
+        val s = if (n == 0) "a" else "b"
+        val kx = if (n == 0) x0 + 16f else x0 + 112f                 // ручки; фейдер — у центра пульта
+        val l = ArrayList<El>()
+        l += El("zakr_$s", Tip.KNOPKA, "✕", if (n == 0) x0 + 528f else x0 + 16f, 212f, 72f, 72f, DEKI, shN = n)
+        l += El("kanal_$s", Tip.FADER, "ГРОМК.", if (n == 0) x0 + 512f else x0 + 16f, 296f, 88f, 440f, DEKI, 1f, shN = n)
+        for ((i, k) in listOf("gain" to "ГЕЙН", "nizkie" to "НИЗ", "srednie" to "СЕРЕДИНА", "vysokie" to "ВЕРХ", "filtr" to "ФИЛЬТР").withIndex())
+            l += El("${k.first}_$s", Tip.RUCHKA, k.second, kx + i * 100f, 296f, 88f, 88f, DEKI, shN = n)
+        for (i in 0..2) l += El("ubrat${i}_$s", Tip.PEREKL, "УБРАТЬ", kx + 100f + i * 100f, 428f, 88f, 72f, DEKI, shN = n)
+        for (i in 1..6) l += El("fx${i}_$s", Tip.KNOPKA, DekaFx.IMENA[i], kx + ((i - 1) % 3) * 166f, 520f + ((i - 1) / 3) * 82f, 156f, 72f, DEKI, shN = n)
+        l += El("fx_sila_$s", Tip.RUCHKA0, "СИЛА", kx, 690f, 80f, 80f, DEKI, shN = n)
+        l += El("fx_vkl_$s", Tip.PEREKL, "ЭФФЕКТ", kx + 120f, 694f, 220f, 72f, DEKI, shN = n)
+        return l
+    }
 
     /**
      * 2.8.26 вкладка «FX» — деке [n] с левым краем [x0] (ширина 760): гейн, три полосы, фильтр; ПО КРУГУ, петля ½ ×2, РОЛЛ;
@@ -205,11 +227,13 @@ class DjPult(private val d: Deystviya) {
             El("diap_$s", Tip.KNOPKA, "±8 %", x0 + 500f, 594f, 100f, 72f, DEKI),           // 2.8.26: диапазон темпа 8/16/50 %
             // 2.8.24 (Александр 02.12: «нужна кнопка, которая бы могла сводить звук»): темп и доля — под другую деку;
             // переход — кроссфейдер сам к этой деке за 8 с (сведя доли), другая — стоп
-            El("svesti_$s", Tip.KNOPKA, "СВЕСТИ", x0 + 16f, 704f, 284f, 88f, DEKI),
-            El("perehod_$s", Tip.KNOPKA, "ПЕРЕХОД СЮДА", x0 + 316f, 704f, 284f, 88f, DEKI),
+            // 2.8.27: «МИКШЕР» — шторка у своего края: у A слева, у B справа
+            El("svesti_$s", Tip.KNOPKA, "СВЕСТИ", x0 + (if (n == 0) 212f else 16f), 704f, 180f, 88f, DEKI),
+            El("perehod_$s", Tip.KNOPKA, "ПЕРЕХОД СЮДА", x0 + (if (n == 0) 400f else 204f), 704f, 200f, 88f, DEKI),
+            El("mikser_$s", Tip.KNOPKA, if (n == 0) "◀ МИКШЕР" else "МИКШЕР ▶", x0 + (if (n == 0) 16f else 412f), 704f, 188f, 88f, DEKI),
         )
     }
-    private val poId = elementy.associateBy { it.id }
+    private val poId = elementy.filter { it.shN >= 0 }.associateBy { it.id } + elementy.filter { it.shN < 0 }.associateBy { it.id }
     fun el(id: String): El = poId.getValue(id)
 
     /** Значения: ручки −1…1 (eho 0…1), фейдеры 0…1,5, переключатели 0|1. */
@@ -245,11 +269,39 @@ class DjPult(private val d: Deystviya) {
     /** Какая страница: MIKS или DEKI. */
     @Volatile var stranica = MIKS
 
-    /** Видно ли элемент на этой странице. */
-    fun vidno(e: El) = e.str.isEmpty() || e.str == stranica
+    /** 2.8.27 шторки микшера дек: открыта ли (цель) и насколько выехала 0…1 (окно ведёт за [SHTORKA_MS]). */
+    val shtorka = BooleanArray(2)
+    val shtorkaDolya = FloatArray(2)
+    private var shtorkaT = 0L
+
+    fun shtorkaOtkryt(n: Int, da: Boolean) { if (n in 0..1) shtorka[n] = da }
+
+    /** Чья карточка деки под элементом страницы «ДЕКИ» (0 — A, 1 — B, −1 — середина). */
+    private fun podShtorkoj(e: El): Int = when {
+        e.str != DEKI || e.shN >= 0 -> -1
+        e.sx + e.sw <= 652f -> 0
+        e.sx >= 948f -> 1
+        else -> -1
+    }
+
+    /** Видно ли (рисовать) элемент на этой странице: под выехавшей до конца шторкой карточки деки не видно. */
+    fun vidno(e: El): Boolean {
+        if (!(e.str.isEmpty() || e.str == stranica)) return false
+        if (e.shN >= 0) return shtorkaDolya[e.shN] > 0f
+        val n = podShtorkoj(e)
+        return n < 0 || shtorkaDolya[n] < 1f
+    }
+
+    /** Можно ли тронуть: шторка — только выехавшая до конца, карточка под шторкой (и едущей) — нет. */
+    fun aktivno(e: El): Boolean {
+        if (!vidno(e)) return false
+        if (e.shN >= 0) return shtorkaDolya[e.shN] >= 1f
+        val n = podShtorkoj(e)
+        return n < 0 || (shtorkaDolya[n] <= 0f && !shtorka[n])
+    }
 
     /** Элемент под точкой (ручки и фейдеры — с запасом вокруг: палец не обязан попасть в рисунок). */
-    fun pod(px: Float, py: Float): El? = elementy.firstOrNull { vidno(it) && it.r.v(px, py) } ?: elementy.firstOrNull { e -> vidno(e) &&
+    fun pod(px: Float, py: Float): El? = elementy.firstOrNull { aktivno(it) && it.r.v(px, py) } ?: elementy.firstOrNull { e -> aktivno(e) &&
         (e.tip == Tip.RUCHKA || e.tip == Tip.RUCHKA0 || e.tip == Tip.FADER) && abs(px - e.r.cx) <= e.r.w / 2 + 24 * masshtab &&
             abs(py - e.r.cy) <= e.r.h / 2 + 24 * masshtab
     }
@@ -296,6 +348,7 @@ class DjPult(private val d: Deystviya) {
                             e.id.startsWith("petlya_") -> { tik(); d.dekaDop(nomer(e), mapOf("petlya" to if (v > 0.5f) DekaFx.dolyaStr(deki[nomer(e)].petlyaDoli) else "0")) }
                             e.id.startsWith("fx_vkl_") -> { tik(); d.dekaDop(nomer(e), mapOf("fx_vkl" to if (v > 0.5f) "1" else "0")) }
                             e.id.startsWith("klyuch_") -> { tik(); d.dekaDop(nomer(e), mapOf("klyuch" to if (v > 0.5f) "1" else "0")) }
+                            e.id.startsWith("ubrat") -> { tik(); d.dekaDop(nomer(e), mapOf("ubrat" to "nsv"[e.id[5] - '0'].toString(), "da" to if (v > 0.5f) "1" else "0")) }
                             e.id == "tsep" -> { tik(); st.tsep = v > 0.5f; d.studiya("tsep", v = v.toInt()) }
                             e.id == "sving" -> { tik(); d.studiya("sving", v = if (v > 0.5f) SVING_VKL else 50) }
                             e.id.startsWith("mt") -> { tik(); val r = e.id.last() - '0'; st.vykl[r] = v > 0.5f; d.studiya("vykl", r, 0, v.toInt()) }
@@ -401,7 +454,7 @@ class DjPult(private val d: Deystviya) {
             e.id == "skor" -> { muzSkorost = skorIz(v1); skorTyanu = true }               // 2.8.26: отпустил — скорость
             e.id.startsWith("gain_") -> d.dekaDop(nomer(e), mapOf("gain" to "%.1f".format(java.util.Locale.ROOT, gainIz(v1))), true)
             e.id.startsWith("fx_sila_") -> d.dekaDop(nomer(e), mapOf("fx_sila" to "%.2f".format(java.util.Locale.ROOT, v1)), true)
-            e.str == FX && (e.id.startsWith("nizkie_") || e.id.startsWith("srednie_") || e.id.startsWith("vysokie_") || e.id.startsWith("filtr_")) ->
+            (e.str == FX || e.shN >= 0) && (e.id.startsWith("nizkie_") || e.id.startsWith("srednie_") || e.id.startsWith("vysokie_") || e.id.startsWith("filtr_")) ->
                 d.dekaDop(nomer(e), mapOf(e.id.substringBefore('_') to "%.2f".format(java.util.Locale.ROOT, v1)), true)
             else -> d.ruchka(e.id, v1)
         }
@@ -443,6 +496,8 @@ class DjPult(private val d: Deystviya) {
                 d.dekaDop(n, mapOf("fx_dolya" to DekaFx.dolyaStr(DekaFx.DOLI[j]), "petlya" to if (deki[n].petlyaDoli > 0 && (znach["petlya_" + (if (n == 0) "a" else "b")] ?: 0f) > 0.5f) DekaFx.dolyaStr(DekaFx.DOLI[j]) else "").filterValues { it.isNotEmpty() })
                 deki[n].petlyaDoli = DekaFx.DOLI[j]
             }
+            "mikser_a", "mikser_b" -> shtorkaOtkryt(if (id.endsWith("b")) 1 else 0, true)
+            "zakr_a", "zakr_b" -> shtorkaOtkryt(if (id.endsWith("b")) 1 else 0, false)
             "svesti_a", "svesti_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "svesti")
             "perehod_a", "perehod_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "perehod")
             "trek_a", "trek_b" -> { val n = if (id.endsWith("b")) 1 else 0; spisokPapka = ""; spisokSdvig = 0f; d.spisok(n) }
@@ -458,7 +513,7 @@ class DjPult(private val d: Deystviya) {
                 spisokPapka = ""; spisokSdvig = 0f; treki = emptyList(); spisokDlya = SPISOK_STUDIYA + r; d.spisokZvukov(r)
             }
             "sbros" -> {
-                for (e in elementy) if (e.id != "duck" && e.str != FX && (e.tip == Tip.RUCHKA || e.tip == Tip.RUCHKA0 || (e.tip == Tip.PEREKL && e.id.startsWith("kill")))) znach[e.id] = 0f
+                for (e in elementy) if (e.id != "duck" && e.str != FX && e.shN < 0 && (e.tip == Tip.RUCHKA || e.tip == Tip.RUCHKA0 || (e.tip == Tip.PEREKL && e.id.startsWith("kill")))) znach[e.id] = 0f
                 d.sbros()
             }
             else -> when {
@@ -733,22 +788,41 @@ class DjPult(private val d: Deystviya) {
     }
 
     fun kadr(t: Long): Boolean {
+        val sh = shtorkaShag(t)
         if (stikKonec(t)) return true
         if (padDerzh >= 0 && padPishet < 0 && t - padDerzhOt >= PAD_ZAPIS_MS && paltsy.values.any { it.el.tip == Tip.PAD }) {
             padPishet = padDerzh; d.padZapis(padDerzh, true); return true                         // держит пэд — пишем
         }
-        val id = paltsy.values.firstOrNull { it.el.id.startsWith("bpm_") }?.el?.id ?: return false
-        if (t < povtorOt) return false
+        val id = paltsy.values.firstOrNull { it.el.id.startsWith("bpm_") }?.el?.id ?: return sh
+        if (t < povtorOt) return sh
         povtorOt = t + 120
         bpmShag(id)
         return true
     }
 
+    /** 2.8.27: шторки едут к цели (кадры окна ~30/с; пропуск кадров — не дольше 0,1 с за раз). true — сдвинулась. */
+    private fun shtorkaShag(t: Long): Boolean {
+        val dt = if (shtorkaT == 0L) 33L else (t - shtorkaT).coerceIn(0L, 100L)
+        shtorkaT = t
+        var izm = false
+        for (n in 0..1) {
+            val cel = if (shtorka[n]) 1f else 0f
+            val f = shtorkaDolya[n]
+            if (f == cel) continue
+            val shag = dt / SHTORKA_MS.toFloat()
+            shtorkaDolya[n] = if (cel > f) min(cel, f + shag) else max(cel, f - shag)
+            izm = true
+        }
+        return izm
+    }
+
+    fun shtorkaEdet() = (0..1).any { shtorkaDolya[it] != (if (shtorka[it]) 1f else 0f) }
+
     /** Палец на чём-то (держит ручку, ведёт по сетке, листает список). */
     fun paltsyEst() = paltsy.isNotEmpty() || setkaPaltsy.isNotEmpty() || spPalec >= 0
 
     /** Что-то идёт само: музыка, деки, студия, запись — окну нужен частый кадр (бегунки, волны, полосы). */
-    fun zhivoe(): Boolean = igraet || zapisIdet || st.igraet || st.sobiraet || deki.any { it.igraet } || paltsyEst()
+    fun zhivoe(): Boolean = igraet || zapisIdet || st.igraet || st.sobiraet || deki.any { it.igraet } || paltsyEst() || shtorkaEdet()
 
     /**
      * 2.8.23: отпечаток всего, что видно на экране. Не поменялся — окно не перерисовывает (Canvas 1440×810 с
@@ -773,6 +847,11 @@ class DjPult(private val d: Deystviya) {
             var v = 0; for (o in x.obzor) v = 31 * v + (o * 50f).toInt(); di(v)
         }
         if (stranica == DEKI) df(igraMuz, 20f)
+        for (n in 0..1) { db(shtorka[n]); df(shtorkaDolya[n], 1000f) }                         // 2.8.27
+        for (x in deki) {                                                                       // 2.8.27: и FX, и шторка
+            df(x.petlyaDoli.toFloat(), 1000f); for (k in x.metki) db(k); di(x.fxTip); df(x.fxDolya.toFloat(), 1000f); di(x.diapazon)
+            db(x.tormozit); db(x.vhod); if (stranica != DEKI) { ds(x.nazvanie); df(x.bpm, 10f) }
+        }
         di(padPishet); for (x in svoiPady) db(x); di(eqCel)
         if (stranica == STUDIYA) {
             val s = st
@@ -827,6 +906,8 @@ class DjPult(private val d: Deystviya) {
         const val SOOBSHCHENIE_MS = 6000L
         /** Пэд держат дольше — запись своего звука с микрофона. */
         const val PAD_ZAPIS_MS = 1000L
+        /** Шторка микшера деки выезжает за столько мс. */
+        const val SHTORKA_MS = 220L
         /** Стик: шаг ручки на единицу прокрутки, перемотки (доля трека), списка (точек); «отпустил» — через столько мс. */
         const val STIK_SHAG = 0.03f
         const val STIK_PEREMOTKA = 0.01f

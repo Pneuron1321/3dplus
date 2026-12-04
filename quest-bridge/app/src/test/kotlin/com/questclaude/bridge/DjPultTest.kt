@@ -33,9 +33,11 @@ class DjPultTest {
     private fun tron(palec: Int, chto: Int, id: String, dy: Float = 0f, t: Long = 0) = p.kasanie(palec, chto, el(id).cx, el(id).cy + dy, t)
 
     @Test fun raskladkaBezNalozheniyICeliKrupnye() {
-        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA)) {
+        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA))
+                for (sh in 0..3) {                                              // 2.8.27: шторки — закрыты, A, B, обе
             p.raskladka(w.first, w.second)
             p.stranica = str
+            for (n in 0..1) { p.shtorka[n] = (sh shr n) and 1 == 1; p.shtorkaDolya[n] = if (p.shtorka[n]) 1f else 0f }
             val e = p.elementy.filter { p.vidno(it) }
             for (i in e.indices) {
                 val a = e[i].r
@@ -48,6 +50,7 @@ class DjPultTest {
                 }
             }
         }
+        for (n in 0..1) { p.shtorka[n] = false; p.shtorkaDolya[n] = 0f }
         p.raskladka(1280f, 720f)
         assertEquals(0.8f, p.masshtab, 1e-6f)
         assertTrue(el("pad0").w >= 0.8f * 132)                                     // пэд в окне 1280 — 123 точки
@@ -374,5 +377,81 @@ class DjPultTest {
         p.spisokPapka = ""; assertEquals(3, p.vidnyeTreki().size)
         p.spisokDlya = DjPult.SPISOK_STUDIYA                                // звуки студии — без плейлистов
         assertEquals(0, p.nomerPapki("vice"))
+    }
+
+    @Test fun shtorkaMikseraDeki() {                                        // 2.8.27: шторка вбок — A слева, B справа
+        val dop = ArrayList<String>()
+        val p = DjPult(object : DjPult.Deystviya by d {
+            override fun dekaDop(n: Int, q: Map<String, String>, tiho: Boolean) { dop += "$n " + q.entries.joinToString(" ") { "${it.key}=${it.value}" } }
+        }).apply { raskladka(1600f, 900f); stranica = DjPult.DEKI }
+        fun tr(id: String, chto: Int = -1, x: Float = p.el(id).r.cx, y: Float = p.el(id).r.cy) =
+            if (chto >= 0) p.kasanie(1, chto, x, y, 0) else { p.kasanie(1, DjPult.VNIZ, x, y, 0); p.kasanie(1, DjPult.VVERH, x, y, 0) }
+        val ruchkaA = p.elementy.first { it.id == "nizkie_a" && it.shN == 0 }
+        assertNull(p.pod(ruchkaA.r.cx, ruchkaA.r.cy)?.takeIf { it.shN >= 0 })       // закрыта — шторки нет
+        assertTrue(p.el("mikser_a").r.x < p.el("svesti_a").r.x)                       // у A кнопка слева, у B — справа
+        assertTrue(p.el("mikser_b").r.x > p.el("perehod_b").r.x)
+        tr("mikser_a")
+        assertTrue(p.shtorka[0]); assertFalse(p.shtorka[1])
+        assertTrue(p.zhivoe())                                                       // едет — окну частые кадры
+        val pusk = p.el("pusk_a").r
+        assertNull(p.pod(pusk.cx, pusk.cy)?.takeIf { it.id == "pusk_a" })            // едет — карточку под ней не тронуть
+        var t = 1000L
+        p.kadr(t)
+        assertEquals(0.15f, p.shtorkaDolya[0], 0.01f)                                // первый кадр — 33 мс из 220
+        repeat(8) { t += 33; p.kadr(t) }
+        assertEquals(1f, p.shtorkaDolya[0], 0f)
+        assertFalse(p.kadr(t + 33))                                                  // доехала — кадров не просит
+        assertFalse(p.zhivoe())
+        assertEquals("nizkie_a", p.pod(ruchkaA.r.cx, ruchkaA.r.cy)?.id)
+        assertTrue(p.pod(ruchkaA.r.cx, ruchkaA.r.cy)?.shN == 0)
+        assertFalse(p.vidno(p.el("pusk_a")))                                         // карточка A под шторкой
+        assertTrue(p.vidno(p.el("pusk_b")) && p.pod(p.el("pusk_b").r.cx, p.el("pusk_b").r.cy)?.id == "pusk_b")   // B — как была
+        assertTrue(p.el("kanal_a").shN < 0)                                           // el() — центральный фейдер
+        // ручки шторки — те же, что на FX: гейн и полосы — в деку A
+        p.kasanie(1, DjPult.VNIZ, ruchkaA.r.cx, ruchkaA.r.cy, 0)
+        p.kasanie(1, DjPult.DVIG, ruchkaA.r.cx, ruchkaA.r.cy - ruchkaA.r.h * 0.8f, 10)
+        p.kasanie(1, DjPult.VVERH, ruchkaA.r.cx, ruchkaA.r.cy - ruchkaA.r.h * 0.8f, 20)
+        assertTrue(dop.last(), dop.last().startsWith("0 nizkie=1.00") || dop.last().startsWith("0 nizkie=0.99"))
+        assertEquals(1f, p.znach["nizkie_a"]!!, 0.01f)
+        val gain = p.elementy.first { it.id == "gain_a" && it.shN == 0 }
+        p.kasanie(1, DjPult.VNIZ, gain.r.cx, gain.r.cy, 100)
+        p.kasanie(1, DjPult.DVIG, gain.r.cx, gain.r.cy + gain.r.h * 0.4f, 110)
+        p.kasanie(1, DjPult.VVERH, gain.r.cx, gain.r.cy + gain.r.h * 0.4f, 120)
+        assertTrue(dop.last(), dop.last().startsWith("0 gain=-12.0"))
+        val ubrat = p.elementy.first { it.id == "ubrat2_a" }
+        tr("ubrat2_a", x = ubrat.r.cx, y = ubrat.r.cy)
+        assertEquals("0 ubrat=v da=1", dop.last())
+        val flanger = p.elementy.first { it.id == "fx2_a" && it.shN == 0 }
+        tr("fx2_a", x = flanger.r.cx, y = flanger.r.cy)
+        assertEquals("0 fx=flanger", dop.last())
+        val vkl = p.elementy.first { it.id == "fx_vkl_a" && it.shN == 0 }
+        tr("fx_vkl_a", x = vkl.r.cx, y = vkl.r.cy)
+        assertEquals("0 fx_vkl=1", dop.last())
+        val fader = p.elementy.first { it.id == "kanal_a" && it.shN == 0 }
+        p.kasanie(1, DjPult.VNIZ, fader.r.cx, fader.r.cy, 200)
+        p.kasanie(1, DjPult.DVIG, fader.r.cx, fader.r.cy + fader.r.h * 0.43f, 210)
+        p.kasanie(1, DjPult.VVERH, fader.r.cx, fader.r.cy + fader.r.h * 0.43f, 220)
+        assertEquals(0.5f, p.znach["kanal_a"]!!, 0.01f)                              // громкость канала — тот же фейдер, что в центре
+        // сброс общего микшера ручки деки не трогает
+        p.stranica = DjPult.MIKS; tr("sbros"); p.stranica = DjPult.DEKI
+        assertEquals(1f, p.znach["nizkie_a"]!!, 0.01f)
+        // B — справа, обе сразу; ✕ — закрыть
+        tr("mikser_b"); t += 33; p.kadr(t); repeat(8) { t += 33; p.kadr(t) }
+        assertTrue(p.shtorkaDolya[0] == 1f && p.shtorkaDolya[1] == 1f)
+        assertTrue(p.elementy.first { it.id == "kanal_b" && it.shN == 1 }.r.x < p.elementy.first { it.id == "gain_b" && it.shN == 1 }.r.x)   // фейдер — к центру
+        val o0 = p.otpechatok()
+        val zakr = p.elementy.first { it.id == "zakr_a" }
+        tr("zakr_a", x = zakr.r.cx, y = zakr.r.cy)
+        assertFalse(p.shtorka[0])
+        t += 33; p.kadr(t)
+        assertTrue(p.shtorkaDolya[0] in 0.01f..0.99f)
+        assertTrue(o0 != p.otpechatok())
+        repeat(8) { t += 33; p.kadr(t) }
+        assertEquals(0f, p.shtorkaDolya[0], 0f)
+        assertEquals("pusk_a", p.pod(pusk.cx, pusk.cy)?.id)                           // карточка снова под рукой
+        // стик под лучом на ручке шторки B
+        val verhB = p.elementy.first { it.id == "vysokie_b" && it.shN == 1 }
+        assertTrue(p.stik(verhB.r.cx, verhB.r.cy, 0f, 1f, t))
+        assertTrue(dop.last(), dop.last().startsWith("1 vysokie=0.06"))
     }
 }

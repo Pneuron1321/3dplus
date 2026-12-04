@@ -337,6 +337,7 @@ object Oformlenie {
     private const val FAJL_LICO = "efir-lico"
     private const val FAJL_PLUS = "efir-plus-mesto"
     private const val FAJL_FON = "efir-fon"
+    private const val FAJL_BLIKI = "efir-fon-bliki"
     private const val FAJL_MESTA = "efir-mesta"
     private const val FAJL_ZERKALO = "efir-zerkalo"
 
@@ -385,6 +386,11 @@ object Oformlenie {
     /** 2.8.11: края окна камеры прочь при вырезанном фоне — доли окна: слева, сверху, справа, снизу (0…0,45). */
     @Volatile var fonObrez = floatArrayOf(0f, 0f, 0f, 0f)
         private set
+    /** 2.8.27: блики на фоне — зоны картинки камеры (Bliki): там светлое серое (не кожа) вырезается. */
+    @Volatile var bliki: List<FloatArray> = emptyList()
+        private set
+    /** 2.8.27: заказ кадра камеры для поиска бликов — развилка снимет следующий кадр (w, h, RGBA снизу вверх). */
+    val blikZakaz = java.util.concurrent.atomic.AtomicReference<((Int, Int, ByteArray) -> Unit)?>(null)
     /** Порог «фонности» для шейдера: сила больше — вырез смелее (0,15 → 0,15; 0,25 → 0,05; 0,05 → 0,25). */
     fun fonPorog(): Float = (0.30f - fonSila).coerceIn(0.02f, 0.28f)
     /** Четыре числа → доли окна; [procenty] — пришли проценты (запрос), иначе доли (файл). */
@@ -416,6 +422,7 @@ object Oformlenie {
             fon = f[0].takeIf { it in FONY } ?: "net"; f.getOrNull(1)?.toFloatOrNull()?.let { fonSila = it.coerceIn(0.05f, 0.5f) }
             obrezIz(f.drop(2), false)?.let { fonObrez = it } }
         } catch (e: Exception) { }
+        bliki = try { Bliki.izStroki(File(d, FAJL_BLIKI).readText()) } catch (e: Exception) { emptyList() }
         mesta.clear()
         try { File(d, FAJL_MESTA).readLines().forEach { l -> val p = l.trim().split(' ')
             if (p.size == 3 && p[0] in SLOI_MEST.values) { val x = p[1].toFloatOrNull(); val y = p[2].toFloatOrNull()
@@ -527,11 +534,46 @@ object Oformlenie {
         q["obrez"]?.let { o -> obrezIz(o.split(',', ' ').filter { it.isNotEmpty() }, true)?.let { fonObrez = it } }
         for ((i, k) in listOf("l", "v", "p", "n").withIndex()) q[k]?.replace(',', '.')?.toFloatOrNull()?.takeIf { !it.isNaN() }?.let { z ->
             fonObrez = fonObrez.copyOf().also { it[i] = (z / 100f).coerceIn(0f, OBREZ_MAKS) } }
+        var blikOshibka: String? = null
+        q["blik"]?.let { b -> blikOshibka = blikUpr(b) }
         val z = fonObrez
         if (q.isNotEmpty()) { versiya++; dir?.let { try { File(it, FAJL_FON).writeText("$fon $fonSila ${z[0]} ${z[1]} ${z[2]} ${z[3]}") } catch (e: Exception) { } } }
-        return String.format(Locale.ROOT, "{\"fon\":\"%s\",\"sila\":%.2f,\"obrez\":[%d,%d,%d,%d]}", fon, fonSila,
-            Math.round(z[0] * 100), Math.round(z[1] * 100), Math.round(z[2] * 100), Math.round(z[3] * 100))
+        return String.format(Locale.ROOT, "{\"fon\":\"%s\",\"sila\":%.2f,\"obrez\":[%d,%d,%d,%d],", fon, fonSila,
+            Math.round(z[0] * 100), Math.round(z[1] * 100), Math.round(z[2] * 100), Math.round(z[3] * 100)) +
+            "\"bliki\":${Bliki.json(bliki)}" + (blikOshibka?.let { ",\"oshibka\":${json(it)}" } ?: "") + "}"
     }
+
+    /**
+     * 2.8.27 блики на фоне: iskat — снять кадр камеры и найти (ждём до [BLIK_ZHDAT_MS]); vykl — убрать зоны;
+     * «Л,В,Ш,В» — своя зона, % картинки от левого и верхнего края, ширина, высота (добавляется к найденным).
+     * Ответ — ошибка (или null).
+     */
+    fun blikUpr(b: String, zhdatMs: Long = BLIK_ZHDAT_MS): String? {
+        when {
+            b == "vykl" || b == "0" -> bliki = emptyList()
+            b == "iskat" -> {
+                if (fon == "net") return "блики ищу на вырезанном фоне — сначала вырежь фон (vid fon zel)"
+                val gotovo = java.util.concurrent.CountDownLatch(1)
+                var kadr: Triple<Int, Int, ByteArray>? = null
+                blikZakaz.set { w, h, px -> kadr = Triple(w, h, px); gotovo.countDown() }
+                gotovo.await(zhdatMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                blikZakaz.set(null)
+                val k = kadr ?: return "камера не шлёт кадры (или эфира нет) — блики не искал"
+                if (k.first <= 0) return "кадр камеры не снялся"
+                bliki = Bliki.nayti(k.third, k.first, k.second, fon == "sin", fonPorog())
+            }
+            else -> {
+                val z = b.split(',', ' ').mapNotNull { it.replace(',', '.').toFloatOrNull() }.takeIf { it.size == 4 && it.none { v -> v.isNaN() } }
+                    ?: return "зона — четыре числа: % слева, % сверху, ширина, высота"
+                val zona = Bliki.prizhat(floatArrayOf(z[0] / 100f, 1f - (z[1] + z[3]) / 100f, z[2] / 100f, z[3] / 100f))
+                if (zona[2] <= 0f || zona[3] <= 0f) return "зона пустая"
+                bliki = Bliki.slit(bliki + listOf(zona))
+            }
+        }
+        dir?.let { try { File(it, FAJL_BLIKI).writeText(Bliki.vStroku(bliki)) } catch (e: Exception) { } }
+        return null
+    }
+    const val BLIK_ZHDAT_MS = 3000L
 
     /** /efir/scena?s=skoro|otoshyol|konec|net&min=5&t=фраза (без s — только состояние; чужое — oshibka). */
     fun scenaUpr(q: Map<String, String>, now: Long = System.currentTimeMillis()): String {
@@ -572,5 +614,5 @@ object Oformlenie {
     }
 
     /** Только для проверок: как после установки. */
-    internal fun zanovo() { stil = "viz"; scena = ""; doMs = 0L; fraza = ""; plusMesto = null; fon = "net"; fonSila = 0.15f; fonObrez = floatArrayOf(0f, 0f, 0f, 0f); mesta.clear(); vidno.clear(); zerkalo = false; dir = null; versiya++ }
+    internal fun zanovo() { stil = "viz"; scena = ""; doMs = 0L; fraza = ""; plusMesto = null; fon = "net"; fonSila = 0.15f; fonObrez = floatArrayOf(0f, 0f, 0f, 0f); bliki = emptyList(); mesta.clear(); vidno.clear(); zerkalo = false; dir = null; versiya++ }
 }

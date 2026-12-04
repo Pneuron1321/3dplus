@@ -35,6 +35,15 @@ import urllib.request
 
 EAR = os.environ.get('USHI_EAR', 'http://localhost:8766/ear')   # приложение 2 (1.0 — 8765)
 FRAZY = '/tmp/frazy'
+# 04.12 (вечер английского: из 73 фраз пострадали ~41 — разбор quest-claude docs/RAZBOR-04-12.md):
+USHI_DIR = os.environ.get('USHI_DIR', '/root/.ushi')
+ZHURNAL_DIR = os.path.join(USHI_DIR, 'zhurnal')         # журнал с датой, 14 дней (/tmp/ushi.log — до перезагрузки)
+POTERI_DIR = os.path.join(USHI_DIR, 'poteri')           # звук потерянных фраз, 3 дня
+FRAZY_JSONL = os.path.join(USHI_DIR, 'frazy.jsonl')     # каждая фраза: что услышали и куда делась
+ANGL = os.environ.get('USHI_ANGL', '/root/.ushi-angl')  # режим «английский» (ushi angl vkl): английское — Плюсу
+ANGL_MIN = float(os.environ.get('USHI_ANGL_MIN', 30))   # без английского столько минут — режим выключается сам
+FRAZY_MIN = 30          # звук фраз в /tmp/frazy — последние 30 минут (не меньше 10 файлов)
+KOROTKAYA = 15.0        # с: потерянную короткую — «повтори», длинную — дослушиваем сами
 # «копи копи» в конце фразы (как «приём» в рации):
 # приложение уже отправило фразу, слова Плюсу не нужны.
 # Два слова подряд в конце срезаем всегда (в речи так не
@@ -114,12 +123,32 @@ PLUS1 = re.compile(r'^\s*' + PLUS_T + r'(?!\w)[\s,.!?…-]*',
 PLUS_SLYSHEN = re.compile(r'^.{0,25}?' + PLUS_T, re.I | re.S)
 
 
+# 04.12: «плюс плюс» в английской речи Whisper пишет «Please, please» (14 фраз за вечер), а с навязанным русским —
+# «Пожалуйста, пожалуйста». Когда мост сам засчитал вызов (lead > 0), это вызов, а не вежливость.
+PLEASE_LEAD = re.compile(r'^\s*(?:please|пожалуйста)[\s,.!-]*(?:(?:please|пожалуйста)[\s,.!?…-]*)?', re.I)
+
+
 def bez_vyzova(w, lead):
     """Текст Whisper без слов вызова в начале."""
     if not lead:
         return PLUS2.sub('', w)
     w2 = PLUS_LEAD.sub('', w, count=1)
-    return w2 if w2 != w else PLUS1.sub('', w, count=1)
+    if w2 != w:
+        return w2
+    w2 = PLUS1.sub('', w, count=1)
+    return w2 if w2 != w else PLEASE_LEAD.sub('', w, count=1)
+
+
+def angl_vkl(now=None):
+    """Режим «английский» включён (ushi angl vkl) и английское было не дольше ANGL_MIN минут назад."""
+    try:
+        if (now or time.time()) - os.path.getmtime(ANGL) < ANGL_MIN * 60:
+            return True
+        os.remove(ANGL)
+        print(time.strftime('%H:%M:%S'), 'английский режим выключен сам: %d мин без английского' % ANGL_MIN, flush=True)
+    except OSError:
+        pass
+    return False
 ME = os.path.abspath(__file__)
 TIHO = ('тихо', 'замолчи', 'стоп', 'хватит')
 PAUZA_G = ('пауза',)                          # 05.11: «плюс пауза» — голос на паузу, ещё раз — дальше с того же места
@@ -432,7 +461,7 @@ def sekundant(t):
         puti = Sekundant.kadry_raunda()
         n = b['raund']
         Sekundant.zhurnal({'sobytie': 'pereryv', 'raund': n, 'kadrov': len(puti), 'slova': slova,
-                           'ms': VYZOV_MS[0]})
+                           'ms': vyzov_ms()})
         b['raund'] = n + 1                        # следующий раунд — после угла
         b['raund_t'] = time.time() + SEK_PERERYV
         b['sled'] = b['raund_t']
@@ -484,6 +513,8 @@ def get(url, timeout=3):
 
 def metka(imya, uid, ms=None, dop=''):
     """Метка задержки для zamer: мс, что, чья фраза."""
+    if imya == 'vpisal' and uid not in ('-', None):
+        fraza_zapis({'id': uid}, 'vpisal')         # 04.12: фраза дошла до Плюса (или соведущей)
     try:
         with open(ZAMER, 'a') as f:
             f.write('%d\t%s\t%s\t%s\n' % (
@@ -851,7 +882,7 @@ def vzglyad(text):
     фраза — с пометкой, что кадр уже лежит."""
     say('Сейчас посмотрю.')
     est = False
-    ms = VYZOV_MS[0]
+    ms = vyzov_ms()
     # плёнка держит 30 с: вызов свежее 25 с — кадр того момента из неё (2.3.9)
     if ms and time.time() * 1000 - ms < 25000 and most_umeet('kadr_t'):
         est = kadr(['moment', str(int(ms))], out=VIEW)[0] == 0
@@ -938,6 +969,9 @@ class Sluh:
 
     def __init__(self):
         self.p, self.ready, self.via = None, False, ''
+        self.lock = threading.Lock()
+        self.dolgo, self.oshibka = False, None
+        self.buf = b''
         if os.path.exists(self.PY) and \
                 os.path.exists(self.SCRIPT):
             self.p = subprocess.Popen(
@@ -949,28 +983,70 @@ class Sluh:
             threading.Thread(target=self._ready,
                              daemon=True).start()
 
+    def stroka(self, konec):
+        """Строка ответа слуха до времени konec (или None). Свой буфер: readline Python забирает в буфер и
+        следующие строки, а select их уже не видит — ответ ждал бы до конца срока (04.12, тест сдвига)."""
+        fd = self.p.stdout.fileno()
+        while b'\n' not in self.buf:
+            ost = konec - time.time()
+            if ost <= 0 or not select.select([fd], [], [], ost)[0]:
+                return None
+            kus = os.read(fd, 65536)
+            if not kus:
+                return None
+            self.buf += kus
+        line, self.buf = self.buf.split(b'\n', 1)
+        return line.decode('utf-8', 'replace')
+
     def _ready(self):
-        line = self.p.stdout.readline()
+        line = self.stroka(time.time() + 600) or ''
         self.ready = '"ready"' in line
         print(time.strftime('%H:%M:%S'), 'слух:',
               'готов' if self.ready else 'не запустился',
               flush=True)
 
-    def hear(self, wav, timeout=25):
-        if not wav or not self.ready or \
-                self.p.poll() is not None:
+    def zhiv(self):
+        return bool(self.p) and self.ready and self.p.poll() is None
+
+    def hear(self, wav, uid=None, sek=0.0, timeout=None):
+        """Текст фразы или None (не ответил). 04.12: ответ несёт номер фразы — опоздавший ответ прошлой фразы
+        не выдаётся за эту (вечером 04.12 после четырёх None все тексты сдвинулись на 4 фразы: 19:20–19:36);
+        ждём по длине звука, а не 25 с на всё."""
+        self.dolgo, self.oshibka = False, None
+        if not wav or not self.zhiv():
             return None
+        timeout = timeout or 25.0 + 0.6 * sek
         try:
-            self.p.stdin.write(wav + '\n')
-            self.p.stdin.flush()
-            out = [self.p.stdout]
-            if not select.select(out, [], [], timeout)[0]:
-                return None
-            d = json.loads(self.p.stdout.readline())
-            self.via = d.get('via', '')
-            return d.get('text', '').strip()
+            with self.lock:
+                self.p.stdin.write((json.dumps({'id': uid, 'wav': wav}) if uid is not None else wav) + '\n')
+                self.p.stdin.flush()
+                konec = time.time() + timeout
+                while True:
+                    line = self.stroka(konec)
+                    if line is None:
+                        return None
+                    d = json.loads(line or '{}')
+                    if uid is not None and d.get('id') is not None and d['id'] != uid:
+                        POZDNIE[d['id']] = d.get('text', '').strip()       # дослышанное — потерянной фразе
+                        del_starye(POZDNIE)
+                        print(time.strftime('%H:%M:%S'), 'опоздавший ответ слуха (фраза %s) — не этой фразе' % d['id'],
+                              flush=True)
+                        continue
+                    self.via = d.get('via', '')
+                    self.dolgo, self.oshibka = bool(d.get('dolgo')), d.get('error')
+                    if self.oshibka and not d.get('text'):
+                        return None        # слух не смог — это потеря, а не «ничего не сказано»
+                    return d.get('text', '').strip()
         except Exception:
             return None
+
+
+POZDNIE = {}        # номер фразы → текст, пришедший после того, как уши перестали ждать
+
+
+def del_starye(d, n=50):
+    for k in list(d)[:-n]:
+        d.pop(k, None)
 
 
 def fetch(event_id):
@@ -986,7 +1062,8 @@ def fetch(event_id):
     old = sorted(glob.glob(FRAZY + '/*.wav'),
                  key=os.path.getmtime)[:-10]
     for f in old:
-        os.remove(f)
+        if time.time() - os.path.getmtime(f) > FRAZY_MIN * 60:
+            os.remove(f)
     return wav
 
 
@@ -1205,6 +1282,18 @@ def plenka(n, ms):
 
 
 VYZOV_MS = [0]      # момент последнего вызова — к нему плёнка «чек чек плюс»
+TEK = threading.local()   # 04.12: фраза в потоке распознавания помнит свой вызов (новый «плюс плюс» его не перепишет)
+
+
+def vyzov_ms():
+    return getattr(TEK, 'vms', None) or VYZOV_MS[0]
+
+
+def vyzov_kak():
+    v = getattr(TEK, 'vkak', None)
+    return VYZOV_KAK[0] if v is None else v
+
+
 VYZOV_KAK = ['']    # как позвали: '' — «плюс плюс», 'dosluh' — секунда после ответа, без слов вызова
 
 
@@ -1480,7 +1569,7 @@ def zahvat_oborvan(t):
     threading.Thread(target=napomnit, daemon=True).start()
 
 
-def chuzhoy_razgovor(t, syroy, dosluh):
+def chuzhoy_razgovor(t, syroy, dosluh, lead=0):
     """05.11 (отчёт Плюса 02.11: «Александр говорил по-английски зрителю и гостю — фразы ушли Плюсу, едят токены»):
     Плюсу Александр говорит по-русски. Фраза без единой русской буквы, где Whisper не слышал «плюс»/«plus», — разговор
     с кем-то другим: после ответа (дослух) — всегда, с вызовом — когда вызов, похоже, ложный."""
@@ -1490,7 +1579,120 @@ def chuzhoy_razgovor(t, syroy, dosluh):
         return False
     if PLUS_SLYSHEN.search(syroy or ''):
         return False
+    if lead and PLEASE_LEAD.match(syroy or '') and PLEASE_LEAD.match(syroy or '').end() > 0:
+        return False                    # 04.12: «Please, please» — его «плюс плюс» по-английски, мост вызов засчитал
+    if angl_vkl():
+        os.utime(ANGL)                  # английский разговор идёт — режим живёт дальше
+        return False
     return True
+
+
+def fraza_zapis(e, status, **dop):
+    """04.12: строка о фразе в /root/.ushi/frazy.jsonl — что услышали и куда делась (ushi poteri)."""
+    try:
+        os.makedirs(USHI_DIR, exist_ok=True)
+        d = {'id': e.get('id'), 'den': time.strftime('%Y-%m-%d'), 'vremya': time.strftime('%H:%M:%S'), 'status': status}
+        d.update({k: (round(v, 1) if isinstance(v, float) else v) for k, v in dop.items() if v not in (None, '')})
+        with open(FRAZY_JSONL, 'a') as f:
+            f.write(json.dumps(d, ensure_ascii=False) + '\n')
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+POVTORY = []        # потерянные длинные фразы: [когда, событие, звук, речь с, попытка]
+
+
+def poterya(e, wav, rech_f, vosk, dosluh, lead):
+    """Whisper не ответил. Короткая — «повтори» (повторить быстрее, чем ждать); длинная (монолог не повторишь) —
+    уши дослушивают сами: опоздавший ответ слуха или ещё раз через 20 с; дослышанное — Плюсу с пометкой."""
+    put = ''
+    try:
+        dd = os.path.join(POTERI_DIR, time.strftime('%Y-%m-%d'))
+        os.makedirs(dd, exist_ok=True)
+        put = os.path.join(dd, '%s-%s.wav' % (time.strftime('%H%M%S'), e['id']))
+        shutil.copy(wav, put)
+    except (OSError, TypeError):
+        put = wav or ''
+    pochemu = sluh_oshibka[0] or 'слух не ответил'
+    fraza_zapis(e, 'poteryana', zvuk=put, pochemu=pochemu, vosk=vosk, rech=rech_f)
+    print(time.strftime('%H:%M:%S'), 'фраза %s потеряна (%s), речь %.1f с — %s' % (
+        e['id'], pochemu, rech_f, 'прошу повторить' if rech_f <= KOROTKAYA else 'дослушиваю сам'), flush=True)
+    if rech_f <= KOROTKAYA:
+        say('Не расслышал, повтори.')
+    else:
+        say('Длинную фразу дослушиваю.')
+        POVTORY.append([time.time() + 20, dict(e, _dosluh=dosluh, _lead=lead), put, rech_f, 0])
+
+
+sluh_oshibka = [None]
+
+
+def povtory_tik(sluh, now=None):
+    """Дослушать потерянные длинные фразы (поток распознавания, когда свободен)."""
+    now = now or time.time()
+    for p in list(POVTORY):
+        kogda, e, put, rech_f, n = p
+        if now < kogda:
+            continue
+        POVTORY.remove(p)
+        w = POZDNIE.pop(e['id'], None)
+        if not w:
+            try:
+                sek = max(0.0, (os.path.getsize(put) - 44) / 32000.0)
+            except OSError:
+                sek = rech_f
+            w = sluh.hear(put, 'p%s' % e['id'], sek)
+        if w:
+            w = bez_vyzova((KAPI if e.get('stop') else KAPI2).sub('', w), e.get('_lead') or 0).strip(' .!?…').strip()
+        if w:
+            vr = time.strftime('%H:%M', time.localtime((e.get('ms') or 0) / 1000.0 or now))
+            fraza_zapis(e, 'doslyshana', whisper=w)
+            print(time.strftime('%H:%M:%S'), 'дослышал фразу %s: %s' % (e['id'], w[:80]), flush=True)
+            if golosom('(дослышал твою фразу %s — она была раньше прошлых) %s' % (vr, w)):
+                metka('vpisal', e['id'])
+        elif n == 0:
+            POVTORY.append([now + 40, e, put, rech_f, 1])
+        else:
+            fraza_zapis(e, 'ne_doslyshana')
+            say('Длинную фразу так и не дослышал. Её звук сохранён, Плюс найдёт: ushi poteri.')
+
+
+class Raspoznavanie:
+    """04.12: распознавание фраз — в своём потоке, по очереди. Раньше уши ждали Whisper в главном цикле: 25 с
+    глухи ко всему (вызовы, «тихо», чат). Порядок фраз — как сказаны; голос «дальше» — после фразы, как раньше."""
+    q = queue.Queue()
+    potok = None
+
+    @classmethod
+    def dat(cls, e, sluh):
+        e = dict(e, _vms=VYZOV_MS[0], _vkak=VYZOV_KAK[0])
+        cls.q.put(e)
+        if cls.potok is None:
+            cls.potok = threading.Thread(target=cls.run, args=(sluh,), daemon=True)
+            cls.potok.start()
+
+    @classmethod
+    def run(cls, sluh):
+        while True:
+            try:
+                e = cls.q.get(timeout=2)
+            except queue.Empty:
+                e = None
+            if e is not None:
+                TEK.vms, TEK.vkak = e.get('_vms'), e.get('_vkak')
+                try:
+                    handle(e, sluh)
+                except Exception as x:
+                    print(time.strftime('%H:%M:%S'), 'фраза %s: ошибка %s: %s' % (e.get('id'), type(x).__name__, x),
+                          flush=True)
+                finally:
+                    TEK.vms = TEK.vkak = None
+                    signal(G_DALSHE)     # Ава договаривает
+            if POVTORY and cls.q.empty():
+                try:
+                    povtory_tik(sluh)
+                except Exception as x:
+                    print(time.strftime('%H:%M:%S'), 'дослух потерянных:', type(x).__name__, x, flush=True)
 
 
 def handle(e, sluh):
@@ -1525,7 +1727,12 @@ def handle(e, sluh):
         # речь самой фразы — без слов вызова
         rech_f = rechi_net(wav, lead) if wav and lead \
             else rech
-        w = sluh.hear(wav) if rech >= 0.25 else None
+        try:
+            sek = max(0.0, (os.path.getsize(wav) - 44) / 32000.0) if wav else 0.0
+        except OSError:
+            sek = 0.0
+        w = sluh.hear(wav, e['id'], sek) if rech >= 0.25 else None
+        sluh_oshibka[0] = getattr(sluh, 'oshibka', None)
         print(time.strftime('%H:%M:%S'), 'vosk:', t,
               '| whisper %s %.1f с:'
               % (sluh.via, time.time() - t0),
@@ -1536,6 +1743,13 @@ def handle(e, sluh):
               + (' | после ответа' if dosluh else ''), flush=True)
         metka('whisper', e['id'],
               dop='%s %.2f' % (sluh.via, time.time() - t0))
+        fraza_zapis(e, 'uslyshana', vosk=t, whisper=w, rech=rech_f, via=sluh.via, sek=sek)
+        if w is None and rech_f >= 0.8 and not chek and sluh.zhiv():
+            # 04.12: Whisper не ответил — не слать молча мусор Vosk («а как близ плюс кубик обе»)
+            poterya(e, wav, rech_f, t, dosluh, lead)
+            return
+        if w is None and t and not chek and not sluh.zhiv() and len(t.split()) > 3:
+            t = '(черновик Vosk: Whisper не работает, слова могут быть искажены) ' + t
         if w:
             syroy = w
             w = (KAPI if e.get('stop') else KAPI2).sub('', w)
@@ -1557,8 +1771,9 @@ def handle(e, sluh):
             w, t = None, ''
         if w:
             t = w.strip(' .!?…').strip()
-            if chuzhoy_razgovor(t, syroy, dosluh):
+            if chuzhoy_razgovor(t, syroy, dosluh, lead):
                 print(time.strftime('%H:%M:%S'), 'чужой разговор (не по-русски, без «плюс») — не отправляю', flush=True)
+                fraza_zapis(e, 'chuzhoy')
                 if not chek:
                     return
         elif rech_f < 0.25 and not t:
@@ -1577,7 +1792,7 @@ def handle(e, sluh):
         titr_ya(t)                      # субтитр эфира: что сказал Александр Плюсу (только если включено)
     low = t.lower().strip(' .!?,…')
     if chek:
-        chek_plus(t, VYZOV_MS[0], e['id'])
+        chek_plus(t, vyzov_ms(), e['id'])
     elif kind == 'text' and low in TIHO:
         subprocess.run(['tiho'])
     elif kind == 'text' and SLED_RE.fullmatch(low):
@@ -1604,7 +1819,7 @@ def handle(e, sluh):
         povtori()
     elif kind == 'rezhim' or kind == 'text' and low in REZHIMY:
         r = ('uho' if t == 'uho' else 'vsluh') if kind == 'rezhim' else REZHIMY[low]
-        if r == 'uho' and (dosluh or VYZOV_KAK[0] == 'dosluh'):
+        if r == 'uho' and (dosluh or vyzov_kak() == 'dosluh'):
             # 11.10, 20:40: в секунду после ответа (без «плюс плюс») бридж услышал «в ухо» в игре —
             # до конца эфира Аву слышал только Александр. «В ухо» — только после «плюс плюс».
             print(time.strftime('%H:%M:%S'), '«в ухо» без «плюс плюс» — режим не меняю', flush=True)
@@ -1892,6 +2107,38 @@ BOTY_CHATA = {'streamelements', 'streamlabs', 'nightbot', 'moobot', 'fossabot', 
 BOT_PO_IMENI = re.compile(r'(?:bot$|^bot_|_bot_)')
 BOTY_SVOI = os.environ.get('USHI_BOTY', '/root/.zriteli/boty.txt')       # zriteli bot ИМЯ
 SSYLKA = re.compile(r'(?i)https?://|www\.|(?:\w|\s)\.(?:com|ru|net|org|tv|io|gg|me|xyz|site|online|shop|ly)\b')
+# 04.12 (Александр: «не читай такие сообщения про спам вслух»; «Best viewers with streamboo .com», Kick: «add me on
+# discord»): рекламные обороты — не читать и не нести Плюсу. Свои шаблоны — /root/.chat-spam.txt (строка — регулярное
+# выражение, без учёта регистра; # — заметка). Само слово «discord» не спам: живой зритель может спросить про discord.
+SPAM_FAJL = os.environ.get('CHAT_SPAM', '/root/.chat-spam.txt')
+SPAM = re.compile(r'(?iu)\b(?:add|follow|dm|message|text)\s+me\s+(?:on|in|at|via)\s+(?:discord|insta\w*|ig|snap\w*|telegram|tg|'
+                  r'whats\s?app|tiktok)\b|\b(?:dm|message)\s+me\b|\bcheck\s+(?:out\s+)?my\s+(?:bio|profile|channel|stream|page)\b|'
+                  r'\bfollow\s*(?:4|for)\s*follow\b|\bf4f\b|\bsub\s*(?:4|for)\s*sub\b|\b(?:streamboo|dogehype|bigfollows|'
+                  r'viewerboost|twitchboost|streamcord|viewerlabs)\b|\b(?:cheap|buy)\s+(?:viewers|followers|views|subs)\b')
+SPAM_SVOI = {'mt': None, 're': None}
+
+
+def spam(t):
+    """Рекламный оборот (встроенный список и /root/.chat-spam.txt)."""
+    if SPAM.search(t or ''):
+        return True
+    try:
+        mt = os.path.getmtime(SPAM_FAJL)
+    except OSError:
+        return False
+    if SPAM_SVOI['mt'] != mt:
+        SPAM_SVOI['mt'] = mt
+        sh = []
+        for l in open(SPAM_FAJL, encoding='utf-8', errors='replace'):
+            l = l.strip()
+            if l and not l.startswith('#'):
+                try:
+                    re.compile(l)
+                    sh.append('(?:%s)' % l)
+                except re.error:
+                    sh.append(re.escape(l))
+        SPAM_SVOI['re'] = re.compile('|'.join(sh), re.I | re.U) if sh else None
+    return bool(SPAM_SVOI['re'] and SPAM_SVOI['re'].search(t or ''))
 # Мат и оскорбления — не читаем (правило Плюса: оскорбления и травлю не зачитывать никогда).
 GRUBO = re.compile(
     r'(?iu)(?:fuck|shit|bitch|cunt|nigg|whore|slut|pussy|пизд|бляд|блят|мудак|мудил|мудозв|гандон|гондон|шлюх'
@@ -2041,6 +2288,8 @@ class Peredacha:
             return 'команда или пусто'
         if SSYLKA.search(t):
             return 'ссылка'
+        if spam(t):
+            return 'спам'
         if GRUBO.search(t):
             return 'грубо'
         kto = re.sub(r'[^\w-]', '', kto or login)[:25] or login
@@ -3015,7 +3264,138 @@ def obnovleny(st):
     return True
 
 
+class Zhurnal:
+    """04.12: всё, что уши пишут, — ещё и в /root/.ushi/zhurnal/ДАТА.log, и строка начинается с даты («журнал без
+    даты: вчера и сегодня смешаны»). Хранится 14 дней."""
+    VREMYA = re.compile(r'^\d\d:\d\d:\d\d ')
+
+    def __init__(self, s):
+        self.s, self.buf, self.lock = s, '', threading.Lock()
+
+    def write(self, x):
+        with self.lock:
+            self.buf += x
+            while '\n' in self.buf:
+                line, self.buf = self.buf.split('\n', 1)
+                d = time.strftime('%Y-%m-%d')
+                if self.VREMYA.match(line):
+                    line = d + ' ' + line
+                self.s.write(line + '\n')
+                try:
+                    with open(os.path.join(ZHURNAL_DIR, d + '.log'), 'a') as f:
+                        f.write(line + '\n')
+                except OSError:
+                    pass
+        return len(x)
+
+    def flush(self):
+        self.s.flush()
+
+
+def ubrat_staroe(papka, dney):
+    for f in glob.glob(os.path.join(papka, '*')):
+        try:
+            if time.time() - os.path.getmtime(f) > dney * 86400:
+                shutil.rmtree(f) if os.path.isdir(f) else os.remove(f)
+        except OSError:
+            pass
+
+
+def frazy_dnya(den=None):
+    """Фразы дня из frazy.jsonl: номер → сведённые записи (последний статус)."""
+    den = den or time.strftime('%Y-%m-%d')
+    out = {}
+    try:
+        for l in open(FRAZY_JSONL, encoding='utf-8'):
+            try:
+                d = json.loads(l)
+            except ValueError:
+                continue
+            if d.get('den') != den:
+                continue
+            k = str(d.get('id'))
+            z = out.setdefault(k, {'id': d.get('id'), 'vremya': d.get('vremya')})
+            z.update({kk: v for kk, v in d.items() if kk not in ('vremya',)})
+    except OSError:
+        pass
+    return out
+
+
+NE_DOSHLA = {'poteryana': 'Whisper не ответил', 'ne_doslyshana': 'не дослышал', 'chuzhoy': '«чужой разговор» — не отправил',
+             'uslyshana': 'услышана, но не вписана (не Плюсу или ушла в команду)'}
+
+
+def komanda(a):
+    """ushi poteri [ДАТА] | ushi pereslushat НОМЕР | ushi angl vkl|vykl|? — для Плюса и Александра (уши не запускает)."""
+    if a[0] == 'poteri':
+        f = frazy_dnya(a[1] if len(a) > 1 else None)
+        ne = [z for z in f.values() if z.get('status') in ('poteryana', 'ne_doslyshana', 'chuzhoy')]
+        if not ne:
+            print('За день все %d фраз дошли (или ушли в команды).' % len(f) if f else 'Фраз за день нет.')
+            return 0
+        print('Не дошли %d из %d фраз:' % (len(ne), len(f)))
+        for z in ne:
+            print('%s · фраза %s · речь %s с · %s%s' % (z.get('vremya'), z.get('id'), z.get('rech', '?'),
+                  NE_DOSHLA.get(z['status'], z['status']), (' (%s)' % z['pochemu']) if z.get('pochemu') else ''))
+            if z.get('whisper'):
+                print('  Whisper: ' + z['whisper'])
+            if z.get('vosk'):
+                print('  Vosk (черновик): ' + z['vosk'])
+            if z.get('zvuk'):
+                print('  звук: %s — ushi pereslushat %s' % (z['zvuk'], z.get('id')))
+        return 0
+    if a[0] == 'pereslushat' and len(a) > 1:
+        put = a[1] if os.path.exists(a[1]) else ''
+        if not put:
+            for d in (POTERI_DIR, FRAZY):
+                g = sorted(glob.glob(os.path.join(d, '**', '*%s.wav' % a[1]), recursive=True))
+                if g:
+                    put = g[-1]
+                    break
+        if not put:
+            print('Звука фразы %s нет (хранятся: потерянные — 3 дня, остальные — 30 мин).' % a[1])
+            return 1
+        sl = Sluh()
+        for _ in range(600):
+            if sl.ready or (sl.p and sl.p.poll() is not None):
+                break
+            time.sleep(0.1)
+        sek = max(0.0, (os.path.getsize(put) - 44) / 32000.0)
+        w = sl.hear(put, 'r' + a[1], sek)
+        if sl.p:
+            sl.p.terminate()
+        print(w if w else 'Не распознал: %s' % (sl.oshibka or 'слух не ответил'))
+        return 0 if w else 1
+    if a[0] == 'angl':
+        b = a[1] if len(a) > 1 else ''
+        if b == 'vkl':
+            open(ANGL, 'w').write(time.strftime('%Y-%m-%d %H:%M'))
+            print('Режим «английский» включён: английская речь идёт Плюсу и после ответа, и без «плюс плюс». '
+                  'Выключится сам через %d мин без английского; ushi angl vykl — сразу.' % ANGL_MIN)
+        elif b == 'vykl':
+            try:
+                os.remove(ANGL)
+            except OSError:
+                pass
+            print('Режим «английский» выключен: английская речь без «плюс плюс» — не Плюсу (разговор со зрителями).')
+        else:
+            print('Режим «английский» %s.' % ('включён' if angl_vkl() else 'выключен'))
+        return 0
+    print('ushi poteri [ГГГГ-ММ-ДД] | ushi pereslushat НОМЕР | ushi angl vkl|vykl')
+    return 1
+
+
 def main():
+    os.makedirs(ZHURNAL_DIR, exist_ok=True)
+    sys.stdout = Zhurnal(sys.stdout)
+    ubrat_staroe(ZHURNAL_DIR, 14)
+    ubrat_staroe(POTERI_DIR, 3)
+    try:                                       # frazy.jsonl — не больше ~2 МБ: старая половина прочь
+        if os.path.getsize(FRAZY_JSONL) > 2 * 1024 * 1024:
+            l = open(FRAZY_JSONL, encoding='utf-8').readlines()
+            open(FRAZY_JSONL, 'w', encoding='utf-8').writelines(l[len(l) // 2:])
+    except OSError:
+        pass
     open('/tmp/ushi.pid', 'w').write(str(os.getpid()))
     sluh = Sluh()
     last = None
@@ -3117,14 +3497,17 @@ def main():
                 continue    # старый вызов из подъёма: Ава и так молчит
             if kind == 'wake':
                 vyzov = time.time()
-            handle(e, sluh)
             if kind in ('text', 'chek'):
-                signal(G_DALSHE)     # Ава договаривает
+                Raspoznavanie.dat(e, sluh)   # 04.12: распознавание — в своём потоке; «дальше» Аве — оттуда
                 vyzov = None
+            else:
+                handle(e, sluh)
         except Exception as x:   # мост выключен — ждём
             last = None if isinstance(x, OSError) else last
             time.sleep(0.4)
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        sys.exit(komanda(sys.argv[1:]))
     main()

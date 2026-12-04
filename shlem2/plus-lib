@@ -1803,6 +1803,16 @@ def vid_plus_fon(U, a):
                 return 1, ['vid fon obrez 12 0 8 0 — срезать у окна камеры 12 % слева, 0 сверху, 8 справа, 0 снизу '
                            '(до 45; работает с вырезанным фоном); vid fon obrez vykl — не срезать.'], None
             q = 'obrez=' + ','.join(x.replace(',', '.') for x in z)
+        elif b == 'blik':                                  # мост 2.8.27: блики на фоне — найти и вырезать
+            z = a[2:] or ['iskat']
+            if z in (['iskat'], ['vykl']):
+                q = 'blik=' + z[0]
+            elif len(z) == 4 and all(re.fullmatch(r'\d+(?:[.,]\d+)?', x) for x in z):
+                q = 'blik=' + ','.join(x.replace(',', '.') for x in z)
+            else:
+                return 1, ['vid fon blik — найти блики на фоне камеры (светлые пятна, окружённые фоном) и вырезать их; '
+                           'vid fon blik vykl — убрать; vid fon blik Л В Ш В — своя зона, % картинки камеры от левого и '
+                           'верхнего края, ширина, высота.'], None
         elif b not in ('zel', 'sin', 'vykl', ''):
             return 1, ['vid fon zel — вырезать зелёный фон камеры (sin — синий); vid fon zel 0.25 — смелее (0,05–0,5, '
                        'обычно 0,15); vid fon vykl — выключить; vid fon obrez Л В П Н — срезать края окна, %.'], None
@@ -1810,7 +1820,7 @@ def vid_plus_fon(U, a):
             q = ('v=' + ('net' if b == 'vykl' else b)) if b else ''
             if len(a) > 2 and re.fullmatch(r'\d*[.,]?\d+', a[2]):
                 q += '&sila=' + a[2].replace(',', '.')
-        r = zapros(U, '/efir/fon' + ('?' + q if q else ''), 5)
+        r = zapros(U, '/efir/fon' + ('?' + q if q else ''), 8 if b == 'blik' else 5)
     if r is None:
         return 1, [MOLCHIT], None
     if r[0] == 404:
@@ -1821,6 +1831,17 @@ def vid_plus_fon(U, a):
     if a[0] == 'plus':
         return 0, ['Плюс в кадре: %s (мост запомнил).' % ('на своём месте, внизу слева' if d.get('svoyo') else
                    'левый верхний угол в %s %% ширины и %s %% высоты' % (round(d.get('x', 0)), round(d.get('y', 0))))], None
+    if a[0] == 'fon' and b == 'blik':
+        if 'bliki' not in d:
+            return 1, ['Нужен мост 2.8.27 (обнови приложение): старый блики не вырезает.'], None
+        bl = d.get('bliki') or []
+        if not bl:
+            return 0, ['Бликов на фоне не нашёл — вырезать нечего (или они не окружены фоном: тогда vid fon blik Л В Ш В).'
+                       if q == 'blik=iskat' else 'Блики не вырезаю (мост запомнил).'], None
+        zony = '; '.join('слева %s %%, сверху %s %%, %s×%s %%' % (z.get('sleva'), z.get('sverhu'), z.get('shirina'), z.get('vysota'))
+                         for z in bl)
+        return 0, ['Блики на фоне вырезаю, зон %d: %s (доли картинки камеры; мост запомнил). Там уходит светлое, кроме кожи. '
+                   'Сдвинул камеру или лампу — vid fon blik заново; вернуть — vid fon blik vykl.' % (len(bl), zony)], None
     o = d.get('obrez') or [0, 0, 0, 0]
     # 2.8.16: срез краёв — и без вырезанного фона (с 2.8.13); раньше тут о нём молчали, и Плюс не знал, что срезано
     kraya = (' Края окна срезаны: слева %s %%, сверху %s %%, справа %s %%, снизу %s %%.' % tuple(o)) if any(o) else \

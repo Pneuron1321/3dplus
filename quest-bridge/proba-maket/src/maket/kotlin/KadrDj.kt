@@ -32,7 +32,8 @@ fun kadryDj(out: File) {
     }
     for ((imya, w, h) in listOf(Triple("dj-pult", 1600, 900), Triple("dj-pult-1280", 1280, 720), Triple("dj-deki", 1600, 900),
             Triple("dj-deki-spisok", 1600, 900), Triple("dj-fx", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
-            Triple("dj-studiya-zvuki", 1600, 900))) {
+            Triple("dj-studiya-zvuki", 1600, 900), Triple("dj-deki-shtorka", 1600, 900), Triple("dj-deki-shtorki", 1600, 900),
+            Triple("dj-deki-shtorki-1280", 1280, 720))) {
         val p = DjPult(nichego)
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
@@ -57,6 +58,14 @@ fun kadryDj(out: File) {
             if (imya == "dj-deki") p.znach["klyuch_a"] = 1f
             if (imya == "dj-deki") { p.znach["igra"] = 0.8f; p.znach["igra_avto"] = 1f; p.igraMuz = 0.72f }
             p.znach["kross"] = -0.35f; p.znach["temp_a"] = 0.25f; p.znach["kanal_a"] = 0.9f; p.znach["kanal_b"] = 0.7f; p.znach["uho_b"] = 1f
+            if (imya.startsWith("dj-deki-shtork")) {                          // 2.8.27: шторки микшера дек
+                p.shtorka[0] = true; p.shtorkaDolya[0] = 1f
+                p.shtorka[1] = true; p.shtorkaDolya[1] = if (imya == "dj-deki-shtorka") 0.45f else 1f
+                p.znach["gain_a"] = p.gainV(3f); p.znach["nizkie_a"] = -0.6f; p.znach["vysokie_a"] = 0.3f; p.znach["filtr_a"] = 0.35f
+                p.znach["ubrat0_a"] = 1f; p.deki[0].fxTip = DekaFx.EHO; p.znach["fx_sila_a"] = 0.65f; p.znach["fx_vkl_a"] = 1f
+                p.znach["srednie_b"] = 0.4f; p.deki[1].fxTip = DekaFx.REVERB; p.znach["fx_sila_b"] = 0.4f
+                p.navesti(p.elementy.first { it.id == "srednie_a" && it.shN == 0 }.r.cx, p.elementy.first { it.id == "srednie_a" && it.shN == 0 }.r.cy)
+            }
             if (imya == "dj-deki-spisok") {
                 p.spisokPleylisty = listOf("vice", "pixel", "tekhno", "novye")    // 2.8.24: плейлисты — папки и метки
                 val pl = listOf(listOf("vice", "tekhno"), listOf("vice"), listOf("pixel"), listOf("tekhno", "novye"), listOf("pixel", "vice"),

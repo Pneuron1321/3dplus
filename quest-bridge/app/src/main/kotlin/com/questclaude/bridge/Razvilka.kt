@@ -152,6 +152,12 @@ class Razvilka(private val w: Int, private val h: Int) {
     private var uShag = 0
     private var uFon = 0
     private var uObrez = 0
+    private val uBlik = IntArray(Bliki.MAKS)                  // 2.8.27: зоны бликов (x0, y0, x1, y1 в текстуре)
+    private val blikT = FloatArray(4)
+    private var blikFbo = 0
+    private var blikTex = 0
+    private var blikW = 0
+    private var blikH = 0
     private var released = false
 
     /** Кадров от захвата — для статуса. */
@@ -462,6 +468,7 @@ class Razvilka(private val w: Int, private val h: Int) {
             uShag = GLES20.glGetUniformLocation(shKamera.p, "uShag")
             uFon = GLES20.glGetUniformLocation(shKamera.p, "uFon")
             uObrez = GLES20.glGetUniformLocation(shKamera.p, "uObrez")
+            for (i in 0 until Bliki.MAKS) uBlik[i] = GLES20.glGetUniformLocation(shKamera.p, "uB$i")
         } catch (e: Exception) { shKamera = Sh(0, 0, 0, 0, 0, 0) }
         try {                                         // 2.8.25: свет — не собрался, переходы как раньше (рывком)
             svetProg = program(VERTEX_PLITKA, FRAGMENT_SVET)
@@ -521,10 +528,47 @@ class Razvilka(private val w: Int, private val h: Int) {
         k.updateTexImage()
         k.getTransformMatrix(kmtx)
         kameraNs = System.nanoTime()
+        Oformlenie.blikZakaz.getAndSet(null)?.let { kadrDlyaBlikov(it) }
         if (kameraNs - osnovaNs() > 50_000_000L) {
             zabrat()                                 // экран стоит — плашки забирает кадр камеры
             schet(kameraNs)
             risovat(kameraNs, tolkoSloi = true)
+        }
+    }
+
+    /**
+     * 2.8.27: кадр камеры как есть (без окна, поворота и зеркала) — маленький, 240 точек по длинной стороне — для поиска
+     * бликов на фоне (Bliki). Строки — снизу вверх; доли этого кадра — «картинка камеры», в ней и зоны.
+     */
+    private fun kadrDlyaBlikov(vzyat: (Int, Int, ByteArray) -> Unit) {
+        val dl = 240
+        val w = if (kw >= kh) dl else maxOf(16, dl * kw / maxOf(1, kh))
+        val h = if (kw >= kh) maxOf(16, dl * kh / maxOf(1, kw)) else dl
+        try {
+            if (blikFbo == 0 || blikW != w || blikH != h) {
+                if (blikFbo != 0) { GLES20.glDeleteFramebuffers(1, intArrayOf(blikFbo), 0); GLES20.glDeleteTextures(1, intArrayOf(blikTex), 0) }
+                val t = IntArray(1); GLES20.glGenTextures(1, t, 0); blikTex = t[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blikTex)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0); blikFbo = f[0]
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blikFbo)
+                GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, blikTex, 0)
+                blikW = w; blikH = h
+            }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blikFbo)
+            GLES20.glViewport(0, 0, w, h)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            kvadrat(ktex, kmtx)
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            val b = ByteArray(w * h * 4); buf.rewind(); buf.get(b)
+            vzyat(w, h, b)
+        } catch (x: Throwable) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            vzyat(0, 0, ByteArray(0))
         }
     }
 
@@ -1007,6 +1051,11 @@ class Razvilka(private val w: Int, private val h: Int) {
         GLES20.glUseProgram(shKamera.p)
         GLES20.glUniform2f(uFon, if (fon == "zel") 1f else if (fon == "sin") 2f else 0f, Oformlenie.fonPorog())
         if (z != null) GLES20.glUniform4f(uObrez, z[0], z[1], z[2], z[3]) else GLES20.glUniform4f(uObrez, 0f, 0f, 0f, 0f)
+        val bl = if (fon != "net") Oformlenie.bliki else emptyList()       // 2.8.27: зоны бликов — в координаты текстуры
+        for (i in 0 until Bliki.MAKS) {
+            val t = bl.getOrNull(i)?.let { Bliki.vTeksture(it, kmtx) }
+            if (t != null) GLES20.glUniform4f(uBlik[i], t[0], t[1], t[2], t[3]) else GLES20.glUniform4f(uBlik[i], 2f, 2f, 2f, 2f)
+        }
         val shag = umen || fon != "net"                   // 2.8.9: вырезу фона нужны соседи и без уменьшения
         kvadratKamery(kmtxPov, if (shag) 0.25f / r[2] else 0f, if (shag) 0.25f / r[3] else 0f)
         if (smes) GLES20.glDisable(GLES20.GL_BLEND)
@@ -1187,6 +1236,14 @@ class Razvilka(private val w: Int, private val h: Int) {
             varying vec2 vOkno;
             uniform vec2 uFon;      // 2.8.7: x — 0 нет, 1 зелёный, 2 синий фон прочь; y — порог «фонности» (меньше — смелее)
             uniform vec4 uObrez;    // 2.8.11: края окна прочь — доли слева, сверху, справа, снизу
+            // 2.8.27 блики на фоне (Bliki): зоны в координатах текстуры (x0, y0, x1, y1); пустая — (2, 2, 2, 2)
+            uniform vec4 uB0; uniform vec4 uB1; uniform vec4 uB2; uniform vec4 uB3; uniform vec4 uB4; uniform vec4 uB5;
+            float vZone(vec4 z) { return step(z.x, vTex.x) * step(vTex.x, z.z) * step(z.y, vTex.y) * step(vTex.y, z.w); }
+            float blik(vec3 c) {                    // светлое, серое, не кожа — как Bliki.blik
+                float mx = max(c.r, max(c.g, c.b)); float mn = min(c.r, min(c.g, c.b));
+                return smoothstep(0.45, 0.6, mx) * (1.0 - smoothstep(0.3, 0.45, (mx - mn) / max(mx, 0.01)))
+                    * (1.0 - smoothstep(0.05, 0.1, c.r - c.g));
+            }
             // 2.8.10 (Александр 16.11: «зелёный разных оттенков, неровный»): «насколько это фон» — доля от яркости
             // (тень складки и пятно света одинаково). 2.8.11 (его снимок: бирюзовое пятно ткани под холодным светом,
             // тёмная кайма по краям, зеленца на волосах): бирюза — фон, только когда красного почти нет (голубая одежда
@@ -1209,6 +1266,8 @@ class Razvilka(private val w: Int, private val h: Int) {
                         + 0.09 * (alfa(vTex + sx) + alfa(vTex - sx) + alfa(vTex + sy) + alfa(vTex - sy)
                         + alfa(vTex + sx + sy) + alfa(vTex - sx + sy) + alfa(vTex + sx - sy) + alfa(vTex - sx - sy));
                     a = smoothstep(0.4, 0.95, a);                                           // край поджат: тёмной каймы нет
+                    float z = max(max(max(vZone(uB0), vZone(uB1)), max(vZone(uB2), vZone(uB3))), max(vZone(uB4), vZone(uB5)));
+                    a *= 1.0 - z * blik(c.rgb);                                             // 2.8.27: блик фона прочь
                     if (uFon.x < 1.5) c.g = min(c.g, 0.5 * max(c.r, c.b) + 0.25 * (c.r + c.b) + 0.02);   // отсвет фона прочь
                     else c.b = min(c.b, 0.5 * max(c.r, c.g) + 0.25 * (c.r + c.g) + 0.02);
                     c = vec4(c.rgb * a, a);                                                 // с умноженной альфой

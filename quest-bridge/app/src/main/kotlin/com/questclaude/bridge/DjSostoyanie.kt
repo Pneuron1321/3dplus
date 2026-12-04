@@ -14,7 +14,8 @@ import java.util.Locale
  * после перезапуска не держит никто. Студия хранит себя сама (files/studiya/proekt.json). Обычная JVM — DjSostoyanieTest.
  */
 object DjSostoyanie {
-    class Okno(val stranica: String, val tik: Boolean)
+    /** Окно пульта как закрыли: вкладка, щелчок, открытые шторки микшера дек (2.8.27). */
+    class Okno(val stranica: String, val tik: Boolean, val shtorkaA: Boolean = false, val shtorkaB: Boolean = false)
 
     fun json(m: FonMiks, okno: Okno): String {
         val d = m.deki
@@ -25,7 +26,7 @@ object DjSostoyanie {
             "\"igra\":{\"gromkost\":${f(IgraMiks.gromkost)},\"avto\":${IgraMiks.avto},\"glubina\":${f(IgraMiks.glubina)}}," +
             "\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"dop\":[${dop(m, 0)},${dop(m, 1)}]," +
             "\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
-            "\"tik\":${okno.tik}}}"
+            "\"tik\":${okno.tik},\"shtorka_a\":${okno.shtorkaA},\"shtorka_b\":${okno.shtorkaB}}}"
     }
 
     /** Применить сохранённое к миксеру (ручки, деки без звука); ответ — окно (или null, если файла нет/битый). */
@@ -62,7 +63,8 @@ object DjSostoyanie {
         DjPult.STIK_NAOBOROT = o.bool("stik_naoborot") ?: false
         (o["dop"] as? List<*>)?.forEachIndexed { i, x -> @Suppress("UNCHECKED_CAST") (x as? Map<String, Any?>)?.let { if (i < 2) dopPrimenit(it, m, i) } }
         val ok = o.obj("okno")
-        return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true)
+        return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true,
+            ok?.bool("shtorka_a") ?: false, ok?.bool("shtorka_b") ?: false)
     }
 
     /** 2.8.26: своё деки — по кругу, метки, гейн, диапазон темпа, полосы, фильтр, эффект (без «вкл» — после перезапуска тихо). */
