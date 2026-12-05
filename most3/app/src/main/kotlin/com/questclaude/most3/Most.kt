@@ -350,7 +350,7 @@ object Most {
         return "{\"versiya\":\"$VERSIYA\",\"karta\":${k?.let { Json.str(it.ustr.productName.orEmpty()) } ?: "null"}," +
             "\"video\":${video?.status() ?: "null"},\"klip\":${klip?.status() ?: "null"},\"zvuk\":${zvuk?.status() ?: zvukOshibka?.let { "{\"idyot\":false,\"oshibka\":${Json.str(it)}}" } ?: "null"},\"zvuk_vkl\":$zvukVkl," +
             "\"usb2\":${k?.let { usb2(it) } ?: false},\"ruchnoj\":${ruchnoj != null},\"profil\":\"${profil.imya}\",\"pokaz_fps\":${Json.num(polka.pokazFps)},\"okno\":\"${polka.oknoW}x${polka.oknoH}\",\"sravnenie\":$sravnenie,\"srednyaya\":${Json.num(polka.srednyaya, 3)}," +
-            "\"avto_teni\":${Json.num(polka.avtoTeni, 3)},\"mjpeg_ms\":${Json.num(polka.mjpegMs)},\"mjpeg_propuskov\":${polka.mjpegPropuskov},\"efir\":${Json.str(Struny.sostoyanie)},\"efir_rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"efir_kadrov\":${Struny.kadrov},\"kartinka\":${nastrojkiJson()}," +
+            "\"avto_teni\":${Json.num(polka.avtoTeni, 3)},\"mjpeg_ms\":${Json.num(polka.mjpegMs)},\"mjpeg_propuskov\":${polka.mjpegPropuskov},\"efir\":${Json.str(Struny.sostoyanie)},\"efir_rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"fokus_zhurnal\":${Struny.fokus.json()},\"efir_kadrov\":${Struny.kadrov},\"kartinka\":${nastrojkiJson()}," +
             "\"oshibka_pokaza\":${oshibkaPokaza?.let { Json.str(it) } ?: "null"}," +
             "\"oshibka\":${oshibka?.let { Json.str(it) } ?: "null"}}"
     }
@@ -391,7 +391,7 @@ object Most {
 
     const val PORT = 8767
     /** = versionName в app/build.gradle.kts (сборка сверяет). */
-    const val VERSIYA = "3.3.3"
+    const val VERSIYA = "3.3.4"
 }
 
 /**

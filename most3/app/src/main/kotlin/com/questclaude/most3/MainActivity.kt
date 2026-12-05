@@ -407,6 +407,7 @@ class MainActivity : Activity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            Struny.fokus.kasanie(System.currentTimeMillis())          // 3.3.4: нажал в окне — ты в нём, игра в эфир
             shtorka.kasanie(naShtorke(ev.x, ev.y))
             if (panelVidna) zaplanirovat()
         }
@@ -418,10 +419,10 @@ class MainActivity : Activity() {
     // 3.2.3: эфир берёт игру, только пока окно Моста 3 активно (режим «fokus») — ушёл к другому окну или свернул —
     // мост 2 через секунду показывает вид шлема
     override fun onWindowFocusChanged(est: Boolean) {
-        super.onWindowFocusChanged(est); Struny.oknoAktivno = est
+        super.onWindowFocusChanged(est); Struny.fokus.fokus(est, System.currentTimeMillis())
         SvetMost3.fokus(est, System.currentTimeMillis())             // 3.3.3: вернулся в окно — свет входа
     }
-    override fun onStop() { super.onStop(); Struny.oknoAktivno = false }
+    override fun onStop() { super.onStop(); Struny.fokus.skryto(System.currentTimeMillis()) }
 
     override fun onDestroy() {
         super.onDestroy()

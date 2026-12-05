@@ -1295,8 +1295,10 @@ def most3(a):
         if r[0] == 404:
             return 1, ['Нужен Мост 3 версии 3.2.3. Пока можно `efir shlem` — эфир всегда показывает вид шлема.'], None
         d = razobrat(r[1]) or {}
+        zh = d.get('fokus_zhurnal') or []                 # Мост 3 3.3.4: что Quest сообщал про окно
         return 0, ['Мост 3: %s. Сейчас эфир %s.' % (d.get('otvet') or d.get('rezhim'),
-                   'берёт игру из Моста 3' if d.get('otdayu') else 'показывает вид шлема')], None
+                   'берёт игру из Моста 3' if d.get('otdayu') else 'показывает вид шлема')]
+                  + (['Окно Моста 3 (последнее): ' + '; '.join(zh[-6:])] if zh else []), None
     if c == 'podklyuchit':
         r = zapros(U, '/podklyuchit', 15)
         if r is None:

@@ -38,7 +38,9 @@ object Struny {
      * «vsegda» — игра всегда, как было до 3.2.3. «shlem» — никогда (и мосту 2 сказано: основа — вид шлема).
      */
     @Volatile var rezhim = "fokus"
-    @Volatile var oknoAktivno = true
+    /** 3.3.4: активно ли окно — по фокусу Android И по нажатиям в окне (OknoFokus, журнал событий). */
+    val fokus = OknoFokus()
+    val oknoAktivno: Boolean get() = fokus.aktivno
     val REZHIMY = listOf("fokus", "vsegda", "shlem")
     fun otdavat(): Boolean = otdavatIgru(rezhim, oknoAktivno)
 
