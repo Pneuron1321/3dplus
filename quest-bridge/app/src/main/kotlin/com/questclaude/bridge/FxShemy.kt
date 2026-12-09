@@ -27,7 +27,8 @@ class FxShemy(private val fayl: File?) {
         fun eq(z: DjZvuk) = "\"filtr\":${f(z.filtr)},\"nizkie\":${f(z.nizkie)},\"srednie\":${f(z.srednie)},\"vysokie\":${f(z.vysokie)}," +
             "\"kill\":[${z.kill.joinToString(",")}]"
         fun deka(x: DekaFx) = "{${eq(x.eq)},\"fx\":${x.tip},\"sila\":${f(x.sila)},\"dolya\":${f(x.dolya.toFloat())},\"vkl\":${x.vkl}}"
-        return "{\"dj\":{${eq(d)},\"eho\":${f(d.eho)},\"eho_ms\":${d.ehoMs}},\"a\":${deka(m.deki.fx[0])},\"b\":${deka(m.deki.fx[1])}}"
+        return "{\"dj\":{${eq(d)},\"eho\":${f(d.eho)},\"eho_ms\":${d.ehoMs}}," +
+            Deki.KLYUCHI.withIndex().joinToString(",") { (i, k) -> "\"$k\":${deka(m.deki.fx[i])}" } + "}"
     }
 
     /** Поставить ручки из строки [snyat]; false — строка битая (ничего не тронуто). */
@@ -45,7 +46,7 @@ class FxShemy(private val fayl: File?) {
         eq(m.dj, dj)
         m.dj.eho = (dj.num("eho") ?: 0.0).toFloat().coerceIn(0f, 1f)
         dj.num("eho_ms")?.let { m.dj.ehoMs = it.toInt().coerceIn(60, 990) }
-        for ((i, k) in listOf("a", "b").withIndex()) {
+        for ((i, k) in Deki.KLYUCHI.withIndex()) {
             val x = o.obj(k) ?: continue
             val fx = m.deki.fx[i]
             eq(fx.eq, x)

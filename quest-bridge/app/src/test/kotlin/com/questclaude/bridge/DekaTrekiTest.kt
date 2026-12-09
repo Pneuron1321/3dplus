@@ -28,7 +28,9 @@ class DekaTrekiTest {
     @Test fun bukvaDeki() {
         for (s in listOf("a", "A", "а", "1")) assertEquals(s, 0, DekaTreki.nomerDeki(s))
         for (s in listOf("b", "B", "б", "Б", "в", "бэ", "би", "2")) assertEquals(s, 1, DekaTreki.nomerDeki(s))
-        assertNull(DekaTreki.nomerDeki("c")); assertNull(DekaTreki.nomerDeki(null))
+        for (s in listOf("c", "C", "с", "си", "3")) assertEquals(s, 2, DekaTreki.nomerDeki(s))     // 2.8.29: четыре деки
+        for (s in listOf("d", "D", "д", "ди", "4")) assertEquals(s, 3, DekaTreki.nomerDeki(s))
+        assertNull(DekaTreki.nomerDeki("e")); assertNull(DekaTreki.nomerDeki(null))
     }
 
     @Test fun mestoVremenem() {

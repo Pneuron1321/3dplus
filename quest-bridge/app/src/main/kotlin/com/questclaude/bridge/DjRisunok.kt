@@ -50,7 +50,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         if (p.stranica == DjPult.FX) for (n in 0..1) {                                    // 2.8.26: чья половина — внизу карточки
             val d = p.deki[n]
             txt.textAlign = Paint.Align.LEFT; txt.textSize = 17 * m; txt.color = SERYJ
-            val t = "${if (n == 0) "A" else "B"} · ${d.nazvanie.ifEmpty { "пусто" }}" + (if (d.bpm > 0) " · ${Ritm.bpmStr(d.bpm.toDouble())} BPM" else "")
+            val t = "${p.bukva(n)} · ${d.nazvanie.ifEmpty { "пусто" }}" + (if (d.bpm > 0) " · ${Ritm.bpmStr(d.bpm.toDouble())} BPM" else "")
             c.drawText(obrezat(t, txt, 560 * m), p.x(200f + n * 792f), p.y(792f), txt)
         }
         for (e in p.elementy) if (e.shN < 0 && p.vidno(e)) element(c, p, e, m)
@@ -131,7 +131,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         zalivka.color = Vizor.ZOLOTO
         c.drawCircle(p.x(hx + 28f), p.y(248f), 26 * m, zalivka)
         zag.textAlign = Paint.Align.CENTER; zag.textSize = 26 * m; zag.color = Vizor.GRAFIT
-        c.drawText(if (n == 0) "A" else "B", p.x(hx + 28f), p.y(258f), zag)
+        c.drawText(p.bukva(n), p.x(hx + 28f), p.y(258f), zag)
         zag.textAlign = Paint.Align.LEFT; zag.textSize = 24 * m; zag.color = Vizor.ZOLOTO
         c.drawText("МИКШЕР", p.x(hx + 70f), p.y(242f), zag)
         txt.textAlign = Paint.Align.LEFT; txt.textSize = 18 * m; txt.color = SERYJ
@@ -180,13 +180,13 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             zalivka.color = if (igraet) Vizor.ZOLOTO else KNOPKA
             c.drawCircle(p.x(x), p.y(72f), 22 * m, zalivka)
             zag.textAlign = Paint.Align.CENTER; zag.textSize = 26 * m; zag.color = if (igraet) Vizor.GRAFIT else Vizor.LED
-            c.drawText(if (n == 0) "A" else "B", p.x(x), p.y(72f) + 9 * m, zag)
+            c.drawText(p.bukva(n), p.x(x), p.y(72f) + 9 * m, zag)
         }
     }
 
     private fun spektr(c: Canvas, p: DjPult, m: Float) {
         val n = SPEKTR_POLOS
-        val x0 = p.x(40f); val x1 = p.x(1568f); val niz = p.y(190f); val vys = 54 * m
+        val x0 = p.x(650f); val x1 = p.x(1360f); val niz = p.y(190f); val vys = 54 * m     // 2.8.29: справа — кнопка пары дек
         val prom = 10 * m
         val sh = (x1 - x0 - prom * (n - 1)) / n
         val k = p.spektr.size - 1
@@ -315,7 +315,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         linia.strokeWidth = 3 * m; linia.color = if (akt) Vizor.GRAFIT else Vizor.ZOLOTO
         c.drawLine(rect.left + 14 * m, yc, rect.right - 14 * m, yc, linia)
         zag.textAlign = Paint.Align.CENTER; zag.textSize = 17 * m; zag.color = if (nav || akt) Vizor.ZOLOTO else Vizor.LED
-        c.drawText(e.nadpis, cx, e.r.y + e.r.h + 30 * m, zag)
+        val nad = if (e.shN < 0 && (e.id == "kanal_a" || e.id == "kanal_b")) p.bukva(if (e.id.endsWith("b")) 1 else 0) else e.nadpis   // 2.8.29: C·D
+        c.drawText(nad, cx, e.r.y + e.r.h + 30 * m, zag)
         txt.textAlign = Paint.Align.CENTER; txt.textSize = 18 * m; txt.color = SERYJ
         c.drawText("${(v * 100).roundToInt()}%", cx, e.r.y + e.r.h + 56 * m, txt)
     }
@@ -381,6 +382,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             vkl && (e.id.startsWith("povtor_") || e.id.startsWith("petlya_") || e.id == "muz_krug" || e.id.startsWith("fx_vkl_") ||
                 e.id.startsWith("klyuch_")) -> ZOLOTO_GLUBOKO
             e.id == "eq_cel" && p.eqCel >= 0 -> TELO_AKT
+            e.id == "na_deku" -> ZOLOTO_GLUBOKO                                               // 2.8.29: запись ждёт
+            e.id == "avto_deka" && p.avtoNaDeku -> TELO_AKT
             e.id == "rezhim" && p.obhod -> Vizor.VIZOR                                         // 2.8.28: эффекты выключены
             e.id == "sh_sohr" && p.sohranyayu -> Vizor.VIZOR
             e.id.length == 3 && e.id.startsWith("sh") && p.sohranyayu -> UHO_ZALIVKA          // выбери, куда сохранить
@@ -426,6 +429,10 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
                 val t = when {
                     e.id == "tik" -> if (vkl) "ЩЕЛЧОК ВКЛ" else "ЩЕЛЧОК ВЫКЛ"
                     e.id == "rezhim" -> if (p.obhod) "ЭФФЕКТЫ ВЫКЛ" else "ЭФФЕКТЫ ВКЛ"
+                    e.id == "para" -> if (p.para == 0) "ДЕКИ C · D ›" else "‹ ДЕКИ A · B"
+                    e.id == "na_deku" -> "▶ ЗАПИСЬ НА ДЕКУ ${p.zapisZhdyot.substringBefore(' ')}"
+                    e.id == "avto_deka" -> if (p.avtoNaDeku) "АВТО НА ДЕКУ: ВКЛ" else "АВТО НА ДЕКУ: ВЫКЛ"
+                    e.id.startsWith("storona_") -> when (p.deki[if (e.id.endsWith("b")) 1 else 0].storona) { -1 -> "КРОСС A"; 1 -> "КРОСС B"; else -> "МИМО" }
                     e.id == "sh_sohr" -> if (p.sohranyayu) "КУДА? ЖМИ 1–6" else "СОХРАНИТЬ В…"
                     e.id == "golos" -> if (vkl) "ГОЛОС ПИШЕТСЯ" else "+ ГОЛОС В ЗАПИСЬ"
                     e.id.startsWith("uho_") -> e.nadpis
@@ -471,7 +478,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         zalivka.color = Vizor.ZOLOTO
         c.drawCircle(p.x(x0 + 44f), p.y(246f), 26 * m, zalivka)
         zag.textAlign = Paint.Align.CENTER; zag.textSize = 26 * m; zag.color = Vizor.GRAFIT
-        c.drawText(if (n == 0) "A" else "B", p.x(x0 + 44f), p.y(256f), zag)
+        c.drawText(p.bukva(n), p.x(x0 + 44f), p.y(256f), zag)
         txt.textAlign = Paint.Align.RIGHT; txt.textSize = 22 * m; txt.color = Vizor.LED
         val vremya = when {
             d.nazvanie.isNotEmpty() && d.oshibka == null && d.gotovo < 0.999f -> "загружаю ${(d.gotovo * 100).roundToInt()}%"
@@ -602,7 +609,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         c.drawText("ЗАКРЫТЬ", rect.centerX(), rect.centerY() + 7 * m, zag)
         txt.textAlign = Paint.Align.RIGHT; txt.textSize = 17 * m; txt.color = SERYJ
         c.drawText(if (p.spisokDlya >= DjPult.SPISOK_STUDIYA) "звук строки «${Presety.VIDY_IMENA[Presety.VIDY.getOrElse(p.spisokDlya - DjPult.SPISOK_STUDIYA) { "" }] ?: ""}»"
-            else "на деку ${if (p.spisokDlya == 0) "A" else "B"}", p.x(DjPult.SP_X1 - DjPult.ZAKRYT_W - 32f), p.y(264f), txt)
+            else "на деку ${p.bukva(p.spisokDlya)}", p.x(DjPult.SP_X1 - DjPult.ZAKRYT_W - 32f), p.y(264f), txt)
         val v = p.vidnyeTreki()
         if (v.isEmpty()) {
             txt.textAlign = Paint.Align.CENTER; txt.textSize = 22 * m; txt.color = Vizor.LED

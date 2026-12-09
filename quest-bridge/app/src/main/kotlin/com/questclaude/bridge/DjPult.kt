@@ -36,6 +36,9 @@ class DjPult(private val d: Deystviya) {
         fun muzykaPusk(igraet: Boolean) { komanda(if (igraet) "stop" else "vkl") }
         /** 2.8.28 «РЕЖИМ» и схемы: obhod (переключить), zagruzit N, sohranit N, vernut. */
         fun shema(k: String, n: Int = 0) {}
+        /** 2.8.29: готовую запись — на деку и играть; «АВТО НА ДЕКУ» вкл/выкл. */
+        fun zapisNaDeku() {}
+        fun avtoNaDeku(da: Boolean) {}
         /** Ручки звука: filtr, nizkie, srednie, vysokie (−1…1), eho (0…1), duck (0…1 — насколько тише под голосом). */
         fun ruchka(id: String, v: Float)
         /** Убрать полосу (0 низкие, 1 середина, 2 высокие). */
@@ -117,8 +120,13 @@ class DjPult(private val d: Deystviya) {
         // вкладками на МИКШЕРЕ и FX (там, где раньше был спектр; на ДЕКАХ спектр остался)
         El("rezhim", Tip.KNOPKA, "ЭФФЕКТЫ", 40f, 124f, 250f, 72f, RYAD_FX),
         *Array(SHEM) { El("sh${it + 1}", Tip.KNOPKA, "${it + 1}", 420f + it * 92f, 124f, 84f, 72f, RYAD_FX) },
-        El("sh_sohr", Tip.KNOPKA, "СОХРАНИТЬ В…", 990f, 124f, 260f, 72f, RYAD_FX),
-        El("sh_vernut", Tip.KNOPKA, "ВЕРНУТЬ СХЕМУ", 1270f, 124f, 220f, 72f, RYAD_FX),
+        El("sh_sohr", Tip.KNOPKA, "СОХРАНИТЬ В…", 990f, 124f, 200f, 72f, RYAD_FX),
+        El("sh_vernut", Tip.KNOPKA, "ВЕРНУТЬ СХЕМУ", 1200f, 124f, 170f, 72f, RYAD_FX),
+        // 2.8.29 (Александр 09.12: «всего мне надо 4 деки»): окно показывает пару — A·B или C·D; кнопка — другая пара
+        El("para", Tip.KNOPKA, "ДЕКИ C·D", 1380f, 124f, 188f, 72f, VERH_DEKI),
+        // 2.8.29 (Александр 08.12: «запись — сразу на вторую деку… автоматом; кнопкой, чтобы включить и выключить»)
+        El("na_deku", Tip.KNOPKA, "▶ ЗАПИСЬ НА ДЕКУ", 40f, 124f, 330f, 72f, DEKI),
+        El("avto_deka", Tip.KNOPKA, "АВТО НА ДЕКУ", 380f, 124f, 260f, 72f, DEKI),
         // транспорт и голос
         El("pred", Tip.KNOPKA, "⏮", 40f, 236f, 112f, 112f),
         El("pusk", Tip.KNOPKA, "⏯", 168f, 220f, 144f, 144f),
@@ -179,6 +187,7 @@ class DjPult(private val d: Deystviya) {
         for ((i, k) in listOf("gain" to "ГЕЙН", "nizkie" to "НИЗ", "srednie" to "СЕРЕДИНА", "vysokie" to "ВЕРХ", "filtr" to "ФИЛЬТР").withIndex())
             l += El("${k.first}_$s", Tip.RUCHKA, k.second, kx + i * 100f, 296f, 88f, 88f, DEKI, shN = n)
         for (i in 0..2) l += El("ubrat${i}_$s", Tip.PEREKL, "УБРАТЬ", kx + 100f + i * 100f, 428f, 88f, 72f, DEKI, shN = n)
+        l += El("storona_$s", Tip.KNOPKA, "КРОСС", kx, 428f, 88f, 72f, DEKI, shN = n)        // 2.8.29: сторона кроссфейдера
         for (i in 1..6) l += El("fx${i}_$s", Tip.KNOPKA, DekaFx.IMENA[i], kx + ((i - 1) % 3) * 166f, 520f + ((i - 1) / 3) * 82f, 156f, 72f, DEKI, shN = n)
         l += El("fx_sila_$s", Tip.RUCHKA0, "СИЛА", kx, 690f, 80f, 80f, DEKI, shN = n)
         l += El("fx_vkl_$s", Tip.PEREKL, "ЭФФЕКТ", kx + 120f, 694f, 220f, 72f, DEKI, shN = n)
@@ -308,6 +317,7 @@ class DjPult(private val d: Deystviya) {
 
     fun vidno(e: El): Boolean {
         if (!naStranice(e)) return false
+        if (e.id == "na_deku" && zapisZhdyot.isEmpty()) return false          // 2.8.29: только когда запись ждёт
         if (e.shN >= 0) return shtorkaDolya[e.shN] > 0f
         val n = podShtorkoj(e)
         return n < 0 || shtorkaDolya[n] < 1f
@@ -508,6 +518,10 @@ class DjPult(private val d: Deystviya) {
                 d.dekaDop(n, mapOf("sempl" to semplKuda.toString(), "doli" to DekaFx.dolyaStr(deki[n].fxDolya))) }
             "eq_cel" -> eqCel = when (eqCel) { -1 -> 0; 0 -> 1; else -> -1 }                      // ВСЁ → A → B
             "rezhim" -> d.shema("obhod")                                                           // 2.8.28
+            "para" -> { para = 1 - para; spisokDlya = -1 }
+            "na_deku" -> d.zapisNaDeku()                                                           // 2.8.29
+            "avto_deka" -> d.avtoNaDeku(!avtoNaDeku)                                           // 2.8.29: A·B ⇄ C·D
+            "storona_a", "storona_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "storona")
             "sh_sohr" -> sohranyayu = !sohranyayu
             "sh_vernut" -> { sohranyayu = false; d.shema("vernut") }
             "sh1", "sh2", "sh3", "sh4", "sh5", "sh6" -> {
@@ -598,6 +612,8 @@ class DjPult(private val d: Deystviya) {
         @Volatile var fxDolya = 0.5
         @Volatile var diapazon = 8
         @Volatile var tormozit = false
+        /** 2.8.29: сторона кроссфейдера: −1 — A, 1 — B, 0 — мимо. */
+        @Volatile var storona = -1
         @Volatile var vhod = false
         val obzor = FloatArray(DekaZvuk.OBZOR)
     }
@@ -610,6 +626,13 @@ class DjPult(private val d: Deystviya) {
     private var semplKuda = 0
     /** 2.8.26: чьи полосы на МИКШЕРЕ: −1 — всего микса, 0 — деки A, 1 — деки B. */
     @Volatile var eqCel = -1
+    /** 2.8.29: готовая запись ждёт кнопки — «B · plus-miks-…» (пусто — не ждёт); «АВТО НА ДЕКУ» включено. */
+    @Volatile var zapisZhdyot = ""
+    @Volatile var avtoNaDeku = false
+    /** 2.8.29: какая пара дек в окне: 0 — A·B, 1 — C·D (слоты окна 0/1 → деки para×2 + слот). */
+    @Volatile var para = 0
+    /** Буква деки в слоте [slot] окна (A/B или C/D). */
+    fun bukva(slot: Int): String = "ABCD"[(para * 2 + slot).coerceIn(0, 3)].toString()
     /** 2.8.28: что общий звук пульта (МИКШЕР) меняет сейчас — словами (DjZvuk.opisanie); пусто — ничего. */
     @Volatile var obshchij = ""
     /** 2.8.28 «РЕЖИМ»: все эффекты в обходе; схемы — загруженная (0 — нет), занятые ячейки, сдвинуты ли ручки после неё. */
@@ -913,6 +936,7 @@ class DjPult(private val d: Deystviya) {
         }
         di(padPishet); for (x in svoiPady) db(x); di(eqCel)
         for (x in deki) { db(x.igraet); df(x.gotovo, 100f); ds(x.oshibka) }                    // 2.8.28: ▶ дек вверху и на FX
+        di(para); for (x in deki) di(x.storona); ds(zapisZhdyot); db(avtoNaDeku)
         ds(obshchij); db(obhod); di(shemaAkt); for (x in shemyZanyaty) db(x); db(shemaIzmeneno); db(sohranyayu)
         if (stranica == STUDIYA) {
             val s = st

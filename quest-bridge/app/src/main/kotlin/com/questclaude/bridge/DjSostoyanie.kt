@@ -14,19 +14,24 @@ import java.util.Locale
  * после перезапуска не держит никто. Студия хранит себя сама (files/studiya/proekt.json). Обычная JVM — DjSostoyanieTest.
  */
 object DjSostoyanie {
+    /** 2.8.29 «АВТО НА ДЕКУ» (Fon берёт отсюда после загрузки и кладёт сюда при смене). */
+    @Volatile var avtoNaDeku = false
+
     /** Окно пульта как закрыли: вкладка, щелчок, открытые шторки микшера дек (2.8.27). */
-    class Okno(val stranica: String, val tik: Boolean, val shtorkaA: Boolean = false, val shtorkaB: Boolean = false)
+    class Okno(val stranica: String, val tik: Boolean, val shtorkaA: Boolean = false, val shtorkaB: Boolean = false, val para: Int = 0)
 
     fun json(m: FonMiks, okno: Okno): String {
         val d = m.deki
         fun deka(x: DekaZvuk) = "{\"id\":${x.id},\"trek\":${FrameServer.json(x.nazvanie)},\"vsego\":${x.vsego},\"poz\":${x.poz.toLong()}," +
             "\"cue\":${x.cue},\"temp\":${f(x.temp)},\"volna\":\"${volna(x.obzor)}\",\"bpm\":${f(x.bpm.toFloat())},\"dolya0\":${x.dolya0.toLong()}}"
-        return "{\"dj\":${m.dj.json()},\"deki\":{\"a\":${deka(d.a)},\"b\":${deka(d.b)},\"kross\":${f(d.kross)},\"kanal_a\":${f(d.kanalA)}," +
-            "\"kanal_b\":${f(d.kanalB)},\"uho_a\":${d.uhoA},\"uho_b\":${d.uhoB}}," +
+        val k = Deki.KLYUCHI
+        return "{\"dj\":${m.dj.json()},\"deki\":{" + (0 until Deki.N).joinToString(",") { i ->   // 2.8.29: четыре деки
+            "\"${k[i]}\":${deka(d.deka(i))},\"kanal_${k[i]}\":${f(d.kanal[i])},\"uho_${k[i]}\":${d.uho[i]},\"storona_${k[i]}\":${d.storona[i]}" } +
+            ",\"kross\":${f(d.kross)}}," +
             "\"igra\":{\"gromkost\":${f(IgraMiks.gromkost)},\"avto\":${IgraMiks.avto},\"glubina\":${f(IgraMiks.glubina)}}," +
-            "\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"stik_peremotka\":${f(DjPult.STIK_PEREMOTKA_S)},\"stik_sila\":${f(DjPult.STIK_SILA)},\"dop\":[${dop(m, 0)},${dop(m, 1)}]," +
+            "\"avto_na_deku\":$avtoNaDeku,\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"stik_peremotka\":${f(DjPult.STIK_PEREMOTKA_S)},\"stik_sila\":${f(DjPult.STIK_SILA)},\"dop\":[${(0 until Deki.N).joinToString(",") { dop(m, it) }}]," +
             "\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
-            "\"tik\":${okno.tik},\"shtorka_a\":${okno.shtorkaA},\"shtorka_b\":${okno.shtorkaB}}}"
+            "\"tik\":${okno.tik},\"shtorka_a\":${okno.shtorkaA},\"shtorka_b\":${okno.shtorkaB},\"para\":${okno.para}}}"
     }
 
     /** Применить сохранённое к миксеру (ручки, деки без звука); ответ — окно (или null, если файла нет/битый). */
@@ -41,7 +46,8 @@ object DjSostoyanie {
             m.dj.upr(q)
         }
         o.obj("deki")?.let { dk ->
-            for ((k, x) in listOf("a" to m.deki.a, "b" to m.deki.b)) {
+            for ((i, k) in Deki.KLYUCHI.withIndex()) {
+                val x = m.deki.deka(i)
                 val s = dk.obj(k) ?: continue
                 val id = s.num("id")?.toLong() ?: -1L
                 if (id < 0 || x.igraet || x.est) continue
@@ -50,10 +56,11 @@ object DjSostoyanie {
                     s.num("bpm") ?: 0.0, s.num("dolya0") ?: 0.0)                 // 2.8.24: ритм — без пересчёта
             }
             dk.num("kross")?.let { m.deki.kross = it.toFloat().coerceIn(-1f, 1f) }
-            dk.num("kanal_a")?.let { m.deki.kanalA = it.toFloat().coerceIn(0f, 1f) }
-            dk.num("kanal_b")?.let { m.deki.kanalB = it.toFloat().coerceIn(0f, 1f) }
-            dk.bool("uho_a")?.let { m.deki.uhoA = it }
-            dk.bool("uho_b")?.let { m.deki.uhoB = it }
+            for ((i, k) in Deki.KLYUCHI.withIndex()) {
+                dk.num("kanal_$k")?.let { m.deki.kanal[i] = it.toFloat().coerceIn(0f, 1f) }
+                dk.bool("uho_$k")?.let { m.deki.uho[i] = it }
+                dk.num("storona_$k")?.let { m.deki.storona[i] = it.toInt().coerceIn(-1, 1) }
+            }
         }
         o.obj("igra")?.let { g ->                                           // 2.8.24: сведение со звуком шлема
             g.num("gromkost")?.let { IgraMiks.gromkost = it.toFloat().coerceIn(0f, 1.5f) }
@@ -63,10 +70,11 @@ object DjSostoyanie {
         DjPult.STIK_NAOBOROT = o.bool("stik_naoborot") ?: false
         DjPult.STIK_PEREMOTKA_S = o.num("stik_peremotka")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.1f, 5f) ?: 0.5f   // 2.8.28
         DjPult.STIK_SILA = o.num("stik_sila")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.2f, 5f) ?: 1f
-        (o["dop"] as? List<*>)?.forEachIndexed { i, x -> @Suppress("UNCHECKED_CAST") (x as? Map<String, Any?>)?.let { if (i < 2) dopPrimenit(it, m, i) } }
+        avtoNaDeku = o.bool("avto_na_deku") ?: false                        // 2.8.29
+        (o["dop"] as? List<*>)?.forEachIndexed { i, x -> @Suppress("UNCHECKED_CAST") (x as? Map<String, Any?>)?.let { if (i < Deki.N) dopPrimenit(it, m, i) } }
         val ok = o.obj("okno")
         return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true,
-            ok?.bool("shtorka_a") ?: false, ok?.bool("shtorka_b") ?: false)
+            ok?.bool("shtorka_a") ?: false, ok?.bool("shtorka_b") ?: false, (ok?.num("para") ?: 0.0).toInt().coerceIn(0, Deki.N / 2 - 1))
     }
 
     /** 2.8.26: своё деки — по кругу, метки, гейн, диапазон темпа, полосы, фильтр, эффект (без «вкл» — после перезапуска тихо). */
@@ -83,7 +91,7 @@ object DjSostoyanie {
         o.bool("klyuch")?.let { d.klyuch = it }
         (o["metki"] as? List<*>)?.forEachIndexed { i, v -> if (i < 4) d.metki[i] = (v as? Number)?.toLong() ?: -1L }
         o.num("gain")?.let { d.gainDb = it.toFloat().coerceIn(-24f, 12f) }
-        o.num("diapazon")?.let { d.diapazon = it.toFloat().coerceIn(0.08f, 0.5f) }
+        o.num("diapazon")?.let { d.diapazon = it.toFloat().coerceIn(0.08f, 1f) }
         o.num("filtr")?.let { x.eq.filtr = it.toFloat() }; o.num("nizkie")?.let { x.eq.nizkie = it.toFloat() }
         o.num("srednie")?.let { x.eq.srednie = it.toFloat() }; o.num("vysokie")?.let { x.eq.vysokie = it.toFloat() }
         (o["kill"] as? List<*>)?.forEachIndexed { i, v -> if (i < 3) x.eq.kill[i] = v == true }

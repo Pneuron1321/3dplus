@@ -129,18 +129,15 @@ class Pleer(private val ctx: Context) {
     /** 2.8.24: пока открыта — раз в 0,5 с (полоска трека движется), список перерисовывается только при перемене. */
     private fun obnovit() {
         ui.removeCallbacks(tik)
-        narisovat(Hub.fon?.pult)
+        narisovat(Hub.fon)
         if (otkryta) ui.postDelayed(tik, 500)
     }
 
-    private fun narisovat(p: PleerPult?) {
-        if (p == null || !p.zhiv()) {
-            seychas.text = if (Hub.fon == null) "Музыка: мост ещё не запущен («ВСЁ СРАЗУ» или уши)." else
-                "Плеер не отвечает: он живёт у Плюса в Ubuntu — запусти Плюса (или скажи «включи музыку»)."
-            return
-        }
-        val j = try { JSONObject(p.sostoyanie) } catch (e: Exception) { return }
-        igraet = p.igraetVidno()                                         // 2.8.28: и только что нажатый ▶ (плеер ещё не ответил)
+    private fun narisovat(f: Fon?) {
+        if (f == null) { seychas.text = "Музыка: мост ещё не запущен («ВСЁ СРАЗУ» или уши)."; return }
+        // 2.8.29: музыка — дека A пульта (Fon.muzykaSostoyanie): ▶ здесь, на МИКШЕРЕ и на деке A — одна кнопка
+        val j = try { JSONObject(f.muzykaSostoyanie()) } catch (e: Exception) { return }
+        igraet = j.optBoolean("igraet")
         val trek = j.optString("trek")
         val avtor = j.optString("avtor")
         seychasTrek = if (igraet) trek else ""
@@ -148,10 +145,11 @@ class Pleer(private val ctx: Context) {
         seychas.text = when {
             igraet && trek.isNotEmpty() -> "▶ $trek — $avtor"
             igraet -> "▶ включаю…"
+            trek.isNotEmpty() -> "⏸ пауза: $trek — дека A"
             j.optBoolean("vkl") -> "Включена, пауза: ${j.optString("prichina").ifEmpty { "ждёт" }}"
             else -> "Музыка выключена"
         }
-        pusk.text = if (igraet) "⏹ стоп" else "▶ играть"
+        pusk.text = if (igraet) "⏸ пауза" else "▶ играть"
         if (!tyanu) gromkost.progress = j.optInt("vol", gromkost.progress)
         // 2.8.24: полоска трека и скорость
         val mp = Hub.fon?.muzPoz()
@@ -162,7 +160,7 @@ class Pleer(private val ctx: Context) {
             vremya.text = if (mp != null) "${MuzKatalog.mmss(mp.first)} / ${MuzKatalog.mmss(mp.second)}" else
                 if (igraet) "перемотка — с muzyka 02.12 (обнови скрипты)" else "—"
         }
-        skorost.text = MuzKatalog.skorostStr(MuzKatalog.skorost(p.sostoyanie))
+        skorost.text = MuzKatalog.skorostStr(j.optDouble("skorost", 1.0))
         val kat = Hub.fon?.katalog
         val akt = j.optString("aktivnyy")
         val pl = j.optJSONArray("pleylisty")
@@ -238,19 +236,13 @@ class Pleer(private val ctx: Context) {
     }
 
     /** 2.8.28: ▶/⏸ — по намерению (PleerPult.pusk): пока плеер не ответил, второе нажатие — «стоп», а не «vkl» снова. */
-    private fun muzykaPusk() {
-        val p = Hub.fon?.pult
-        if (p == null) { seychas.text = "Музыка: мост ещё не запущен."; return }
-        p.pusk()
-        obnovit()
-        ui.postDelayed({ if (otkryta) obnovit() }, 700)
-    }
+    private fun muzykaPusk() = komanda("pusk")                          // 2.8.29: ▶/⏸ деки A
 
+    /** 2.8.29: команды музыки — деке A (Fon.komandaMuzyki), сразу, без ожидания плеера в Ubuntu. */
     private fun komanda(k: String, a: String = "") {
-        val p = Hub.fon?.pult
-        if (p == null) { seychas.text = "Музыка: мост ещё не запущен."; return }
-        p.komanda(k, a)
-        ui.postDelayed({ if (otkryta) obnovit() }, 700)
+        val f = Hub.fon
+        if (f == null) { seychas.text = "Музыка: мост ещё не запущен."; return }
+        Thread { f.komandaMuzyki(k, a); ui.post { if (otkryta) obnovit() } }.start()   // список треков — запрос к MediaStore
     }
 
     private fun knopka(t: String, action: () -> Unit) = Button(ctx).apply {

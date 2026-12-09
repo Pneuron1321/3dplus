@@ -250,6 +250,16 @@ class FrameServer(
         fun pad(q: Map<String, String>, telo: ByteArray?): String = "{\"ok\":false,\"oshibka\":\"пэдов нет\"}"
         /** 2.8.24: деки для Плюса (Fon.deki). */
         fun deki(q: Map<String, String>): String = "{\"ok\":false,\"oshibka\":\"дек нет\"}"
+        /** 2.8.29 «музыка = дека A»: k=vkl|stop|pusk|sled|pred|pleylist|vse|poz|skorost|povtor|gromkost|udalit, a=…; без k — состояние. */
+        fun muzyka(q: Map<String, String>): String = "{\"ok\":false,\"oshibka\":\"музыки на деке нет\"}"
+        /** 2.8.29: «АВТО НА ДЕКУ» — запись после «стоп» сама на свободную деку. */
+        var avtoNaDeku: Boolean
+            get() = false
+            set(@Suppress("UNUSED_PARAMETER") v) {}
+        /** 2.8.29: запись ждёт кнопки «▶ НА ДЕКУ»: имя, номер MediaStore, номер деки. */
+        val zapisZhdyot: Triple<String, Long, Int>? get() = null
+        /** 2.8.29: ждущая запись — на деку и играть; ответ словами. */
+        fun zapisNaDeku(): String = "мост не запущен"
     }
 
     /** Гости эфира (Gosti; в тестах — подделка). Ответы — JSON; ключи и адрес туннеля сюда не попадают. */
@@ -268,7 +278,7 @@ class FrameServer(
         /** Громкость голоса по умолчанию (Efir.Opts.MIC; здесь — без Android). */
         const val MIC_EFIR = 3f
         /** Что умеет это приложение сверх 2.3.8 — /status «umeet» (скрипты проверяют перед новым). */
-        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\"]"
+        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\"]"
         /** Как умеет звучать голос — /say/status «rezhimy» (голос-демон: «oba» — «вслух» через приложение). */
         const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\"]"
 
@@ -507,8 +517,15 @@ class FrameServer(
                 else reply(out, 200, "application/json; charset=utf-8", when {
                     query["start"] == "1" -> z.start(query["golos"] == "1" || (query["golos"] == null && z.golos))
                     query["stop"] == "1" -> z.stop()
-                    else -> { query["golos"]?.let { z.golos = it == "1" }; z.status() }
-                }.toByteArray(Charsets.UTF_8))
+                    query["na_deku"] == "1" -> (fon()?.let { f -> z.status().dropLast(1) + ",\"soobshchenie\":${json(f.zapisNaDeku())}}" } ?: z.status())
+                    else -> {
+                        query["golos"]?.let { z.golos = it == "1" }
+                        query["igra"]?.let { z.igra = it == "1" }                   // 2.8.29: игра в записи
+                        query["avto"]?.let { v -> fon()?.avtoNaDeku = v == "1" }    // 2.8.29: «АВТО НА ДЕКУ»
+                        z.status()
+                    }
+                }.let { t -> fon()?.let { f -> t.dropLast(1) + ",\"avto_na_deku\":${f.avtoNaDeku}," +
+                    "\"zhdyot\":${f.zapisZhdyot?.let { (im, _, n) -> json("${"ABCD"[n]} · $im") } ?: "null"}}" } ?: t }.toByteArray(Charsets.UTF_8))
             }
             "/studiya", "/studiya/proekt", "/studiya/zvuki", "/studiya/pak", "/studiya/pak/fayl", "/studiya/paki", "/studiya/sobrat" -> {
                 val f = fon()                             // 2.8.22: студия — сетка, звуки, паки, «собрать»
@@ -541,6 +558,42 @@ class FrameServer(
                     c.soTimeout = 0
                     reply(out, 200, "application/json; charset=utf-8", f.pad(query, telo).toByteArray(Charsets.UTF_8))
                 }
+            }
+            "/prilozhenie/postavit", "/prilozhenie/otkryt", "/prilozhenie/spisok", "/prilozhenie/udalit" -> {   // 2.8.29: APK, приложения
+                val ctx = Hub.app
+                fun d(x: String?) = x?.let { try { java.net.URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }.orEmpty()
+                val otvet = if (ctx == null) Prilozheniya.oshibka("мост не запущен") else when (path) {
+                    "/prilozhenie/spisok" -> Prilozheniya.spisok(ctx)
+                    "/prilozhenie/otkryt" -> Prilozheniya.otkryt(ctx, d(query["paket"] ?: query["imya"]))
+                    "/prilozhenie/udalit" -> Prilozheniya.udalit(ctx, d(query["paket"] ?: query["imya"]))
+                    else -> {
+                        val imya = Prilozheniya.imyaApk(d(query["imya"]))
+                        if (imya == null) Prilozheniya.oshibka("нужно имя файла .apk (imya=…)")
+                        else if (length <= 0 || length > Prilozheniya.MAKS_BAJT) Prilozheniya.oshibka("файл пустой или больше 1,5 ГБ")
+                        else {
+                            val f = java.io.File(Prilozheniya.papka(ctx), imya)
+                            c.soTimeout = 60_000
+                            var got = 0L
+                            val ch = CharArray(65536); val b = ByteArray(65536)
+                            f.outputStream().use { o ->                 // тело — байт за символом (ISO-8859-1), кусками
+                                while (got < length) {
+                                    val k = reader.read(ch, 0, minOf(ch.size.toLong(), length - got).toInt())
+                                    if (k < 0) break
+                                    for (j in 0 until k) b[j] = ch[j].code.toByte()
+                                    o.write(b, 0, k); got += k
+                                }
+                            }
+                            if (got < length) { f.delete(); Prilozheniya.oshibka("файл пришёл не целиком ($got из $length байт)") }
+                            else Prilozheniya.postavit(ctx, f)
+                        }
+                    }
+                }
+                reply(out, 200, "application/json; charset=utf-8", otvet.toByteArray(Charsets.UTF_8))
+            }
+            "/muzyka" -> {                                // 2.8.29: музыка = дека A — Плюсу (`muzyka …`)
+                val f = fon()
+                if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
+                else reply(out, 200, "application/json; charset=utf-8", f.muzyka(query).toByteArray(Charsets.UTF_8))
             }
             "/deki" -> {                                  // 2.8.24: деки — Плюсу (поставить трек, играть, место, кроссфейдер)
                 val f = fon()

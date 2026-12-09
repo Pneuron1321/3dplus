@@ -34,7 +34,7 @@ fun kadryDj(out: File) {
             Triple("dj-deki-spisok", 1600, 900), Triple("dj-fx", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
             Triple("dj-studiya-zvuki", 1600, 900), Triple("dj-deki-shtorka", 1600, 900), Triple("dj-deki-shtorki", 1600, 900),
             Triple("dj-deki-shtorki-1280", 1280, 720), Triple("dj-deki-obshchij", 1600, 900), Triple("dj-miks-polosy-a", 1600, 900),
-            Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720))) {
+            Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720), Triple("dj-deki-shtorki-cd", 1600, 900), Triple("dj-deki-zapis", 1600, 900), Triple("dj-deki-zapis-1280", 1280, 720))) {
         val p = DjPult(nichego)
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
@@ -53,6 +53,7 @@ fun kadryDj(out: File) {
         p.shemaAkt = 2; p.shemaIzmeneno = imya != "dj-pult"
         if (imya == "dj-fx-rezhim") p.obhod = true
         if (imya == "dj-miks-sohranyayu") p.sohranyayu = true
+        if (imya == "dj-deki-shtorki-cd") { p.para = 1; p.deki[1].storona = 0 }                // 2.8.29: пара C·D, D мимо кроссфейдера
         if (imya == "dj-pult") { p.zapisIdet = true; p.zapisSek = 754; p.zapisUroven = 0.62f; p.znach["golos"] = 1f }
         p.muzDlit = 245f; p.muzPoz = 103f; p.muzSkorost = 1.25f; p.znach["skor"] = p.skorV(1.25f); p.znach["muz_krug"] = 1f                  // 2.8.24: полоска трека и скорость
         if (imya == "dj-pult") {
@@ -64,6 +65,7 @@ fun kadryDj(out: File) {
             val volna = { sid: Int -> FloatArray(DekaZvuk.OBZOR) { i -> (0.35f + 0.4f * kotlin.math.abs(kotlin.math.sin(i * 0.11f + sid)) * (0.6f + 0.4f * kotlin.math.sin(i * 0.013f))).coerceIn(0f, 1f) } }
             p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; dolya = 0.42f; cue = 0.18f; pozMs = 103_000; dlitMs = 245_000; gotovo = 1f; bpm = 128f; volna(0).copyInto(obzor) }
             p.deki[1].apply { nazvanie = "Neon Highway (Kevin MacLeod)"; igraet = false; dolya = 0.05f; cue = 0.05f; pozMs = 12_000; dlitMs = 231_000; gotovo = 0.64f; bpm = 125f; volna(2).copyInto(obzor) }
+            if (imya.startsWith("dj-deki-zapis")) { p.zapisZhdyot = "B · plus-miks-2026-12-09-0215"; p.avtoNaDeku = imya.endsWith("1280") }   // 2.8.29
             if (imya == "dj-deki") p.soobshchit("B под A: 128,0 BPM (темп +2,4 %), доли вместе")
             if (imya == "dj-deki") p.znach["klyuch_a"] = 1f
             if (imya == "dj-deki") { p.znach["igra"] = 0.8f; p.znach["igra_avto"] = 1f; p.igraMuz = 0.72f }

@@ -12,7 +12,7 @@ import java.util.Locale
  * Здесь же — полоска трека: слышимая секунда = где кончается очередь моста − очередь × скорость.
  * Обычная JVM — MuzKatalogTest. Шторка (Pleer) и пульт (DjPult) рисуют одно и то же.
  */
-class MuzKatalog(val pleylisty: List<String>, val treki: List<Trek>) {
+class MuzKatalog(val pleylisty: List<String>, val treki: List<Trek>, val aktivnyy: String = "") {
     class Trek(val imya: String, val dlitS: Double, val avtor: String, val pl: List<String>)
 
     private val poImeni = treki.associateBy { it.imya.lowercase(Locale.ROOT) }
@@ -73,7 +73,7 @@ class MuzKatalog(val pleylisty: List<String>, val treki: List<Trek>) {
                 val im = m.str("imya") ?: return@mapNotNull null
                 Trek(im, m.num("dlit") ?: 0.0, m.str("avtor").orEmpty(), (m["pl"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList())
             } ?: emptyList()
-            return MuzKatalog(pl, tr)
+            return MuzKatalog(pl, tr, o.str("aktivnyy").orEmpty())
         }
 
         /**

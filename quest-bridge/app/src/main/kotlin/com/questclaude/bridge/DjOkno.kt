@@ -68,7 +68,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     init {
         isFocusable = true
-        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f      // 2.8.23: как закрыли
+        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f; pult.para = o.para   // 2.8.23: как закрыли
             for ((n, da) in listOf(o.shtorkaA, o.shtorkaB).withIndex()) { pult.shtorka[n] = da; pult.shtorkaDolya[n] = if (da) 1f else 0f } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
@@ -81,7 +81,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             if (pult.otpustitVse()) invalidate()
             Hub.fon?.let { f ->
                 if (f.studiyaIzmenenMs > 0) f.studiyaSohranit()                     // 2.8.22: проект студии — в файл
-                f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f, pult.shtorka[0], pult.shtorka[1])
+                f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f, pult.shtorka[0], pult.shtorka[1], pult.para)
                 f.djSohranit()                                                      // 2.8.23: ручки, деки, вкладка
             }
             // 2.8.23: окно закрыто — через минуту деки, что стоят, отдадут память (поток не держим: одна отложенная проверка)
@@ -129,6 +129,8 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val d = m.dj
         val eq = if (pult.eqCel >= 0) m.deki.fx[pult.eqCel].eq else d                       // 2.8.26: ВСЁ / A / B
         pult.obshchij = d.opisanie()                                                        // 2.8.28: общий звук — словами
+        pult.zapisZhdyot = fon.zapisZhdyot?.let { (im, _, n) -> "${"ABCD"[n]} · $im" } ?: ""   // 2.8.29
+        pult.avtoNaDeku = fon.avtoNaDeku
         pult.obhod = m.obhod                                                                // 2.8.28 «РЕЖИМ» и схемы
         pult.shemaAkt = fon.shemy.aktivnaya
         for (i in 0 until DjPult.SHEM) pult.shemyZanyaty[i] = fon.shemy.zanyata(i + 1)
@@ -141,8 +143,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         pult.izMosta("shlem", m.gromShlem); pult.izMosta("efir", m.gromEfir)
         pult.izMosta("duck", 1f - m.duck)
         val dk = fon.miks.deki                                           // 2.8.21: деки
-        for (n in 0..1) {
-            val z = dk.deka(n); val v = pult.deki[n]
+        for (n in 0..1) {                                                // 2.8.29: окно — пара A·B или C·D (pult.para)
+            val dn = r(n)
+            val z = dk.deka(dn); val v = pult.deki[n]
             v.nazvanie = z.nazvanie; v.igraet = z.igraet; v.dolya = z.dolya; v.cue = z.cueDolya
             v.pozMs = z.pozMs; v.dlitMs = z.dlitMs; v.oshibka = z.oshibka
             v.gotovo = if (z.gotov) 1f else if (z.vsego > 0) z.zagruzheno.toFloat() / z.vsego else 0f
@@ -150,7 +153,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             val s = if (n == 0) "a" else "b"
             v.bpm = if (z.bpm > 0) (z.bpm * (1 + z.temp)).toFloat() else 0f
             // 2.8.26 FX: петли, метки, гейн, полосы, эффект
-            val fx = dk.fx[n]
+            val fx = dk.fx[dn]
             v.petlyaDoli = z.petlyaDoli; for (i in 0..3) v.metki[i] = z.metki[i] >= 0
             v.fxTip = fx.tip; v.fxDolya = fx.dolya; v.diapazon = (z.diapazon * 100).toInt(); v.tormozit = z.tormozit
             v.vhod = z.vhodEst; pult.izMosta("klyuch_$s", if (z.klyuch) 1f else 0f)
@@ -160,8 +163,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             pult.izMosta("nizkie_$s", fx.eq.nizkie); pult.izMosta("srednie_$s", fx.eq.srednie); pult.izMosta("vysokie_$s", fx.eq.vysokie)
             for (i in 0..2) pult.izMosta("ubrat${i}_$s", if (fx.eq.kill[i]) 1f else 0f)              // 2.8.27: шторка
             pult.izMosta("temp_$s", z.temp / z.diapazon.coerceAtLeast(0.08f))
-            pult.izMosta("kanal_$s", if (n == 0) dk.kanalA else dk.kanalB)
-            pult.izMosta("uho_$s", if ((if (n == 0) dk.uhoA else dk.uhoB)) 1f else 0f)
+            pult.izMosta("kanal_$s", dk.kanal[dn])
+            pult.izMosta("uho_$s", if (dk.uho[dn]) 1f else 0f)
+            v.storona = dk.storona[dn]
         }
         pult.izMosta("kross", dk.kross)
         pult.izMosta("igra", IgraMiks.gromkost); pult.izMosta("igra_avto", if (IgraMiks.avto) 1f else 0f)
@@ -179,10 +183,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val t = System.currentTimeMillis()
         if (!vse && t - poslSost < 500) return
         poslSost = t
-        val p = fon.pult
-        pult.plejerZhiv = p.zhiv()
-        val j = try { JSONObject(p.sostoyanie.ifEmpty { "{}" }) } catch (e: Exception) { return }
-        pult.igraet = p.igraetVidno()                                    // 2.8.28: и только что нажатый ▶ (плеер ещё не ответил)
+        pult.plejerZhiv = true                                           // 2.8.29: музыка — дека A, плеер всегда «жив»
+        val j = try { JSONObject(fon.muzykaSostoyanie()) } catch (e: Exception) { return }
+        pult.igraet = j.optBoolean("igraet")
         pult.trek = j.optString("trek"); pult.avtor = j.optString("avtor")
         pult.pleylist = j.optString("aktivnyy")
         val pl = j.optJSONArray("pleylisty")
@@ -228,7 +231,13 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     }
 
     // ---- что делает пульт ----
-    override fun komanda(k: String, a: String) { Hub.fon?.pult?.komanda(k, a) }
+    /** 2.8.29: ⏮ ⏭, плейлист, скорость, перемотка, «по кругу» музыки — деке A (Fon.komandaMuzyki). */
+    override fun komanda(k: String, a: String) {
+        val f = Hub.fon ?: return
+        val t = f.komandaMuzyki(k, a)
+        if (k in setOf("sled", "pred", "pleylist", "vse")) pult.soobshchit("Музыка: $t")
+        sverit(true); invalidate()
+    }
 
     /** 2.8.26: держат пэд — запись с микрофона; отпустили — сохранили (строка внизу — что вышло). */
     override fun padZapis(n: Int, da: Boolean) {
@@ -239,7 +248,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     override fun ruchka(id: String, v: Float) {
         if (pult.eqCel >= 0 && id in setOf("filtr", "nizkie", "srednie", "vysokie")) {       // 2.8.26: полосы деки A/B
-            dekaDop(pult.eqCel, mapOf(id to "%.2f".format(java.util.Locale.ROOT, v)), true); return
+            dekaDopDeke(pult.eqCel, mapOf(id to "%.2f".format(java.util.Locale.ROOT, v)), true); return
         }
         val m = Hub.fon?.miks ?: return
         val d = m.dj
@@ -258,7 +267,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     }
 
     override fun kill(n: Int, da: Boolean) {
-        if (pult.eqCel >= 0) { dekaDop(pult.eqCel, mapOf("ubrat" to "nsv"[n].toString(), "da" to if (da) "1" else "0"), true); return }   // 2.8.26
+        if (pult.eqCel >= 0) { dekaDopDeke(pult.eqCel, mapOf("ubrat" to "nsv"[n].toString(), "da" to if (da) "1" else "0"), true); return }   // 2.8.26
         Hub.fon?.miks?.dj?.kill?.set(n, da)
     }
 
@@ -313,6 +322,14 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     override fun golosVZapis(da: Boolean) { Hub.djZapisDai()?.golos = da }
 
     /** 2.8.28 «РЕЖИМ» и схемы эффектов — то же, что /dj (Fon.shema). */
+    /** 2.8.29: готовая запись — на деку; «АВТО НА ДЕКУ». */
+    override fun zapisNaDeku() { Hub.fon?.let { pult.soobshchit(it.zapisNaDeku()) }; sverit(true); invalidate() }
+    override fun avtoNaDeku(da: Boolean) {
+        Hub.fon?.avtoNaDeku = da
+        pult.soobshchit(if (da) "АВТО НА ДЕКУ: запись, как кончится, сама встанет на свободную деку и заиграет" else "АВТО НА ДЕКУ выключено")
+        sverit(true); invalidate()
+    }
+
     override fun shema(k: String, n: Int) {
         val f = Hub.fon ?: return
         val q = when (k) {
@@ -328,15 +345,19 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     /** 2.8.28: ▶/⏸ музыки — по намерению (PleerPult.pusk): пока плеер не ответил, второе нажатие — «стоп», а не «vkl» снова. */
     override fun muzykaPusk(igraet: Boolean) {
-        val p = Hub.fon?.pult ?: return komanda(if (igraet) "stop" else "vkl")
-        p.pusk()
+        val f = Hub.fon ?: return
+        f.komandaMuzyki("pusk")                                          // 2.8.29: ▶/⏸ музыки = ▶/⏸ деки A
         sverit(true); invalidate()
     }
 
     // ---- деки ----
-    override fun deka(n: Int, k: String, v: Float) {
+    /** 2.8.29: слот окна (0 — левая, 1 — правая дека пары) → дека моста (A·B — 0, 1; C·D — 2, 3). */
+    private fun r(slot: Int) = pult.para * 2 + slot
+
+    override fun deka(slot: Int, k: String, v: Float) {
         val f = Hub.fon ?: return
         val dk = f.miks.deki
+        val n = r(slot)
         val d = dk.deka(n)
         when (k) {
             "pusk" -> f.dekaPusk(n)                                             // 2.8.24: общее с Плюсом (/deki)
@@ -347,10 +368,11 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
                 if (s.ok) { f.budit(); if (f.muzykaIgraet()) f.pult.stop() }
             }
             "cue" -> d.cueNazhat()
-            "uho" -> if (n == 0) dk.uhoA = v > 0.5f else dk.uhoB = v > 0.5f
+            "uho" -> dk.uho[n] = v > 0.5f
+            "storona" -> dk.storona[n] = when (dk.storona[n]) { -1 -> 1; 1 -> 0; else -> -1 }    // 2.8.29: A → B → мимо
             "poz" -> d.perejti(v)
             "temp" -> d.temp = v * d.diapazon                                  // 2.8.26: диапазон 8/16/50 %
-            "kanal" -> if (n == 0) dk.kanalA = v else dk.kanalB = v
+            "kanal" -> dk.kanal[n] = v
         }
     }
 
@@ -359,7 +381,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     override fun igraAvto(da: Boolean) { IgraMiks.avto = da; Hub.fon?.djSohranit() }
 
     /** 2.8.26: вкладка FX и ролл — то же, что /deki (Fon.dekaDop); ручки — без строки внизу. */
-    override fun dekaDop(n: Int, q: Map<String, String>, tiho: Boolean) {
+    override fun dekaDop(slot: Int, q: Map<String, String>, tiho: Boolean) = dekaDopDeke(r(slot), q, tiho)
+
+    private fun dekaDopDeke(n: Int, q: Map<String, String>, tiho: Boolean) {
         val f = Hub.fon ?: return
         val t = f.dekaDop(n, q) ?: return
         if (!tiho) pult.soobshchit(t)
@@ -443,7 +467,8 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         pult.spisokDlya = n
         trekiObnovit()
         val a = context as? Activity ?: return
-        if (a.checkSelfPermission(RAZRESHENIE) != PackageManager.PERMISSION_GRANTED) a.requestPermissions(arrayOf(RAZRESHENIE), RAZRESHENIE_KOD)
+        val nado = listOf(RAZRESHENIE, DekaTreki.RAZRESHENIE_VIDEO).filter { a.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (nado.isNotEmpty()) a.requestPermissions(nado.toTypedArray(), RAZRESHENIE_KOD)      // 2.8.29: и видео шлема
     }
 
     /** Треки для дек: «Музыка/Plus-treki» (команда шлема deki sinhron) и записи пульта «Музыка/Plus». */
@@ -478,7 +503,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             f.studiyaIzmenenMs = System.currentTimeMillis()
             return
         }
-        val d = Hub.fon?.miks?.deki?.deka(n) ?: return
+        val d = Hub.fon?.miks?.deki?.deka(r(n)) ?: return
         DekaZagruzka.zagruzit(context, DekaTreki.uri(t.id), t.nazvanie, t.id, d)
     }
 

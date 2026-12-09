@@ -1234,6 +1234,114 @@ def skazat_sostoyanie():
                                                                          st.get('trek'), cfg['vol'])
 
 
+# ---------- мост 2.8.29: музыка = дека A ----------
+# Александр 08.12: «play означает play на первой деке»; 09.12 «одобряю». С таким мостом muzyka не режет треки ffmpeg и не
+# шлёт кусками — шторка «МУЗЫКА», МИКШЕР, ДЕКИ и эти команды жмут одну деку A (мгновенно, пауза — настоящая пауза).
+# Треки — «Музыка/Plus-treki» (deki sinhron); плейлисты — каталог отсюда (демон pult шлёт его мосту, как раньше).
+CHEREZ_DEKU = {'': '', 'status': '', 'vkl': 'vkl', 'on': 'vkl', 'start': 'vkl', 'stop': 'stop', 'vykl': 'stop', 'off': 'stop',
+               'pauza': 'stop', 'sleduyushchiy': 'sled', 'sled': 'sled', 'next': 'sled', 'dalshe': 'sled',
+               'predydushchiy': 'pred', 'pred': 'pred', 'prev': 'pred', 'nazad': 'pred', 'pleylist': 'pleylist',
+               'playlist': 'pleylist', 'poz': 'poz', 'skorost': 'skorost', 'tempo': 'skorost', 'skorostj': 'skorost',
+               'povtor': 'povtor', 'gromkost': 'gromkost', 'gromche': 'gromkost', 'tishe': 'gromkost', 'bystro': 'gromkost',
+               'peremotat': 'poz', 'peremotka': 'poz', 'ochered': 'ochered', 'sleduyushchim': 'ochered', 'v-ochered': 'ochered'}
+
+
+def deka_zapros(k, a=''):
+    """GET /muzyka моста; dict или None — мост молчит."""
+    q = urllib.parse.urlencode({'k': k, 'a': a}) if k else ''
+    try:
+        with urllib.request.urlopen(MOST + '/muzyka' + ('?' + q if q else ''), timeout=10) as r:
+            return json.loads(r.read().decode() or '{}')
+    except Exception:
+        return None
+
+
+def deka_kratko(d):
+    t = d.get('trek') or ''
+    if not t:
+        return 'На деке A пусто (треков на деках: %d).' % len(d.get('treki') or [])
+    pl = d.get('aktivnyy') or ''
+    return '%s «%s»%s на деке A, %s из %s, громкость %s%%%s%s.' % (
+        'Играет' if d.get('igraet') else 'Пауза:', t, (' — ' + d['avtor']) if d.get('avtor') else '',
+        mmss_s(d.get('poz_s')), mmss_s(d.get('dlit_s')), d.get('vol', '?'),
+        (', плейлист «%s»' % pl) if pl else '', ', по кругу' if d.get('povtor') else '')
+
+
+def mmss_s(x):
+    x = int(float(x or 0))
+    return '%d:%02d' % (x // 60, x % 60)
+
+
+def cherez_deku(cmd, rest):
+    k = CHEREZ_DEKU[cmd]
+    a = rest
+    if k == 'vkl' and rest:
+        f, pochemu = trek_po_slovam(rest)                          # и «posledniy» — только что записанный
+        if pochemu:
+            print(pochemu)
+            return 1
+        a = imya(f)
+    elif k == 'pleylist':
+        w = rest.split()
+        a = w[0] if w else ''
+        if a in ('-', 'vse', 'все', ''):
+            k, a = 'vse', ''
+    elif k == 'povtor':
+        a = '1' if rest.split()[:1] in (['vkl'], ['da'], ['1'], ['on']) else '0'
+    elif k == 'ochered':                                       # «поставь следующим / третьим» — заказ деке A
+        w = rest.split()
+        if not rest:
+            a = ''
+        elif rest in ('sbros', 'ochistit'):
+            a = 'sbros'
+        elif w[0] in ('ubrat', 'udalit'):
+            f, pochemu = trek_po_slovam(' '.join(w[1:]))
+            if pochemu:
+                print(pochemu)
+                return 1
+            a = 'ubrat|' + imya(f)
+        else:
+            mesto, ost = mesto_i_slova(rest)
+            f, pochemu = trek_po_slovam(ost)
+            if pochemu:
+                print(pochemu)
+                return 1
+            a = '%d|%s' % (mesto or 1, imya(f))
+    elif k == 'gromkost':
+        d0 = deka_zapros('') or {}
+        m = re.search(r'([+-]?)\s*(\d+)', rest)
+        n = int(m.group(2)) if m else 10
+        was = int(d0.get('vol') or 100)
+        nov = was + n if cmd == 'gromche' or (m and m.group(1) == '+') else was - n if cmd == 'tishe' or (m and m.group(1) == '-') else n
+        if cmd == 'gromkost' and not m:
+            print('Громкость сейчас %d. Скажи число от 0 до 100.' % was)
+            return 0
+        a = str(max(0, min(100, nov)))
+    elif cmd in ('peremotat', 'peremotka'):
+        v = re.fullmatch(r'(\d{1,2})%?', rest)
+        d0 = deka_zapros('') or {}
+        if not v or not d0.get('dlit_s'):
+            print('muzyka peremotat N — на N процентов трека (0–99); сейчас перематывать нечего.' if v else 'muzyka peremotat N — на N процентов трека (0–99).')
+            return 1
+        a = '%.1f' % (float(d0['dlit_s']) * int(v.group(1)) / 100)
+    d = deka_zapros(k, a)
+    if d is None:
+        print('Мост не отвечает — музыку (деку A) не тронул.')
+        return 1
+    soob = d.get('soobshchenie') or ''
+    if 'нет на деках' in soob and os.path.exists(DEKI_SKRIPT):     # трек только в /root/muzyka — залить на деки и снова
+        subprocess.run([sys.executable, DEKI_SKRIPT, 'sinhron'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=300, check=False)
+        time.sleep(2)
+        d = deka_zapros(k, a) or d
+        soob = d.get('soobshchenie') or ''
+    print(((soob[:1].upper() + soob[1:] + '. ') if soob else '') + deka_kratko(d))
+    return 0 if not soob.startswith(('трека', 'треков нет', 'в плейлисте', 'мост не')) else 1
+
+
+DEKI_SKRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'deki')
+
+
 def main(a):
     if a and a[0] == '--demon':
         return demon()
@@ -1241,6 +1349,8 @@ def main(a):
         return pult()
     cmd = a[0].lower() if a else ''
     rest = ' '.join(a[1:]).strip()
+    if cmd in CHEREZ_DEKU and 'muzdeka' in most_umeet():   # мост 2.8.29: музыка — дека A пульта, скрипт — её пульт
+        return cherez_deku(cmd, rest)
     if cmd in ('', 'status'):
         print(skazat_sostoyanie())
         return 0

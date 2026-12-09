@@ -25,6 +25,10 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- «Запустить Плюса»: Termux RUN_COMMAND (Termux спросит разрешение) -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- 2.8.29 (Александр 08.12: «чтобы ты мог поставить себе в мосту… открыть такие приложения»): мост открывает системный
+         установщик APK (ставит Quest — Александр жмёт «Установить») и окно удаления; список и запуск приложений -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Струны (2.6.7): Мост 3 рисует кадр игры в эфир. Только приложения с той же подписью (Мост 3). -->
     <permission android:name="com.questclaude.STRUNY" android:protectionLevel="signature" />
@@ -36,6 +40,10 @@
         <!-- KartaVhod открывает HDMI Link: без этого Android прячет его от моста (журнал 21.10: AppsFilter BLOCKED) -->
         <package android:name="com.meta.quest_hard_link" />
         <package android:name="com.questclaude.most3" />
+        <!-- 2.8.29: «открой CSVR», список приложений — видеть всё, что можно запустить (и 2D, и VR) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+        </intent>
     </queries>
 
     <application
@@ -122,5 +130,11 @@
             android:name=".Shlem$Reply"
             android:exported="false" />
 
+        <!-- 2.8.29: APK для системного установщика — только чтение, только из своей папки, по разовому разрешению -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.questclaude.bridge2.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

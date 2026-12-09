@@ -33,10 +33,46 @@ object DekaTreki {
                 }
             }
         } catch (e: Exception) { }
+        out += video(ctx)
         return out
     }
 
-    fun uri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+    /**
+     * 2.8.29 (Александр 09.12: «видео на деки — пока только звук, в микс, как остальные деки; из папок, куда сохраняются
+     * видео со шлема — и наши, и если в шлеме нажимаю записать»): клипы моста и Моста 3 («Фильмы/Plus») и записи Quest
+     * («Oculus/VideoShots»), новые сверху. Деке — только звук из файла (MediaExtractor берёт звуковую дорожку). Без
+     * разрешения «Видео» — только наши клипы (свои файлы мост видит и так).
+     */
+    fun video(ctx: Context): List<T> {
+        val out = ArrayList<T>()
+        try {
+            ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Video.Media._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Video.VideoColumns.DURATION),
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?) AND ${MediaStore.MediaColumns.IS_PENDING}=0",
+                arrayOf("$VIDEO_PLUS/%", "$VIDEO_QUEST/%"), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext() && out.size < VIDEO_MAKS) {
+                    val imya = (c.getString(1) ?: continue).substringBeforeLast('.')
+                    val dl = c.getLong(3)
+                    if (dl > DekaZvuk.MAKS_SEK * 1000L) continue                 // длиннее 12 мин — на деку не помещаю
+                    out += T(c.getLong(0) + VIDEO, imya, VIDEO_PAPKA, dl)
+                }
+            }
+        } catch (e: Exception) { }
+        return out
+    }
+
+    /** Трек деки: звук — Audio, видео (id + [VIDEO]) — Video (деке нужен только его звук). */
+    fun uri(id: Long): Uri = if (id >= VIDEO) ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id - VIDEO)
+        else ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+
+    /** 2.8.29: метка видео в номере трека (id MediaStore много меньше). */
+    const val VIDEO = 1L shl 40
+    const val VIDEO_PAPKA = "Видео шлема"
+    const val VIDEO_PLUS = "Movies/Plus"
+    const val VIDEO_QUEST = "Oculus/VideoShots"
+    const val VIDEO_MAKS = 200
+    val RAZRESHENIE_VIDEO: String get() = if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_VIDEO
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
 
     const val ZAPISI = "Записи пульта"
     /** Где треки для дек (кладёт `deki sinhron` из /root/muzyka) и разрешение их читать (файлы Termux — чужие). */
@@ -64,6 +100,8 @@ object DekaTreki {
     fun nomerDeki(s: String?): Int? = when (s?.trim()?.lowercase(Locale.ROOT)) {
         "a", "а", "1", "эй" -> 0
         "b", "б", "в", "би", "бэ", "2" -> 1
+        "c", "с", "си", "це", "3" -> 2                                       // 2.8.29: четыре деки
+        "d", "д", "ди", "дэ", "4" -> 3
         else -> null
     }
 }

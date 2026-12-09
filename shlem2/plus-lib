@@ -1558,11 +1558,15 @@ def dj_pad(U, a):
 
 def dj_zapis(U, a):
     """dj zapis — идёт ли запись; dj zapis start [golos] — начать (golos — и голос с микрофона); dj zapis stop —
-    кончить и сохранить; dj zapis golos vkl|vykl."""
+    кончить и сохранить; dj zapis golos vkl|vykl. Мост 2.8.29: игра в записи — dj zapis igra vkl|vykl (по умолчанию
+    вкл: «всё, что слышно»); dj zapis avto vkl|vykl — «АВТО НА ДЕКУ» (запись сама на свободную деку и играет);
+    dj zapis na deku — готовую запись на деку сейчас."""
     c = a[0] if a else ''
     q = {'': '', 'status': '', 'start': '?start=1' + ('&golos=1' if 'golos' in a[1:] else ''), 'stop': '?stop=1'}.get(c)
-    if c == 'golos' and len(a) > 1 and a[1] in ('vkl', 'vykl'):
-        q = '?golos=' + ('1' if a[1] == 'vkl' else '0')
+    if c in ('golos', 'igra', 'avto') and len(a) > 1 and a[1] in ('vkl', 'vykl'):
+        q = '?%s=%s' % (c, '1' if a[1] == 'vkl' else '0')
+    if c == 'na' and a[1:2] == ['deku']:
+        q = '?na_deku=1'
     if q is None:
         return 1, [dj_zapis.__doc__.replace('\n    ', ' ')], None
     r = zapros(U, '/dj/zapis' + q, 10)
@@ -1575,13 +1579,19 @@ def dj_zapis(U, a):
         return 1, ['Запись пульта: ' + str(d['oshibka'])], None
     sek = int(d.get('sek') or 0)
     vr = '%d:%02d' % (sek // 60, sek % 60) if sek < 3600 else '%d:%02d:%02d' % (sek // 3600, sek // 60 % 60, sek % 60)
+    if d.get('soobshchenie'):                                # мост 2.8.29: «на деку»
+        return 0, [d['soobshchenie'][:1].upper() + d['soobshchenie'][1:] + '.'], None
+    dop = ''
+    if 'avto_na_deku' in d:
+        dop = ' АВТО НА ДЕКУ %s%s%s.' % ('вкл' if d['avto_na_deku'] else 'выкл', '; игра в записи — ' + ('да' if d.get('igra') else 'нет'),
+                                       ('; ждёт кнопки: ' + d['zhdyot']) if d.get('zhdyot') else '')
     if d.get('idet'):
         return 0, ['Запись идёт %s%s → %s/%s. Кончить — dj zapis stop.' % (
-            vr, ' (с голосом)' if d.get('golos') else '', d.get('papka'), d.get('imya'))], None
+            vr, ' (с голосом)' if d.get('golos') else '', d.get('papka'), d.get('imya')) + dop], None
     if d.get('sohranen'):
         return 0, ['Записи нет. Последняя сохранена: %s/%s (на айфоне — значок «Клипы Плюса»). Начать — dj zapis start.' % (
-            d.get('papka'), d['sohranen'])], None
-    return 0, ['Записи нет. Начать — dj zapis start (с голосом — dj zapis start golos).'], None
+            d.get('papka'), d['sohranen']) + dop], None
+    return 0, ['Записи нет. Начать — dj zapis start (с голосом — dj zapis start golos).' + dop], None
 
 
 # ---------- snimok: кадр эфира в галерею (мост 2.8.20) ----------

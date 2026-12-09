@@ -16,33 +16,34 @@ ND (без переделок, avtory.json) на деки не кладутся:
   deki sinhron              — залить (после новых треков — снова)
   deki spisok [СЛОВА]       — треки дек (с моста)
   deki zapisi               — свежие записи (пульт, студия), новые первыми
-  deki postav a|b ТРЕК      — поставить трек на деку (не играя)
-  deki igraj a|b [ТРЕК]     — играть (с треком — поставить и сразу играть); фоновая музыка встанет на паузу
-  deki stop [a|b]           — стоп (без буквы — обе)
-  deki cue a|b              — как кнопка CUE
-  deki mesto a|b 1:35|95    — место в треке
-  deki temp a|b +2          — темп, −8…+8 %
-  deki kanal a|b 80         — громкость канала, %
-  deki uho a|b vkl|vykl     — деку только в ухо (не в эфир)
-  deki kross a|b|0|-0.5     — кроссфейдер: к A, к B, середина, число −1…1
-  deki svesti a|b           — СВЕСТИ: темп и доли деки — под другую (мост сам знает BPM трека; ±8 %)
-  deki dolya a|b 0.5        — подвинуть деку на полдоли (−0.5 — назад), если после «свести» удары вразнобой
-  deki perehod a|b [СЕК]    — плавный переход на деку (по умолчанию 8 с): сводит, играет её, мост сам ведёт
+  deki postav a|b|c|d ТРЕК      — поставить трек на деку (не играя)
+  deki igraj a|b|c|d [ТРЕК]     — играть (с треком — поставить и сразу играть); фоновая музыка встанет на паузу
+  deki stop [a|b|c|d]           — стоп (без буквы — обе)
+  deki cue a|b|c|d              — как кнопка CUE
+  deki mesto a|b|c|d 1:35|95    — место в треке
+  deki temp a|b|c|d +2          — темп, −8…+8 %
+  deki kanal a|b|c|d 80         — громкость канала, %
+  deki uho a|b|c|d vkl|vykl     — деку только в ухо (не в эфир)
+  deki storona a|b|c|d a|b|mimo — сторона кроссфейдера деки (мост 2.8.29: A и C — слева, B и D — справа; mimo — не трогает)
+  deki kross a|b|c|d|0|-0.5     — кроссфейдер: к A, к B, середина, число −1…1
+  deki svesti a|b|c|d           — СВЕСТИ: темп и доли деки — под другую (мост сам знает BPM трека; ±8 %)
+  deki dolya a|b|c|d 0.5        — подвинуть деку на полдоли (−0.5 — назад), если после «свести» удары вразнобой
+  deki perehod a|b|c|d [СЕК]    — плавный переход на деку (по умолчанию 8 с): сводит, играет её, мост сам ведёт
                               кроссфейдер, потом другую — стоп («--ostavit» — пусть играет)
   Мост 2.8.26 (вкладка FX пульта — то же):
-  deki krug a|b vkl|vykl    — «ПО КРУГУ»: трек снова с начала
-  deki petlya a|b 1/4|1|4|vykl — петля на столько долей с ближайшей доли; koroche|dlinnee — вдвое
-  deki roll a|b 1/4 [СЕК]   — повтор доли СЕК секунд (по умолчанию 1), потом трек дальше, как будто играл
-  deki metka a|b 1–4 [ster] — горячая метка: пустая — ставит здесь, есть — прыжок; ster — стереть
-  deki tormoz a|b           — остановка как у винила
-  deki gain a|b +3          — гейн деки, дБ (−24…+12)
-  deki niz|seredina|verh a|b −1…1 — полосы деки; deki ubrat a|b niz|seredina|verh vkl|vykl
-  deki filtr a|b −0.5       — фильтр деки (− срез верха, + срез низа)
-  deki fx a|b eho|flanger|reverb|gejt|krash|shum|vykl [СИЛА%] [ДОЛЯ] — эффект в такт
-  deki diapazon a|b 8|16|50 — диапазон темпа, %
-  deki klyuch a|b vkl|vykl  — KEY LOCK: темп меняется, высота нет
-  deki in a|b / deki out a|b — петля руками: начало здесь / конец здесь (петля пошла)
-  deki sempl a|b ПЭД [ДОЛЯ] — сэмпл деки (петля или доля с места) в пэд 1–7
+  deki krug a|b|c|d vkl|vykl    — «ПО КРУГУ»: трек снова с начала
+  deki petlya a|b|c|d 1/4|1|4|vykl — петля на столько долей с ближайшей доли; koroche|dlinnee — вдвое
+  deki roll a|b|c|d 1/4 [СЕК]   — повтор доли СЕК секунд (по умолчанию 1), потом трек дальше, как будто играл
+  deki metka a|b|c|d 1–4 [ster] — горячая метка: пустая — ставит здесь, есть — прыжок; ster — стереть
+  deki tormoz a|b|c|d           — остановка как у винила
+  deki gain a|b|c|d +3          — гейн деки, дБ (−24…+12)
+  deki niz|seredina|verh a|b|c|d −1…1 — полосы деки; deki ubrat a|b|c|d niz|seredina|verh vkl|vykl
+  deki filtr a|b|c|d −0.5       — фильтр деки (− срез верха, + срез низа)
+  deki fx a|b|c|d eho|flanger|reverb|gejt|krash|shum|vykl [СИЛА%] [ДОЛЯ] — эффект в такт
+  deki diapazon a|b|c|d 8|16|50 — диапазон темпа, %
+  deki klyuch a|b|c|d vkl|vykl  — KEY LOCK: темп меняется, высота нет
+  deki in a|b|c|d / deki out a|b|c|d — петля руками: начало здесь / конец здесь (петля пошла)
+  deki sempl a|b|c|d ПЭД [ДОЛЯ] — сэмпл деки (петля или доля с места) в пэд 1–7
 """
 import json
 import os
@@ -153,9 +154,10 @@ def most(**q):
 
 
 def bukva(s):
-    """a/b по слову (распознавание путает «б» и «в»); None — не дека."""
+    """a/b/c/d по слову (распознавание путает «б» и «в»); None — не дека. Мост 2.8.29 — четыре деки."""
     s = (s or '').strip().lower()
-    return {'a': 'a', 'а': 'a', '1': 'a', 'b': 'b', 'б': 'b', 'в': 'b', 'бэ': 'b', 'би': 'b', '2': 'b'}.get(s)
+    return {'a': 'a', 'а': 'a', '1': 'a', 'b': 'b', 'б': 'b', 'в': 'b', 'бэ': 'b', 'би': 'b', '2': 'b',
+            'c': 'c', 'с': 'c', 'си': 'c', 'це': 'c', '3': 'c', 'd': 'd', 'д': 'd', 'ди': 'd', 'дэ': 'd', '4': 'd'}.get(s)
 
 
 def mmss(ms):
@@ -243,7 +245,8 @@ def opis(r):
     dk = r.get('deki') or {}
     kr = float(dk.get('kross') or 0)
     kr_s = 'середина' if abs(kr) < 0.05 else ('к A' if kr <= -0.95 else ('к B' if kr >= 0.95 else '%+.2f' % kr))
-    return '%s; %s; кроссфейдер %s.' % (opis_deki('a', dk.get('a') or {}), opis_deki('b', dk.get('b') or {}), kr_s)
+    k = ['a', 'b'] + [x for x in ('c', 'd') if x in dk]                 # мост 2.8.29: C и D, если мост их знает
+    return '%s; кроссфейдер %s.' % ('; '.join(opis_deki(x, dk.get(x) or {}) for x in k), kr_s)
 
 
 def postavit(k, slova, igraj):
@@ -309,21 +312,23 @@ def upravlenie(a):
         r = most()
         return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
     if cmd == 'stop' and len(a) == 1:
-        most(deka='a', igraj='0')
-        r = most(deka='b', igraj='0')
-        return (0, 'Обе деки — стоп. ' + opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
+        k = [x for x in ('a', 'b', 'c', 'd') if x in (most().get('deki') or {})] or ['a', 'b']   # мост 2.8.29 — четыре
+        for x in k[:-1]:
+            most(deka=x, igraj='0')
+        r = most(deka=k[-1], igraj='0')
+        return (0, 'Все деки — стоп. ' + opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
     if cmd == 'kross':
         v = a[1] if len(a) > 1 else ''
-        x = {'a': '-1', 'b': '1'}.get(bukva(v) or '', v.replace(',', '.'))
+        x = {'a': '-1', 'b': '1', 'c': '-1', 'd': '1'}.get(bukva(v) or '', v.replace(',', '.'))
         try:
             float(x)
         except ValueError:
-            return 1, 'deki kross a|b|0|-0.5'
+            return 1, 'deki kross a|b|c|d|0|-0.5'
         r = most(kross=x)
         return (0, opis(r)) if r.get('ok') else (1, r.get('oshibka', '') + '.')
     k = bukva(a[1]) if len(a) > 1 else None
     if k is None:
-        return 1, 'Какая дека — a или b? (deki %s a|b …)' % cmd
+        return 1, 'Какая дека — a или b? (deki %s a|b|c|d …)' % cmd
     ost = ' '.join(x for x in a[2:] if not x.startswith('--')).strip()
     if cmd in ('postav', 'postavit', 'zagruzit'):
         if not ost:
@@ -345,6 +350,11 @@ def upravlenie(a):
         r = most(deka=k, kanal=ost.replace('%', '').strip() or '100')
     elif cmd == 'uho':
         r = most(deka=k, uho='1' if ost in ('vkl', 'da', '1', 'on') else '0')
+    elif cmd == 'storona':                                   # мост 2.8.29: сторона кроссфейдера деки
+        v = {'a': 'a', 'а': 'a', 'b': 'b', 'б': 'b', 'mimo': 'mimo', 'мимо': 'mimo', '0': 'mimo'}.get(ost.strip().lower())
+        if not v:
+            return 1, 'deki storona a|b|c|d a|b|mimo'
+        r = most(deka=k, storona=v)
     elif cmd in ('svesti', 'sync'):
         r = most(deka=k, svesti='1')
         if r.get('ok'):
@@ -436,7 +446,7 @@ def glavnaya(a):
     if a[0] in ('sinhron', 'zalit'):
         return sinhron()
     if a[0] in ('spisok', 'treki', 'zapisi', 'svezhie', 'status', 'stop', 'kross', 'postav', 'postavit', 'zagruzit', 'igraj',
-                'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'kanal', 'gromkost', 'uho', 'perehod', 'svesti',
+                'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'kanal', 'gromkost', 'uho', 'storona', 'perehod', 'svesti',
                 'sync', 'dolya', 'krug', 'povtor', 'petlya', 'roll', 'metka', 'tormoz', 'gain', 'niz', 'seredina', 'verh', 'filtr',
                 'ubrat', 'fx', 'diapazon', 'klyuch', 'key', 'in', 'out', 'sempl'):
         return upravlenie(a)

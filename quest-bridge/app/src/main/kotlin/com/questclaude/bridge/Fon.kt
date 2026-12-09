@@ -47,15 +47,180 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         return "{\"ok\":true,\"trekov\":${k.treki.size},\"pleylistov\":${k.pleylisty.size}}"
     }
 
-    /** 2.8.24: полоска трека фоновой музыки — (секунда, длина, скорость); null — не играет. */
+    /** 2.8.24: полоска трека фоновой музыки — (секунда, длина, скорость); null — не играет. 2.8.29: музыка — дека A. */
     fun muzPoz(): Triple<Double, Double, Double>? {
-        val s = pult.sostoyanie
-        if (s !== muzSost) { muzSost = s; muzRazobr = MuzKatalog.razobratPoz(s); muzSk = MuzKatalog.skorost(s) }   // разбор — раз на состояние
-        val (konec, dlit, sk) = muzRazobr ?: return null
-        return Triple((konec - miks.ochered.toDouble() / Vstavka.RATE * sk).coerceIn(0.0, dlit), dlit, sk)
+        val a = miks.deki.a
+        muzSk = 1.0 + a.temp
+        if (a.nazvanie.isEmpty() || a.dlitMs <= 0) return null
+        return Triple(a.pozMs / 1000.0, a.dlitMs / 1000.0, muzSk)
     }
-    @Volatile private var muzSost: String? = null
-    @Volatile private var muzRazobr: Triple<Double, Double, Double>? = null
+
+    // ---- 2.8.29 «Музыка = дека A» (MuzDeka): шторка «МУЗЫКА», МИКШЕР, ДЕКИ и Плюс — одна дека ----
+    /** Плейлист музыки ("" — все треки дек); с каталога muzyka, пока не выбрали свой. */
+    @Volatile var muzPleylist: String? = null
+    /** Музыка ведёт деку A: доиграл трек — следующий по очереди сам. */
+    @Volatile var muzVkl = false
+    @Volatile private var muzTreki: List<DekaTreki.T> = emptyList()
+    @Volatile private var muzTrekiMs = 0L
+    @Volatile private var muzKonec = 0
+
+    private fun pleylistMuzyki(): String = muzPleylist ?: katalog?.aktivnyy.orEmpty()
+
+    /** Треки дек для музыки — «Треки Плюса» (кладёт `deki sinhron`), список не чаще раза в 15 с. */
+    private fun trekiMuzyki(svezhie: Boolean = false): List<DekaTreki.T> {
+        val t = System.currentTimeMillis()
+        if (svezhie || t - muzTrekiMs > 15_000 || muzTreki.isEmpty()) {
+            Hub.app?.let { c -> DekaTreki.spisok(c)?.filter { it.papka == DjPult.PAPKA_TREKOV }?.let { muzTreki = it; muzTrekiMs = t } }
+        }
+        return muzTreki
+    }
+
+    fun ocheredMuzyki(): List<String> = MuzDeka.ochered(katalog, pleylistMuzyki(), trekiMuzyki().map { it.imya })
+
+    /** Трек [imya] — на деку A и играть; музыка ведёт деку. Ответ — что вышло. */
+    private fun igratMuzyku(imya: String): String {
+        val ctx = Hub.app ?: return "мост не запущен"
+        val sp = trekiMuzyki(svezhie = true)
+        val t = sp.firstOrNull { DekaTreki.norm(it.imya) == DekaTreki.norm(imya) } ?: DekaTreki.nayti(sp, imya) { it.imya }.firstOrNull()
+            ?: return "трека «$imya» нет на деках (Плюс: deki sinhron)"
+        val a = miks.deki.a
+        DekaZagruzka.zagruzit(ctx, DekaTreki.uri(t.id), t.imya, t.id, a, igrat = true)
+        muzVkl = true
+        val av = katalog?.trek(t.imya)?.avtor.orEmpty()
+        plashkaTekst = (if (av.isNotEmpty()) "${t.imya} — $av" else t.imya).take(140)
+        if (pult.igraetPleer()) pult.stop()                           // старый плеер muzyka — молчать
+        budit()
+        djSohranit()
+        return "играет «${t.imya}» (дека A)"
+    }
+
+    /**
+     * Команда музыки — шторка «МУЗЫКА», ⏮ ⏯ ⏭ МИКШЕРА, /muzyka для Плюса: vkl [ТРЕК], stop, pusk (переключить), sled, pred,
+     * pleylist ИМЯ, vse, poz СЕК|+N|−N, skorost +|−|1|1.2, povtor 1|0, gromkost 0–100, udalit ТРЕК (файл в Ubuntu — плееру
+     * muzyka). Ответ — словами.
+     */
+    fun komandaMuzyki(k: String, arg: String = ""): String {
+        val a = miks.deki.a
+        val x = arg.trim()
+        return when (k) {
+            "vkl" -> when {
+                x.isNotEmpty() -> igratMuzyku(x)
+                a.nazvanie.isNotEmpty() -> { muzVkl = true; dekaPusk(0, true); "музыка играет (дека A)" }
+                else -> MuzDeka.sleduyushchiy(ocheredMuzyki(), "")?.let { igratMuzyku(it) } ?: "треков нет (Плюс: deki sinhron)"
+            }
+            "pusk" -> if (a.nazvanie.isEmpty()) komandaMuzyki("vkl") else { muzVkl = true; dekaPusk(0); if (a.igraet || a.gruzitsya.get() > 0) "играет" else "пауза" }
+            "stop" -> { dekaPusk(0, false); "пауза" }
+            "sled" -> (synchronized(muzZakaz) { muzZakaz.removeFirstOrNull() } ?: MuzDeka.sleduyushchiy(ocheredMuzyki(), a.nazvanie))
+                ?.let { igratMuzyku(it) } ?: "треков нет"
+            "ochered" -> ochered(x)
+            "pred" -> if (a.pozMs > 3000) { a.sdvinut(-a.poz); "трек сначала" }
+                else MuzDeka.predydushchiy(ocheredMuzyki(), a.nazvanie)?.let { igratMuzyku(it) } ?: "треков нет"
+            "pleylist", "vse" -> {
+                muzPleylist = if (k == "vse") "" else x
+                MuzDeka.sleduyushchiy(ocheredMuzyki(), "")?.let { igratMuzyku(it) } ?: "в плейлисте «$x» нет треков на деках"
+            }
+            "poz" -> {
+                val s = if (x.startsWith("+") || x.startsWith("-")) x.toDoubleOrNull()?.let { a.pozMs / 1000.0 + it } else MuzKatalog.sekundy(x)
+                if (s == null || a.vsego <= 0) "перемотать нечего"
+                else { if (a.igraet) a.sdvinut(s * DekaZvuk.RATE - a.poz) else a.perejti((s * DekaZvuk.RATE / a.vsego).toFloat()); "с ${MuzKatalog.mmss(s)}" }
+            }
+            "skorost" -> MuzDeka.skorost(1.0 + a.temp, x)?.let { sk -> a.diapazon = 1f; a.temp = (sk - 1).toFloat(); "скорость ${MuzKatalog.skorostStr(sk)}" } ?: "скорость: + | − | 1 | 0.5–2"
+            "povtor" -> { a.povtor = x == "1"; if (a.povtor) "по кругу" else "не по кругу" }
+            "gromkost" -> x.toFloatOrNull()?.let { miks.deki.kanal[0] = (it / 100f).coerceIn(0f, 1f); "громкость ${Math.round(miks.deki.kanal[0] * 100)} %" } ?: "громкость 0–100"
+            "udalit" -> { pult.komanda("udalit", x); "удаляю «$x» (плеер muzyka)" }
+            else -> "не знаю «$k»"
+        }.also { djSohranit() }
+    }
+
+    /** 2.8.29: /muzyka?k=…&a=… — Плюсу (скрипт muzyka с этим мостом не режет треки, а жмёт деку A). */
+    override fun muzyka(q: Map<String, String>): String {
+        fun d(s: String?) = s?.let { try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }.orEmpty()
+        val k = d(q["k"])
+        val t = if (k.isEmpty()) null else komandaMuzyki(k, d(q["a"]))
+        val s = muzykaSostoyanie()
+        return s.dropLast(1) + (t?.let { ",\"soobshchenie\":${FrameServer.json(it)}" } ?: "") + ",\"ok\":true}"
+    }
+
+    // ---- 2.8.29 запись → «на деку» (Александр 08.12: «чтобы удобно было открывать в пульте, на вторую деку предлагала
+    // запустить всегда… автоматом» и «добавь как кнопку, чтобы сама вставала, чтобы мог и включить, выключить») ----
+    /** «АВТО НА ДЕКУ»: запись кончилась — сама встаёт на свободную деку и играет. Помнится (DjSostoyanie). */
+    override var avtoNaDeku: Boolean
+        get() = DjSostoyanie.avtoNaDeku
+        set(v) { DjSostoyanie.avtoNaDeku = v; djSohranit() }
+    /** Готовая запись ждёт кнопки «▶ НА ДЕКУ X»: имя, номер MediaStore, номер деки. null — не ждёт. */
+    @Volatile override var zapisZhdyot: Triple<String, Long, Int>? = null
+
+    /** Свободная дека для записи: B, если стоит; иначе A, C, D — первая, что не играет; все играют — B. */
+    fun svobodnayaDeka(): Int = listOf(1, 0, 2, 3).firstOrNull { !miks.deki.deka(it).igraet } ?: 1
+
+    /** Запись сохранена (DjZapis): «АВТО НА ДЕКУ» — сразу на свободную деку и играть, иначе — предложить кнопкой. */
+    fun zapisGotova(imya: String, id: Long) {
+        val n = svobodnayaDeka()
+        zapisZhdyot = Triple(imya, id, n)
+        if (avtoNaDeku) zapisNaDeku()
+    }
+
+    /** «▶ НА ДЕКУ»: ждущая запись — на деку и играть. Ответ — словами. */
+    override fun zapisNaDeku(): String {
+        val (imya, id, n0) = zapisZhdyot ?: return "новой записи нет"
+        val ctx = Hub.app ?: return "мост не запущен"
+        val n = if (miks.deki.deka(n0).igraet) svobodnayaDeka() else n0
+        val d = miks.deki.deka(n)
+        DekaZagruzka.zagruzit(ctx, DekaTreki.uri(id), imya, id, d, igrat = true)
+        zapisZhdyot = null
+        if (muzykaIgraet()) pult.stop()
+        budit(); djSohranit()
+        return "запись «$imya» — на деке ${d.imya}, играет"
+    }
+
+    /** 2.8.29: заказ «следующим / третьим» — играет раньше очереди плейлиста. */
+    private val muzZakaz = ArrayList<String>()
+
+    /** ochered: «» — что дальше; «N|ИМЯ» — поставить N-м (1 — следующим); «sbros»; «ubrat|ИМЯ». */
+    private fun ochered(x: String): String = synchronized(muzZakaz) {
+        when {
+            x.isEmpty() -> "дальше: " + (muzZakaz + MuzDeka.ochered(katalog, pleylistMuzyki(), trekiMuzyki().map { it.imya }).let {
+                val tek = miks.deki.a.nazvanie; val o = ArrayList<String>(); var t = tek
+                repeat(minOf(5, it.size)) { _ -> MuzDeka.sleduyushchiy(it, t)?.let { s -> o += s; t = s } }; o
+            }).take(8).mapIndexed { i, s -> "${i + 1}) $s" }.joinToString(", ")
+            x == "sbros" -> { val n = muzZakaz.size; muzZakaz.clear(); "заказ сброшен (было $n)" }
+            x.startsWith("ubrat|") -> { val im = x.substringAfter('|'); if (muzZakaz.removeAll { DekaTreki.norm(it) == DekaTreki.norm(im) }) "убрала «$im» из заказа" else "«$im» в заказе не было" }
+            '|' in x -> {
+                val n = x.substringBefore('|').toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val im = x.substringAfter('|').trim()
+                val t = trekiMuzyki(svezhie = true).firstOrNull { DekaTreki.norm(it.imya) == DekaTreki.norm(im) }?.imya
+                    ?: DekaTreki.nayti(trekiMuzyki(), im) { it.imya }.firstOrNull()?.imya
+                    ?: return@synchronized "трека «$im» нет на деках (Плюс: deki sinhron)"
+                muzZakaz.removeAll { it == t }
+                muzZakaz.add(minOf(n - 1, muzZakaz.size), t)
+                val m = muzZakaz.indexOf(t) + 1
+                "«$t» — ${if (m == 1) "следующим" else "$m-м"}"
+            }
+            else -> "очередь: N|ТРЕК, sbros, ubrat|ТРЕК"
+        }
+    }
+
+    /** Состояние музыки (как присылал плеер muzyka) — шторке, пульту и Плюсу; источник — дека A. */
+    fun muzykaSostoyanie(): String {
+        val a = miks.deki.a
+        val kat = katalog
+        val av = kat?.trek(a.nazvanie)?.avtor.orEmpty()
+        val o = ocheredMuzyki().take(300)
+        return "{\"deka\":true,\"zhiv\":true,\"igraet\":${a.igraet || (a.gruzitsya.get() > 0 && muzVkl)},\"vkl\":${a.nazvanie.isNotEmpty()}," +
+            "\"trek\":${FrameServer.json(a.nazvanie)},\"avtor\":${FrameServer.json(av)},\"vol\":${Math.round(miks.deki.kanal[0] * 100)},\"prichina\":\"\"," +
+            "\"pleylisty\":${(kat?.pleylisty ?: emptyList()).joinToString(",", "[", "]") { FrameServer.json(it) }},\"aktivnyy\":${FrameServer.json(pleylistMuzyki())}," +
+            "\"treki\":${o.joinToString(",", "[", "]") { FrameServer.json(it) }},\"poz_s\":${okr(a.pozMs / 1000.0)},\"dlit_s\":${okr(a.dlitMs / 1000.0)}," +
+            "\"skorost\":${okr(1.0 + a.temp)},\"povtor\":${a.povtor},\"muz_vkl\":$muzVkl," +
+            "\"zakaz\":${synchronized(muzZakaz) { muzZakaz.joinToString(",", "[", "]") { FrameServer.json(it) } }}}"
+    }
+
+    /** Звук: дека A доиграла трек — следующий (музыка ведёт деку; «по кругу» дека крутит сама). */
+    private fun muzKonecProverit() {
+        val k = miks.deki.a.konchilsya
+        if (k == muzKonec) return
+        muzKonec = k
+        if (muzVkl) thread(name = "muz-sled", isDaemon = true) { komandaMuzyki("sled") }
+    }
     /** 2.8.26: свои пэды (микрофон, сэмпл деки, файл). */
     val svoiPady = SvoiPady(File(nastroyki.parentFile ?: dir, "pady"))
 
@@ -75,7 +240,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             q["zapis"] == "0" -> svoiPady.konchit(Hub.micTapy)?.let { (k, s) -> "пэд ${k + 1}: записан, ${"%.1f".format(Locale.ROOT, s)} с" } ?: "записи нет (тихо)"
             q["sbros"] == "1" -> if (svoiPady.sbros(n)) "пэд ${n + 1}: снова как был" else "пэд ${n + 1}: и так свой не стоял"
             q["deka"] != null -> {
-                val d = DekaTreki.nomerDeki(q["deka"]) ?: return "{\"ok\":false,\"oshibka\":\"дека — a или b\"}"
+                val d = DekaTreki.nomerDeki(q["deka"]) ?: return "{\"ok\":false,\"oshibka\":\"дека — a, b, c или d\"}"
                 val dk = miks.deki.deka(d)
                 val z = dk.sempl(q["doli"]?.replace(',', '.')?.toDoubleOrNull() ?: 1.0)
                 if (z == null) "на деке ${dk.imya} нечего взять" else svoiPady.postavit(n, z)?.let { "пэд ${n + 1}: сэмпл деки ${dk.imya}, ${"%.1f".format(Locale.ROOT, it)} с" } ?: "сэмпл пустой"
@@ -87,7 +252,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     }
 
     /** 2.8.26: фоновая музыка «по кругу» (тот же трек снова) — из состояния плеера. */
-    val muzPovtor: Boolean get() = pult.sostoyanie.contains("\"povtor\":true")
+    val muzPovtor: Boolean get() = miks.deki.a.povtor                      // 2.8.29: музыка — дека A
 
     /** Скорость фоновой музыки (и когда стоит). */
     @Volatile var muzSk = 1.0
@@ -282,8 +447,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
 
     /**
      * 2.8.24: деки — Плюсу (Александр 02.12: «ты поставь, не я — на деку Б»). Без параметров — что на деках;
-     * spisok=[слова] — треки дек; deka=a|b с trek=ИМЯ[&igraj=1] — поставить (поиск по имени: точно → начало → все слова),
-     * igraj=1|0, cue=1 (как кнопка CUE), sek=95|1:35 (место), temp=−8…8 (%), kanal=0…100, uho=1|0; kross=a|b|0|−1…1.
+     * spisok=[слова] — треки дек; deka=a|b|c|d с trek=ИМЯ[&igraj=1] — поставить (поиск по имени: точно → начало → все слова),
+     * igraj=1|0, cue=1 (как кнопка CUE), sek=95|1:35 (место), temp=−8…8 (%), kanal=0…100, uho=1|0, storona=a|b|mimo (2.8.29); kross=a|b|c|d|0|−1…1.
      * Окно пульта рисует то же (читает деки сами), состояние сохраняется (djSohranit).
      */
     override fun deki(q: Map<String, String>): String {
@@ -301,7 +466,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         }
         var izm = false
         var dop = ""
-        val nomer = q["deka"]?.let { DekaTreki.nomerDeki(d(it)) ?: return "{\"ok\":false,\"oshibka\":\"дека — a или b\"}" }
+        val nomer = q["deka"]?.let { DekaTreki.nomerDeki(d(it)) ?: return "{\"ok\":false,\"oshibka\":\"дека — a, b, c или d\"}" }
         if (nomer != null) {
             val dd = dk.deka(nomer)
             val slova = d(q["trek"]).orEmpty()
@@ -327,9 +492,13 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             q["temp"]?.toFloatOrNull()?.let { dd.temp = (it / 100f).coerceIn(-0.08f, 0.08f); izm = true }
             q["kanal"]?.toFloatOrNull()?.let { v ->
                 val x = (if (v > 1f) v / 100f else v).coerceIn(0f, 1f)
-                if (nomer == 0) dk.kanalA = x else dk.kanalB = x; izm = true
+                dk.kanal[nomer] = x; izm = true
             }
-            q["uho"]?.let { v -> if (nomer == 0) dk.uhoA = v == "1" else dk.uhoB = v == "1"; izm = true }
+            q["uho"]?.let { v -> dk.uho[nomer] = v == "1"; izm = true }
+            q["storona"]?.let { v ->                                         // 2.8.29: сторона кроссфейдера a|b|mimo
+                when (v.lowercase(Locale.ROOT)) { "a", "а" -> dk.storona[nomer] = -1; "b", "б" -> dk.storona[nomer] = 1; "mimo", "0" -> dk.storona[nomer] = 0 }
+                izm = true
+            }
             dekaDop(nomer, q)?.let { t -> dop += ",\"soobshchenie\":${FrameServer.json(t)}"; izm = true }   // 2.8.26
             q["dolya"]?.replace(',', '.')?.toDoubleOrNull()?.let { x ->          // 2.8.24: подвинуть на долю (±0,5 — полдоли)
                 if (dd.period > 0) { dd.sdvinut(x.coerceIn(-4.0, 4.0) * dd.period); izm = true }
@@ -341,14 +510,14 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             }
         }
         d(q["perehod"])?.let { v ->                                         // 2.8.24 «ПЕРЕХОД»: сам кроссфейдер, сведя доли
-            val n = DekaTreki.nomerDeki(v) ?: return "{\"ok\":false,\"oshibka\":\"переход — на a или b\"}"
+            val n = DekaTreki.nomerDeki(v) ?: return "{\"ok\":false,\"oshibka\":\"переход — на a, b, c или d\"}"
             val s = dk.perehod(n, q["sek"]?.toFloatOrNull() ?: 8f, q["ostavit"] == "1")
             dop += ",\"perehod\":{\"ok\":${s.ok},\"tekst\":${FrameServer.json(s.tekst)}}"
             if (s.ok && muzykaIgraet()) pult.stop()
             izm = true
         }
         d(q["kross"])?.let { v ->
-            val x = DekaTreki.nomerDeki(v)?.let { if (it == 0) -1f else 1f } ?: if (v == "0") 0f else v.toFloatOrNull()
+            val x = DekaTreki.nomerDeki(v)?.let { dk.storona[it].toFloat() } ?: if (v == "0") 0f else v.toFloatOrNull()
             if (x != null) { dk.krossRukoj(x); izm = true }
         }
         if (izm) {
@@ -474,6 +643,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 val mic = miks.micGovorit(now)
                 val vEfir = nash && rezhim != "uho"
                 val got = miks.vzyat(FonMiks.BLOK, shlem, if (vEfir) efir else null, g != null || mic, (g != null && g != "uho") || mic)
+                muzKonecProverit()                                     // 2.8.29: дека A доиграла — следующий трек
                 if (got > 0) { zvuchalaMs = now; tishina = 0 }
                 else {
                     tishina += FonMiks.BLOK * 1000L / Vstavka.RATE

@@ -28,6 +28,13 @@ class DjZapis(private val ctx: Context) {
     private val muzykaL = Lenta(RATE * 2, RATE * 15 / 100)
     private val padyL = Lenta(RATE * 20, 0)
     private val golosL = Lenta(RATE * 2, RATE / 10)
+    /** 2.8.29 (Александр 08.12: «легче записывать общий звук» — всё, что слышно): звук игры, пока его снимает эфир. */
+    private val igraL = Lenta(RATE * 2, RATE * 15 / 100)
+    /** Писать ли игру (по умолчанию да — «всё, что слышно»). */
+    @Volatile var igra = true
+    /** 2.8.29: номер сохранённого файла в MediaStore (−1 — нет) и кому сказать, что запись готова (пульт: «на деку»). */
+    @Volatile var sohranenId = -1L; private set
+    @Volatile var posle: ((String, Long) -> Unit)? = null
     @Volatile var idet = false; private set
     @Volatile var golos = false
     @Volatile var nachaloMs = 0L; private set
@@ -50,6 +57,12 @@ class DjZapis(private val ctx: Context) {
     fun muzyka(l: FloatArray, r: FloatArray, n: Int) {
         if (!idet || n <= 0) return
         muzykaL.dobavit(Miks.stereo(l, r, n), n)
+    }
+
+    /** 2.8.29: кусок звука игры (стерео 48 кГц, как в эфире, с громкостью ИГРА) — пока идёт запись. */
+    fun igraKusok(b: ShortArray, kadrov: Int) {
+        if (!idet || !igra || kadrov <= 0) return
+        igraL.dobavit(b, minOf(kadrov, b.size / 2))
     }
 
     /** Пэд (моно 48 кГц, как Opoveshchenie.pcm). */
@@ -91,7 +104,7 @@ class DjZapis(private val ctx: Context) {
             try { r.delete(uri, null, null) } catch (x: Exception) { }
             return oshibka("кодировщик звука не запустился: ${e.message}")
         }
-        muzykaL.ochistit(); padyL.ochistit(); golosL.ochistit()
+        muzykaL.ochistit(); padyL.ochistit(); golosL.ochistit(); igraL.ochistit()
         imya = im; nachaloMs = ms; kadrov = 0; idet = true
         Hub.fon?.miks?.zapis = tapMuzyka
         Hub.micTapy += tapGolos
@@ -107,7 +120,7 @@ class DjZapis(private val ctx: Context) {
         return status()
     }
 
-    fun status(): String = "{\"idet\":$idet,\"sek\":$sek,\"golos\":$golos,\"imya\":${FrameServer.json(imya)}," +
+    fun status(): String = "{\"idet\":$idet,\"sek\":$sek,\"golos\":$golos,\"igra\":$igra,\"imya\":${FrameServer.json(imya)}," +
         "\"sohranen\":${FrameServer.json(sohranen)},\"papka\":\"$PAPKA\"" +
         (oshibka?.let { ",\"oshibka\":${FrameServer.json(it)}" } ?: "") + "}"
 
@@ -147,7 +160,7 @@ class DjZapis(private val ctx: Context) {
                     val nado = (System.nanoTime() - t0) * RATE / 1_000_000_000L
                     if (kadrov + BLOK > nado) { Thread.sleep(4); continue }
                     java.util.Arrays.fill(out, 0)
-                    muzykaL.mix(out, BLOK); padyL.mix(out, BLOK); if (golos) golosL.mix(out, BLOK)
+                    muzykaL.mix(out, BLOK); padyL.mix(out, BLOK); if (golos) golosL.mix(out, BLOK); if (igra) igraL.mix(out, BLOK)
                     uroven = Miks.uroven(out)
                     for (j in out.indices) { bajty[2 * j] = (out[j].toInt() and 0xff).toByte(); bajty[2 * j + 1] = (out[j].toInt() shr 8).toByte() }
                     gotovo = true
@@ -169,7 +182,10 @@ class DjZapis(private val ctx: Context) {
             fd.close()
             ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             sohranen = imya; sohranenMs = System.currentTimeMillis()
+            sohranenId = try { android.content.ContentUris.parseId(uri) } catch (e: Exception) { -1L }
             Pamyat.zapis("DJ-запись: сохранена $imya, $sek с")
+            val im = imya.substringBeforeLast('.'); val id = sohranenId
+            if (id >= 0) try { posle?.invoke(im, id) } catch (e: Exception) { }      // 2.8.29: пульт предложит «на деку»
         } catch (e: Exception) {
             oshibka = "запись оборвалась: ${e.message ?: e.javaClass.simpleName}"
             Pamyat.zapis("DJ-запись: $oshibka")
