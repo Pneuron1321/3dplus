@@ -188,6 +188,8 @@ for f in $FAJLY; do
   fi
 done
 echo "Обновлено файлов: $n."
+# 2.8.30: мост играет музыку декой A — старый плеер muzyka (резал треки в /fon) выключить, иначе музыка дважды
+[ -x "$D/muzyka" ] && [ -z "$OBNOVI_BEZ_MUZYKI" ] && timeout 10 "$D/muzyka" uspokoit 2> /dev/null
 # Транзитор и Фарватер Александра (29.10) — соведущей в её папку: полный текст для каждой третьей реплики
 VED_PAPKA=${OBNOVI_VED_PAPKA:-/root/.vedushchiy}
 for f in deep-transitor.md farvater.md; do

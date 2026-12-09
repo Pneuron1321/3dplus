@@ -1052,8 +1052,30 @@ def pult():
             time.sleep(5)                                    # моста нет (закрыт, старое приложение) — тихо ждём
 
 
+def uspokoit_staryy():
+    """Мост 2.8.29+: музыка — дека A. Демон, что резал треки и слал куски в /fon (остался с прошлой версии), — выключить,
+    иначе музыка звучит дважды (его куски + дека A). Ответ — был ли демон."""
+    if not demon_zhiv():
+        return False
+    cfg = cfg_chitat()
+    if cfg.get('on'):
+        cfg['on'] = False
+        cfg_pisat(cfg)
+    for _ in range(40):
+        if not demon_zhiv():
+            return True
+        time.sleep(0.1)
+    subprocess.run(['pkill', '-f', 'muzyka --demon'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    log('старый демон (куски в /fon) выключен: музыка — дека A')
+    return True
+
+
 def demon():
-    if 'fon' in most_umeet():
+    um = most_umeet()
+    if 'muzdeka' in um:                                     # мост 2.8.29+: музыку играет дека A — резать нечего
+        log('демон не нужен: музыка — дека A моста')
+        return 0
+    if 'fon' in um:
         return demon_fon()
     return demon_staryy()
 
@@ -1273,6 +1295,7 @@ def mmss_s(x):
 
 
 def cherez_deku(cmd, rest):
+    uspokoit_staryy()                                          # 2.8.30: старый демон не звучит поверх деки A
     k = CHEREZ_DEKU[cmd]
     a = rest
     if k == 'vkl' and rest:
@@ -1349,6 +1372,10 @@ def main(a):
         return pult()
     cmd = a[0].lower() if a else ''
     rest = ' '.join(a[1:]).strip()
+    if cmd == 'uspokoit':                                     # obnovi после обновления: старый демон — прочь, если музыка на деке
+        if 'muzdeka' in most_umeet() and uspokoit_staryy():
+            print('Старый плеер muzyka выключен: музыка — дека A.')
+        return 0
     if cmd in CHEREZ_DEKU and 'muzdeka' in most_umeet():   # мост 2.8.29: музыка — дека A пульта, скрипт — её пульт
         return cherez_deku(cmd, rest)
     if cmd in ('', 'status'):
