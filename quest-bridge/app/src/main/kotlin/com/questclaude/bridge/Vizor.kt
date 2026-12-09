@@ -459,7 +459,7 @@ object Oformlenie {
 
     /** Где что: для каждого видимого слоя — x, y, ширина, высота в % кадра, до правого и нижнего края, своё ли место. */
     fun mestaJson(dop: String): String {
-        val imena = SLOI_MEST.entries.associate { (k, v) -> v to k } + mapOf("pl" to "plus", "kamera" to "kamera")
+        val imena = SLOI_MEST.entries.associate { (k, v) -> v to k } + mapOf("pl" to "plus", "kamera" to "kamera", "stranica" to "stranica")
         val sloi = vidno.entries.filter { it.key in imena }.sortedBy { it.key }.joinToString(",") { (k, r) ->
             fun p(v: Float, n: Float) = String.format(java.util.Locale.ROOT, "%.1f", v / n * 100f)
             "\"${imena[k]}\":{\"x\":${p(r[0], W)},\"y\":${p(r[1], H)},\"w\":${p(r[2], W)},\"h\":${p(r[3], H)}," +

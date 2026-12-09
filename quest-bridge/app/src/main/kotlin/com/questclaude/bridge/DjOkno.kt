@@ -130,6 +130,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val eq = if (pult.eqCel >= 0) m.deki.fx[pult.eqCel].eq else d                       // 2.8.26: ВСЁ / A / B
         pult.obshchij = d.opisanie()                                                        // 2.8.28: общий звук — словами
         pult.zapisZhdyot = fon.zapisZhdyot?.let { (im, _, n) -> "${"ABCD"[n]} · $im" } ?: ""   // 2.8.29
+        fon.zapisNeVlezla.let { t -> if (t.isNotEmpty() && t != neVlezlaPokazano) { neVlezlaPokazano = t; pult.soobshchit(t[0].uppercase() + t.substring(1)) } }
         pult.avtoNaDeku = fon.avtoNaDeku
         pult.obhod = m.obhod                                                                // 2.8.28 «РЕЖИМ» и схемы
         pult.shemaAkt = fon.shemy.aktivnaya
@@ -230,6 +231,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         return true
     }
 
+    /** 2.8.30: о какой длинной записи уже сказали строкой внизу. */
+    private var neVlezlaPokazano = ""
+
     // ---- что делает пульт ----
     /** 2.8.29: ⏮ ⏭, плейлист, скорость, перемотка, «по кругу» музыки — деке A (Fon.komandaMuzyki). */
     override fun komanda(k: String, a: String) {
@@ -326,7 +330,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     override fun zapisNaDeku() { Hub.fon?.let { pult.soobshchit(it.zapisNaDeku()) }; sverit(true); invalidate() }
     override fun avtoNaDeku(da: Boolean) {
         Hub.fon?.avtoNaDeku = da
-        pult.soobshchit(if (da) "АВТО НА ДЕКУ: запись, как кончится, сама встанет на свободную деку и заиграет" else "АВТО НА ДЕКУ выключено")
+        pult.soobshchit(if (da) "АВТО НА ДЕКУ: запись встанет на свободную деку сама; деки молчат — заиграет, играют — ждёт её ▶" else "АВТО НА ДЕКУ выключено")
         sverit(true); invalidate()
     }
 

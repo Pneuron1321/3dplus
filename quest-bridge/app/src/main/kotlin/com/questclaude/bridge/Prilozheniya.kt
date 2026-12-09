@@ -27,6 +27,10 @@ object Prilozheniya {
         return if (t.lowercase().endsWith(".apk")) t else null
     }
 
+    /** 2.8.30: перед новым APK — прежние прочь (было: каждый оставался в кэше моста, до 1,5 ГБ штука). Ответ — сколько убрал. */
+    fun ochistit(papka: File, krome: String): Int =
+        (papka.listFiles() ?: emptyArray()).count { it.isFile && it.name != krome && it.name.lowercase().endsWith(".apk") && it.delete() }
+
     /** Папка APK моста (кэш: Android сам чистит, если места мало). */
     fun papka(ctx: Context) = File(ctx.cacheDir, "apk").apply { mkdirs() }
 

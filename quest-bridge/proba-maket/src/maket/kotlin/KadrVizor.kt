@@ -4,6 +4,7 @@ import android.content.Context as AContext
 import android.graphics.Bitmap as ABitmap
 import android.graphics.Canvas as ACanvas
 import android.graphics.RectF as ARectF
+import android.graphics.Paint as APaint
 import java.io.File
 
 /**
@@ -219,4 +220,59 @@ private fun scenaViz(sc: String, min: String, t: String, dir: File): ABitmap {
     kc.drawBitmap(sp, cx - Vizor.SP_W / 2f, niz + 12f - Vizor.SP_H, null)                       // sp — живой Плюс
     viz.zhivoyPlyus = false
     return kadr
+}
+
+/**
+ * 2.8.30: страница в эфире — «ves» (вместо игры, всё остальное поверх) и «ugol» (в углу, где Плюс; Плюс там же, 15 %).
+ * Раскладка — StranicaMesto (как Razvilka.stranicaNa и plashkaNa для "pl"), Плюс — настоящий слой "pl"; страница —
+ * нарисованная заглушка (в шлеме там WebView).
+ */
+fun kadryStranica(out: File) {
+    val ya = Okno.Vid("ugol", "pn", 0.25f, 90, true, 4f)
+    for ((imya, rezhim, plus) in listOf(Triple("stranica-ves", "ves", floatArrayOf(1668f, 692f)),
+        Triple("stranica-ugol", "ugol", floatArrayOf(1668f, 692f)), Triple("stranica-ugol-verh", "ugol", floatArrayOf(1668f, 12f)),
+        Triple("stranica-plus-doma", "ugol", Vizor.plusDomoy()))) {
+        val s = sostav(File(out, "dir-$imya"), ya, false)
+        val n = s.n
+        val now = System.currentTimeMillis()
+        zvat(n, "risovatViz", Nalozhenie.Pokaz(), "obychno", now)
+        val pl = zvat(n, "getPlV") as ABitmap
+        val W = 1920; val H = 1080
+        val kadr = ABitmap.createBitmap(W, H, ABitmap.Config.ARGB_8888)
+        val kc = ACanvas(kadr)
+        val sk = kc.sk()
+        val pRect = floatArrayOf(plus[0], plus[1], Vizor.PL_W.toFloat(), Vizor.PL_H.toFloat())
+        val ugol = StranicaMesto.ugolPlusa(pRect)
+        val ok = Okno.mesto(W, H, Okno.proporcii(1920, 1080, ya.povorot), ya)
+        val kam = floatArrayOf(ok[0].toFloat(), (H - ok[1] - ok[3]).toFloat(), ok[2].toFloat(), ok[3].toFloat())
+        val r = if (rezhim == "ves") StranicaMesto.mesto(rezhim, ugol, StranicaMesto.DOLYA)
+            else StranicaMesto.obojti(StranicaMesto.mesto(rezhim, ugol, StranicaMesto.DOLYA), kam)   // как Razvilka.stranicaNa
+        val stranica = { stranicaZaglushka(kc, r) }
+        if (rezhim == "ves") stranica() else igraFon(sk, W, H)
+        if (rezhim == "ugol") {                                                       // рамка и страница — над игрой, под камерой
+            val zol = org.jetbrains.skia.Paint().apply { color = Vizor.ZOLOTO }
+            sk.drawRect(org.jetbrains.skia.Rect.makeXYWH(r[0] - 3f, r[1] - 3f, r[2] + 6f, r[3] + 6f), zol)
+            stranica()
+        }
+        chelovek(sk, ok[0].toFloat(), (H - ok[1] - ok[3]).toFloat(), ok[2].toFloat(), ok[3].toFloat(), 0xFF3D4656.toInt(), 0xFF1F2430.toInt(),
+            shlem = true, radius = 0f)
+        val m = StranicaMesto.plusMalo(pRect, StranicaMesto.PLUS_PROC / 100f, ugol)  // Плюс — 15 %, в своём углу
+        kc.drawBitmap(pl, null, ARectF(m[0], m[1], m[0] + m[2], m[1] + m[3]), APaint(APaint.FILTER_BITMAP_FLAG))
+        val f = File(out, "$imya.png")
+        f.writeBytes(kadr.png())
+        println("ok: $f")
+    }
+}
+
+/** Заглушка веб-страницы: шапка, заголовок, строки текста, картинка. */
+private fun stranicaZaglushka(kc: ACanvas, r: FloatArray) {
+    val p = APaint(APaint.ANTI_ALIAS_FLAG)
+    val k = r[2] / 1280f
+    p.color = 0xFFFFFFFF.toInt(); kc.drawRect(r[0], r[1], r[0] + r[2], r[1] + r[3], p)
+    p.color = 0xFF1F6FEB.toInt(); kc.drawRect(r[0], r[1], r[0] + r[2], r[1] + 70f * k, p)
+    p.color = 0xFFFFFFFF.toInt(); p.textSize = 34f * k; kc.drawText("Wikipedia — Meta Quest 3", r[0] + 30f * k, r[1] + 48f * k, p)
+    p.color = 0xFF111111.toInt(); p.textSize = 46f * k; kc.drawText("Meta Quest 3", r[0] + 40f * k, r[1] + 150f * k, p)
+    p.color = 0xFFCCCCCC.toInt()
+    for (i in 0 until 8) kc.drawRect(r[0] + 40f * k, r[1] + (200f + i * 46f) * k, r[0] + (40f + 700f - (i % 3) * 90f) * k, r[1] + (222f + i * 46f) * k, p)
+    p.color = 0xFF8FA6C8.toInt(); kc.drawRect(r[0] + 840f * k, r[1] + 120f * k, r[0] + 1220f * k, r[1] + 420f * k, p)
 }

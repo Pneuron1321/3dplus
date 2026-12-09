@@ -69,6 +69,42 @@ class ZapisPrilozheniyaTest {
         assertTrue("не налезают", r.x + r.w <= a.x && a.x + a.w <= s.x)
     }
 
+    @Test fun dlinnayaZapisNeNaDeku() {                                  // 2.8.30: дека — до 12 мин; длиннее — честно, без кнопки
+        val f = fon()
+        f.zapisGotova("plus-miks-dlinnyj", 7L, sek = 40 * 60L)
+        assertNull(f.zapisZhdyot)
+        assertEquals("запись «plus-miks-dlinnyj» — 40 мин, на деку влезает до 12", f.zapisNaDeku())
+        f.zapisGotova("plus-miks-2", 8L, sek = 5 * 60L)
+        assertEquals("", f.zapisNeVlezla)
+        assertEquals(Triple("plus-miks-2", 8L, 1), f.zapisZhdyot)
+    }
+
+    @Test fun avtoSledTolkoMuzyke() {                                    // 2.8.30: трек с пульта на деке A доигрывает и стоит
+        assertTrue(MuzDeka.avtoSled(true, "Hope", "Hope"))
+        assertFalse(MuzDeka.avtoSled(true, "Hope", "Neon Highway"))     // поставили руками — не «следующий»
+        assertFalse(MuzDeka.avtoSled(false, "Hope", "Hope"))
+        assertFalse(MuzDeka.avtoSled(true, "", ""))
+    }
+
+    @Test fun diapazonPodSkorost() {                                     // 2.8.30: ползунок деки A не становится ±100 % зря
+        assertEquals(0.08f, MuzDeka.diapazon(1.0, 0.08f), 1e-6f)
+        assertEquals(0.08f, MuzDeka.diapazon(1.05, 0.08f), 1e-6f)
+        assertEquals(0.5f, MuzDeka.diapazon(1.3, 0.08f), 1e-6f)
+        assertEquals(1f, MuzDeka.diapazon(2.0, 0.08f), 1e-6f)
+        assertEquals(0.5f, MuzDeka.diapazon(1.0, 0.5f), 1e-6f)          // назад к 1× — как было, ручку не дёргаем
+        val f = fon()
+        f.komandaMuzyki("skorost", "1.05")
+        assertEquals(0.08f, f.miks.deki.a.diapazon, 1e-6f)
+        f.komandaMuzyki("skorost", "1")
+    }
+
+    @Test fun apkPapkaChistitsya() {                                     // 2.8.30: прежние APK не копятся в кэше моста
+        val d = File.createTempFile("apk", "").apply { delete(); mkdirs(); deleteOnExit() }
+        for (n in listOf("old-1.apk", "old-2.APK", "CSVR.apk", "zametka.txt")) File(d, n).writeText("x")
+        assertEquals(2, Prilozheniya.ochistit(d, "CSVR.apk"))
+        assertEquals(setOf("CSVR.apk", "zametka.txt"), d.list()!!.toSet())
+    }
+
     @Test fun imyaApk() {
         assertEquals("CSVR-1.0.6.apk", Prilozheniya.imyaApk("CSVR-1.0.6.apk"))
         assertEquals("CSVR-1.0.6.apk", Prilozheniya.imyaApk("/sdcard/Download/CSVR-1.0.6.apk"))

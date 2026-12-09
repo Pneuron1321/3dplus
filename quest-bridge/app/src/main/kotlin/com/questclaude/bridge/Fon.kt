@@ -60,6 +60,9 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     @Volatile var muzPleylist: String? = null
     /** Музыка ведёт деку A: доиграл трек — следующий по очереди сам. */
     @Volatile var muzVkl = false
+    /** 2.8.30: какой трек на деке A поставила (или пустила ▶) музыка: доиграл он — следующий сам; трек, поставленный
+     *  на деку A руками в пульте или Плюсом (`deki postav a`), доигрывает и стоит, как на настоящих деках. */
+    @Volatile private var muzTrek = ""
     @Volatile private var muzTreki: List<DekaTreki.T> = emptyList()
     @Volatile private var muzTrekiMs = 0L
     @Volatile private var muzKonec = 0
@@ -85,7 +88,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             ?: return "трека «$imya» нет на деках (Плюс: deki sinhron)"
         val a = miks.deki.a
         DekaZagruzka.zagruzit(ctx, DekaTreki.uri(t.id), t.imya, t.id, a, igrat = true)
-        muzVkl = true
+        muzVkl = true; muzTrek = t.imya
         val av = katalog?.trek(t.imya)?.avtor.orEmpty()
         plashkaTekst = (if (av.isNotEmpty()) "${t.imya} — $av" else t.imya).take(140)
         if (pult.igraetPleer()) pult.stop()                           // старый плеер muzyka — молчать
@@ -105,10 +108,10 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         return when (k) {
             "vkl" -> when {
                 x.isNotEmpty() -> igratMuzyku(x)
-                a.nazvanie.isNotEmpty() -> { muzVkl = true; dekaPusk(0, true); "музыка играет (дека A)" }
+                a.nazvanie.isNotEmpty() -> { muzVkl = true; muzTrek = a.nazvanie; dekaPusk(0, true); "музыка играет (дека A)" }
                 else -> MuzDeka.sleduyushchiy(ocheredMuzyki(), "")?.let { igratMuzyku(it) } ?: "треков нет (Плюс: deki sinhron)"
             }
-            "pusk" -> if (a.nazvanie.isEmpty()) komandaMuzyki("vkl") else { muzVkl = true; dekaPusk(0); if (a.igraet || a.gruzitsya.get() > 0) "играет" else "пауза" }
+            "pusk" -> if (a.nazvanie.isEmpty()) komandaMuzyki("vkl") else { muzVkl = true; muzTrek = a.nazvanie; dekaPusk(0); if (a.igraet || a.gruzitsya.get() > 0) "играет" else "пауза" }
             "stop" -> { dekaPusk(0, false); "пауза" }
             "sled" -> (synchronized(muzZakaz) { muzZakaz.removeFirstOrNull() } ?: MuzDeka.sleduyushchiy(ocheredMuzyki(), a.nazvanie))
                 ?.let { igratMuzyku(it) } ?: "треков нет"
@@ -124,7 +127,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 if (s == null || a.vsego <= 0) "перемотать нечего"
                 else { if (a.igraet) a.sdvinut(s * DekaZvuk.RATE - a.poz) else a.perejti((s * DekaZvuk.RATE / a.vsego).toFloat()); "с ${MuzKatalog.mmss(s)}" }
             }
-            "skorost" -> MuzDeka.skorost(1.0 + a.temp, x)?.let { sk -> a.diapazon = 1f; a.temp = (sk - 1).toFloat(); "скорость ${MuzKatalog.skorostStr(sk)}" } ?: "скорость: + | − | 1 | 0.5–2"
+            "skorost" -> MuzDeka.skorost(1.0 + a.temp, x)?.let { sk ->
+                a.diapazon = MuzDeka.diapazon(sk, a.diapazon); a.temp = (sk - 1).toFloat(); "скорость ${MuzKatalog.skorostStr(sk)}" } ?: "скорость: + | − | 1 | 0.5–2"
             "povtor" -> { a.povtor = x == "1"; if (a.povtor) "по кругу" else "не по кругу" }
             "gromkost" -> x.toFloatOrNull()?.let { miks.deki.kanal[0] = (it / 100f).coerceIn(0f, 1f); "громкость ${Math.round(miks.deki.kanal[0] * 100)} %" } ?: "громкость 0–100"
             "udalit" -> { pult.komanda("udalit", x); "удаляю «$x» (плеер muzyka)" }
@@ -153,24 +157,42 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     /** Свободная дека для записи: B, если стоит; иначе A, C, D — первая, что не играет; все играют — B. */
     fun svobodnayaDeka(): Int = listOf(1, 0, 2, 3).firstOrNull { !miks.deki.deka(it).igraet } ?: 1
 
-    /** Запись сохранена (DjZapis): «АВТО НА ДЕКУ» — сразу на свободную деку и играть, иначе — предложить кнопкой. */
-    fun zapisGotova(imya: String, id: Long) {
-        val n = svobodnayaDeka()
-        zapisZhdyot = Triple(imya, id, n)
-        if (avtoNaDeku) zapisNaDeku()
+    /** Почему последняя запись не встала на деку (длиннее 12 мин) — пульту и Плюсу; "" — встала или записи нет. */
+    @Volatile override var zapisNeVlezla = ""
+
+    /**
+     * Запись сохранена (DjZapis): «АВТО НА ДЕКУ» — сразу на свободную деку, иначе — предложить кнопкой. 2.8.30: длиннее
+     * 12 минут дека не берёт — не предлагать (было: кнопка, «играет», а дека молча с ошибкой).
+     */
+    fun zapisGotova(imya: String, id: Long, sek: Long = 0L) {
+        if (sek > DekaZvuk.MAKS_SEK) {
+            zapisZhdyot = null
+            zapisNeVlezla = "запись «$imya» — ${sek / 60} мин, на деку влезает до ${DekaZvuk.MAKS_SEK / 60}"
+            return
+        }
+        zapisNeVlezla = ""
+        zapisZhdyot = Triple(imya, id, svobodnayaDeka())
+        if (avtoNaDeku) zapisNaDeku(avto = true)
     }
 
-    /** «▶ НА ДЕКУ»: ждущая запись — на деку и играть. Ответ — словами. */
-    override fun zapisNaDeku(): String {
-        val (imya, id, n0) = zapisZhdyot ?: return "новой записи нет"
+    /**
+     * «▶ НА ДЕКУ»: ждущая запись — на деку и играть. 2.8.30: «АВТО» сам играет, только если ничего не звучит; играют
+     * деки — ставит запись на деку и ждёт её ▶ (не включает вторую музыку поверх эфира). Ответ — словами.
+     */
+    override fun zapisNaDeku(): String = zapisNaDeku(avto = false)
+
+    fun zapisNaDeku(avto: Boolean): String {
+        val (imya, id, n0) = zapisZhdyot ?: return zapisNeVlezla.ifEmpty { "новой записи нет" }
         val ctx = Hub.app ?: return "мост не запущен"
         val n = if (miks.deki.deka(n0).igraet) svobodnayaDeka() else n0
         val d = miks.deki.deka(n)
-        DekaZagruzka.zagruzit(ctx, DekaTreki.uri(id), imya, id, d, igrat = true)
+        val igrat = !avto || !miks.deki.igrayut()
+        DekaZagruzka.zagruzit(ctx, DekaTreki.uri(id), imya, id, d, igrat = igrat)
         zapisZhdyot = null
-        if (muzykaIgraet()) pult.stop()
+        if (igrat && muzykaIgraet()) pult.stop()
         budit(); djSohranit()
-        return "запись «$imya» — на деке ${d.imya}, играет"
+        return if (igrat) "запись «$imya» — гружу на деку ${d.imya}, заиграет сама"
+            else "запись «$imya» — на деке ${d.imya}, ждёт ▶ (деки уже играют)"
     }
 
     /** 2.8.29: заказ «следующим / третьим» — играет раньше очереди плейлиста. */
@@ -219,7 +241,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         val k = miks.deki.a.konchilsya
         if (k == muzKonec) return
         muzKonec = k
-        if (muzVkl) thread(name = "muz-sled", isDaemon = true) { komandaMuzyki("sled") }
+        if (MuzDeka.avtoSled(muzVkl, muzTrek, miks.deki.a.nazvanie))
+            thread(name = "muz-sled", isDaemon = true) { komandaMuzyki("sled") }
     }
     /** 2.8.26: свои пэды (микрофон, сэмпл деки, файл). */
     val svoiPady = SvoiPady(File(nastroyki.parentFile ?: dir, "pady"))

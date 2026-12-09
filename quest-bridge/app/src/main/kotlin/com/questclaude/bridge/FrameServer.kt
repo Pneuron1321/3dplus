@@ -260,6 +260,8 @@ class FrameServer(
         val zapisZhdyot: Triple<String, Long, Int>? get() = null
         /** 2.8.29: ждущая запись — на деку и играть; ответ словами. */
         fun zapisNaDeku(): String = "мост не запущен"
+        /** 2.8.30: почему последняя запись не встала на деку (длиннее 12 мин); "" — встала. */
+        val zapisNeVlezla: String get() = ""
     }
 
     /** Гости эфира (Gosti; в тестах — подделка). Ответы — JSON; ключи и адрес туннеля сюда не попадают. */
@@ -278,7 +280,7 @@ class FrameServer(
         /** Громкость голоса по умолчанию (Efir.Opts.MIC; здесь — без Android). */
         const val MIC_EFIR = 3f
         /** Что умеет это приложение сверх 2.3.8 — /status «umeet» (скрипты проверяют перед новым). */
-        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\"]"
+        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\"]"
         /** Как умеет звучать голос — /say/status «rezhimy» (голос-демон: «oba» — «вслух» через приложение). */
         const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\"]"
 
@@ -525,7 +527,8 @@ class FrameServer(
                         z.status()
                     }
                 }.let { t -> fon()?.let { f -> t.dropLast(1) + ",\"avto_na_deku\":${f.avtoNaDeku}," +
-                    "\"zhdyot\":${f.zapisZhdyot?.let { (im, _, n) -> json("${"ABCD"[n]} · $im") } ?: "null"}}" } ?: t }.toByteArray(Charsets.UTF_8))
+                    "\"zhdyot\":${f.zapisZhdyot?.let { (im, _, n) -> json("${"ABCD"[n]} · $im") } ?: "null"}," +
+                    "\"ne_vlezla\":${json(f.zapisNeVlezla)}}" } ?: t }.toByteArray(Charsets.UTF_8))
             }
             "/studiya", "/studiya/proekt", "/studiya/zvuki", "/studiya/pak", "/studiya/pak/fayl", "/studiya/paki", "/studiya/sobrat" -> {
                 val f = fon()                             // 2.8.22: студия — сетка, звуки, паки, «собрать»
@@ -572,6 +575,7 @@ class FrameServer(
                         else if (length <= 0 || length > Prilozheniya.MAKS_BAJT) Prilozheniya.oshibka("файл пустой или больше 1,5 ГБ")
                         else {
                             val f = java.io.File(Prilozheniya.papka(ctx), imya)
+                            Prilozheniya.ochistit(f.parentFile!!, imya)          // 2.8.30: прежние APK — прочь
                             c.soTimeout = 60_000
                             var got = 0L
                             val ch = CharArray(65536); val b = ByteArray(65536)
@@ -589,6 +593,11 @@ class FrameServer(
                     }
                 }
                 reply(out, 200, "application/json; charset=utf-8", otvet.toByteArray(Charsets.UTF_8))
+            }
+            "/stranica" -> {                              // 2.8.30: страница в эфире — Плюсу (`stranica …`)
+                val f = Hub.stranica
+                if (f == null) reply(out, 503, "application/json", "{\"ok\":false,\"oshibka\":\"глаза Плюса не запущены (захват)\"}".toByteArray(Charsets.UTF_8))
+                else reply(out, 200, "application/json; charset=utf-8", f(query).toByteArray(Charsets.UTF_8))
             }
             "/muzyka" -> {                                // 2.8.29: музыка = дека A — Плюсу (`muzyka …`)
                 val f = fon()

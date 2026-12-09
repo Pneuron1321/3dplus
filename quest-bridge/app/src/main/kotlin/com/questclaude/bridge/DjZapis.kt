@@ -34,7 +34,7 @@ class DjZapis(private val ctx: Context) {
     @Volatile var igra = true
     /** 2.8.29: номер сохранённого файла в MediaStore (−1 — нет) и кому сказать, что запись готова (пульт: «на деку»). */
     @Volatile var sohranenId = -1L; private set
-    @Volatile var posle: ((String, Long) -> Unit)? = null
+    @Volatile var posle: ((String, Long, Long) -> Unit)? = null
     @Volatile var idet = false; private set
     @Volatile var golos = false
     @Volatile var nachaloMs = 0L; private set
@@ -185,7 +185,7 @@ class DjZapis(private val ctx: Context) {
             sohranenId = try { android.content.ContentUris.parseId(uri) } catch (e: Exception) { -1L }
             Pamyat.zapis("DJ-запись: сохранена $imya, $sek с")
             val im = imya.substringBeforeLast('.'); val id = sohranenId
-            if (id >= 0) try { posle?.invoke(im, id) } catch (e: Exception) { }      // 2.8.29: пульт предложит «на деку»
+            if (id >= 0) try { posle?.invoke(im, id, sek) } catch (e: Exception) { }   // 2.8.30: и длина (дека — до 12 мин)      // 2.8.29: пульт предложит «на деку»
         } catch (e: Exception) {
             oshibka = "запись оборвалась: ${e.message ?: e.javaClass.simpleName}"
             Pamyat.zapis("DJ-запись: $oshibka")

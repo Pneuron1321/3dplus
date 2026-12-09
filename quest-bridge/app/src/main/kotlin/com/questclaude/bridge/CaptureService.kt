@@ -356,6 +356,7 @@ class CaptureService : Service() {
         // 2.7.8: «клип клип клип» — два клипа по 3 минуты: камера телефона и эфир (что в очках, со слоями), без пережатия
         Hub.klipKlip = { sek, vse -> klipKlip(sek, vse) }
         Hub.snimok = { snimok() }                       // 2.8.20: «снимок» — кадр эфира в «Изображения/Plus»
+        Hub.stranica = { q -> Stranica.upr(q) }          // 2.8.30: страница в эфире
         Hub.klipUpr = { q -> klipUpr(q) }
         Hub.klipPrimenit = { primenitKlip() }
         Hub.opoveshchenie = Opoveshchenie(this) { razvilka }
@@ -682,6 +683,7 @@ class CaptureService : Service() {
         zapustitKlip(e, rz)
         kamera?.podklyuchit(rz)
         Struny.podklyuchit(rz)
+        Stranica.podklyuchit(rz)                          // 2.8.30: страница в эфире
         gosti?.tesno = { efir?.tesnoSet == true || Hub.dispetcher.igre }
         gosti?.podklyuchit(rz)
         Hub.rechi.efir = true
@@ -742,6 +744,7 @@ class CaptureService : Service() {
         Hub.rechi.efir = false
         kamera?.otklyuchit()
         Struny.otklyuchit()
+        Stranica.otklyuchit()
         gosti?.otklyuchit()
         klipShlem?.stop(); klipShlem = null
         Hub.klyuchevoyEfira = null
@@ -894,6 +897,7 @@ class CaptureService : Service() {
         Hub.gosti = null
         Hub.klipKlip = null
         Hub.snimok = null
+        Hub.stranica = null
         Hub.klipUpr = null
         Hub.klipPrimenit = null
         Hub.opoveshchenie = null
@@ -912,6 +916,7 @@ class CaptureService : Service() {
         klipShlem?.stop(); klipShlem = null
         efir?.stop()
         efir = null
+        Stranica.otklyuchit()                              // 2.8.30: экран страницы — до развилки
         razvilka?.let { display?.surface = null; it.release() }
         razvilka = null
         if (serving) Hub.release("capture")

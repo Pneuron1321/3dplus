@@ -113,6 +113,16 @@ class Razvilka(private val w: Int, private val h: Int) {
     /** Кадров игры от Моста 3 — для статуса. */
     @Volatile var igraKadrov = 0L
         private set
+    // 2.8.30: страница в эфире (Stranica): кадры её дисплея
+    private var stex = 0
+    private var sst: SurfaceTexture? = null
+    private var ssurf: Surface? = null
+    private val smtx = FloatArray(16)
+    /** Кадров страницы с её открытия (0 — ещё не пришёл ни один: в кадр не ставим). */
+    @Volatile var stranicaKadrov = 0L
+        private set
+    private var programUmen = 0                               // 2.8.30: уменьшенный слой (Плюс 15 %) — 9 выборок, без ряби
+    private var aPosU = 0; private var aTexU = 0; private var uMtxU = 0; private var uShagU = 0
     private var program2 = 0
     private var aPos2 = 0
     private var aTex2 = 0
@@ -257,6 +267,43 @@ class Razvilka(private val w: Int, private val h: Int) {
             Surface(k).also { isurf = it }
         }
     }
+
+    /** 2.8.30: поверхность для экрана страницы (Stranica) размером [sw]×[sh]; повторный вызов — та же, с новым размером. */
+    fun stranica(sw: Int, sh: Int): Surface = sync {
+        check(!released) { "эфир кончился" }
+        sst?.setDefaultBufferSize(sw, sh)
+        ssurf ?: run {
+            EGL14.eglMakeCurrent(display, pbuf, pbuf, context)
+            stex = oesTexture()
+            val k = SurfaceTexture(stex)
+            k.setDefaultBufferSize(sw, sh)
+            k.setOnFrameAvailableListener({ kadrStranicy() }, handler)
+            sst = k
+            Surface(k).also { ssurf = it }
+        }
+    }
+
+    /** Страницу закрыли: поверхность и текстуру — прочь. */
+    fun stranicaUbrat() = sync {
+        if (released) return@sync
+        osvoboditStranicu()
+    }
+
+    private fun osvoboditStranicu() {
+        stranicaKadrov = 0
+        sst?.setOnFrameAvailableListener(null)
+        ssurf?.release()
+        sst?.release()
+        if (stex != 0) {
+            EGL14.eglMakeCurrent(display, pbuf, pbuf, context)
+            GLES20.glDeleteTextures(1, intArrayOf(stex), 0)
+        }
+        stex = 0; sst = null; ssurf = null
+        Oformlenie.vidno.remove("stranica")
+    }
+
+    /** Страница в кадре сейчас: открыта, не скрыта и уже нарисовала хоть кадр. */
+    private fun stranicaPokaz(): StranicaMesto.Pokaz? = StranicaMesto.pokaz?.takeIf { sst != null && stranicaKadrov > 0 }
 
     /** Игра в основе эфира сейчас (кадры не старше секунды). */
     fun igraIdyot() = ist != null && System.nanoTime() - igraNs < 1_000_000_000L
@@ -410,6 +457,8 @@ class Razvilka(private val w: Int, private val h: Int) {
             kst?.release()
             if (ktex != 0) GLES20.glDeleteTextures(1, intArrayOf(ktex), 0)
             osvoboditIgru()
+            osvoboditStranicu()
+            if (programUmen != 0) GLES20.glDeleteProgram(programUmen)
             for (g in gosti.values) gostOsvobodit(g)
             gosti.clear()
             for (sl in sloi.values) GLES20.glDeleteTextures(1, intArrayOf(sl.tex), 0)
@@ -470,6 +519,11 @@ class Razvilka(private val w: Int, private val h: Int) {
             uObrez = GLES20.glGetUniformLocation(shKamera.p, "uObrez")
             for (i in 0 until Bliki.MAKS) uBlik[i] = GLES20.glGetUniformLocation(shKamera.p, "uB$i")
         } catch (e: Exception) { shKamera = Sh(0, 0, 0, 0, 0, 0) }
+        try {                                         // 2.8.30: уменьшенный слой; не собралась — как обычный
+            programUmen = program(VERTEX, FRAGMENT_2D_UMEN)
+            aPosU = GLES20.glGetAttribLocation(programUmen, "aPos"); aTexU = GLES20.glGetAttribLocation(programUmen, "aTex")
+            uMtxU = GLES20.glGetUniformLocation(programUmen, "uMtx"); uShagU = GLES20.glGetUniformLocation(programUmen, "uShag")
+        } catch (e: Exception) { programUmen = 0 }
         try {                                         // 2.8.25: свет — не собрался, переходы как раньше (рывком)
             svetProg = program(VERTEX_PLITKA, FRAGMENT_SVET)
             svetAPos = GLES20.glGetAttribLocation(svetProg, "aPos"); svetATex = GLES20.glGetAttribLocation(svetProg, "aTex")
@@ -518,6 +572,21 @@ class Razvilka(private val w: Int, private val h: Int) {
         igraNs = System.nanoTime()
         igraKadrov++
         risovat(ts, tolkoSloi = true)
+    }
+
+    /** 2.8.30: новый кадр страницы. Экран и камера стоят — рисуем выход эфира сами (как кадр камеры). */
+    private fun kadrStranicy() {
+        val k = sst ?: return
+        if (released) return
+        EGL14.eglMakeCurrent(display, pbuf, pbuf, context)
+        try { k.updateTexImage() } catch (e: Exception) { return }
+        k.getTransformMatrix(smtx)
+        stranicaKadrov++
+        val t = System.nanoTime()
+        if (StranicaMesto.pokaz != null && t - osnovaNs() > 50_000_000L && t - kameraNs > 50_000_000L) {
+            zabrat(); schet(t)
+            risovat(t, tolkoSloi = true)
+        }
     }
 
     /** Новый кадр камеры. Экран стоит (захват молчит) — рисуем выход эфира сами, иначе окно застыло бы. */
@@ -591,18 +660,32 @@ class Razvilka(private val w: Int, private val h: Int) {
             o.lastTs = ts
             if (!EGL14.eglMakeCurrent(display, o.egl, o.egl, context)) continue
             GLES20.glViewport(0, 0, o.w, o.h)
+            val sp = if (o.sloi) stranicaPokaz() else null                  // 2.8.30: страница в эфире
+            if (o.sloi && sp == null) Oformlenie.vidno.remove("stranica")
             if (o.sloi && !o.bezKamery && vid.rezhim == "krupno" && kameraVidna()) {
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            } else if (sp?.rezhim == "ves") {
+                kvadrat(stex, smtx)                                          // страница — вместо игры, остальное поверх
+                Oformlenie.vidno["stranica"] = floatArrayOf(0f, 0f, StranicaMesto.W, StranicaMesto.H)
             } else {
                 if (o.sloi && igra) kvadrat(itex, imtx) else kvadrat(tex, mtx)
                 if (o.sloi && pt != null) svetNa(o, pt, if (perehodIzIgry) itex else tex, if (perehodIzIgry) imtx else mtx)
             }
             if (o.sloi) {
                 for (u in RAMKA) sloi[u]?.let { plashkaNa(o, u, it) }      // скобы визора — под всем
-                if (!o.bezKamery) okno(o)                                    // клип шлема (2.7.9) — без окна камеры
-                plitkiNa(o)
-                for ((ugol, sl) in sloi) if (ugol !in POZZHE) plashkaNa(o, ugol, sl)
+                val vUglu = sp?.rezhim == "ugol"                             // 2.8.30: страница в углу — поверх игры и плашек,
+                if (!vUglu) {                                                //   под окном камеры, гостями, Плюсом и субтитрами
+                    if (!o.bezKamery) okno(o)                                // клип шлема (2.7.9) — без окна камеры
+                    plitkiNa(o)
+                }
+                for ((ugol, sl) in sloi) if (ugol !in POZZHE && !(vUglu && ugol in NAD_STRANICEJ)) plashkaNa(o, ugol, sl)
+                if (vUglu && sp != null) {
+                    stranicaNa(o, sp)
+                    if (!o.bezKamery) okno(o)
+                    plitkiNa(o)
+                    for (u in NAD_STRANICEJ) sloi[u]?.let { plashkaNa(o, u, it) }
+                }
                 sloi["vse"]?.let { plashkaNa(o, "vse", it) }               // итоги вечера — поверх всего
                 sloi["sc"]?.let { plashkaNa(o, "sc", it) }                 // сцена визора — и поверх итогов
                 sloi["sp"]?.let { plashkaNa(o, "sp", it) }                 // 2.8.5: живой Плюс — поверх сцены и итогов
@@ -688,6 +771,14 @@ class Razvilka(private val w: Int, private val h: Int) {
         else if (Oformlenie.viz) {
             if (!mestoViz(o, ugol, sl, w, h)) { Oformlenie.vidno.remove(ugol); return }
             val k = 1080f / o.h                                // 2.8.12: где слой на самом деле — Плюсу (/efir/mesto)
+            val sp = if (ugol == "pl") stranicaPokaz() else null
+            if (sp != null && sp.plusK < 0.999f) {             // 2.8.30: страница видна — Плюс меньше, в своём же углу
+                val p = floatArrayOf(x0Viz.toFloat(), (o.h - y0Viz - h).toFloat(), w.toFloat(), h.toFloat())
+                val m = StranicaMesto.plusMalo(p, sp.plusK, StranicaMesto.ugolPlusa(p, o.w.toFloat(), o.h.toFloat()))
+                val mw = maxOf(1, m[2].toInt()); val mh = maxOf(1, m[3].toInt())
+                Oformlenie.vidno[ugol] = floatArrayOf(m[0] * k, m[1] * k, mw * k, mh * k)
+                return risovatSloy(m[0].toInt(), o.h - m[1].toInt() - mh, mw, mh, sl, umen = true)
+            }
             Oformlenie.vidno[ugol] = floatArrayOf(x0Viz * k, (o.h - y0Viz - h) * k, w * k, h * k)
             return risovatSloy(x0Viz, y0Viz, w, h, sl)
         }
@@ -783,6 +874,27 @@ class Razvilka(private val w: Int, private val h: Int) {
         return true
     }
 
+    /** 2.8.30: страница в углу — где Плюс (или в заданном углу), в рамке: золотой в визоре, светлой в старом стиле. */
+    private fun stranicaNa(o: Out, sp: StranicaMesto.Pokaz) {
+        val s = o.h / 1080f
+        val p = plusMesto()
+        val ugol = sp.ugol ?: if (Oformlenie.viz) StranicaMesto.ugolPlusa(floatArrayOf(p[0], p[1], Vizor.PL_W.toFloat(), Vizor.PL_H.toFloat())) else "pv"
+        val kam = if (!o.bezKamery && kameraVidna() && vid.rezhim != "krupno")      // окно камеры — обойти
+            vidnoOkna(o).let { v -> val k = 1080f / o.h; floatArrayOf(v[0] * k, (o.h - v[1] - v[3]) * k, v[2] * k, v[3] * k) } else null
+        val r = StranicaMesto.obojti(StranicaMesto.mesto("ugol", ugol, sp.dolya), kam)    // точки 1080p от верха
+        val x = (r[0] * s).toInt(); val w = (r[2] * s).toInt(); val h = (r[3] * s).toInt()
+        val y = o.h - (r[1] * s).toInt() - h
+        val b = maxOf(2, o.h / 360)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glScissor(x - b, y - b, w + 2 * b, h + 2 * b)
+        if (Oformlenie.viz) GLES20.glClearColor(0xF2 / 255f, 0xC2 / 255f, 0x30 / 255f, 1f) else GLES20.glClearColor(0.93f, 0.93f, 0.93f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(x, y, w, h)
+        kvadrat(stex, smtx)
+        Oformlenie.vidno["stranica"] = r
+    }
+
     /** Субтитры визора (1080p): [левый край, масштаб] — между Плюсом с плашкой и окном камеры внизу справа. */
     private fun titryLevo(o: Out): FloatArray {
         val v = vid
@@ -801,20 +913,23 @@ class Razvilka(private val w: Int, private val h: Int) {
         return Vizor.titryMesto(pravo, levo)
     }
 
-    private fun risovatSloy(x: Int, y: Int, w: Int, h: Int, sl: Sloy) {
+    private fun risovatSloy(x: Int, y: Int, w: Int, h: Int, sl: Sloy, umen: Boolean = false) {
         GLES20.glViewport(x, y, w, h)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)   // Bitmap — с умноженной альфой
-        GLES20.glUseProgram(program2)
+        val u = umen && programUmen != 0                    // 2.8.30: сильно меньше картинки — 9 выборок на точку
+        val ap = if (u) aPosU else aPos2; val at = if (u) aTexU else aTex2
+        GLES20.glUseProgram(if (u) programUmen else program2)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sl.tex)
-        GLES20.glUniformMatrix4fv(uMtx2, 1, false, PEREVOROT, 0)
+        GLES20.glUniformMatrix4fv(if (u) uMtxU else uMtx2, 1, false, PEREVOROT, 0)
+        if (u) GLES20.glUniform2f(uShagU, 1f / (3f * maxOf(1, w)), 1f / (3f * maxOf(1, h)))
         quad.position(0)
-        GLES20.glVertexAttribPointer(aPos2, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aPos2)
+        GLES20.glVertexAttribPointer(ap, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(ap)
         quad.position(2)
-        GLES20.glVertexAttribPointer(aTex2, 2, GLES20.GL_FLOAT, false, 16, quad)
-        GLES20.glEnableVertexAttribArray(aTex2)
+        GLES20.glVertexAttribPointer(at, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glEnableVertexAttribArray(at)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
@@ -1120,6 +1235,8 @@ class Razvilka(private val w: Int, private val h: Int) {
         /** Слои скоб визора — рисуются первыми; POZZHE — не в общем проходе (свой черёд). */
         private val RAMKA = listOf("vv", "vn")
         private val POZZHE = setOf("vv", "vn", "vse", "sc", "sp")
+        /** 2.8.30: страница в углу — эти слои поверх неё (Плюс, субтитры, оповещение, строка доната). */
+        private val NAD_STRANICEJ = listOf("pl", "nc", "al", "dn")
         /** Копия картинки как есть (с умноженной альфой) — в буфер ящика. */
         private val KOPIYA = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
         private val VERTEX = """
@@ -1136,6 +1253,20 @@ class Razvilka(private val w: Int, private val h: Int) {
             varying vec2 vTex;
             uniform sampler2D sTex;
             void main() { gl_FragColor = texture2D(sTex, vTex); }
+        """.trimIndent()
+        /** 2.8.30: слой, сильно уменьшенный (Плюс 15 %): среднее 3×3 выборок по точке выхода — без ряби и «лесенки». */
+        private val FRAGMENT_2D_UMEN = """
+            precision mediump float;
+            varying vec2 vTex;
+            uniform sampler2D sTex;
+            uniform vec2 uShag;
+            void main() {
+                vec4 c = vec4(0.0);
+                for (int i = -1; i <= 1; i++) {
+                    for (int j = -1; j <= 1; j++) { c += texture2D(sTex, vTex + vec2(float(i), float(j)) * uShag); }
+                }
+                gl_FragColor = c / 9.0;
+            }
         """.trimIndent()
         /** Плитка гостя: vUv — точка плитки 0…1 (для скруглённых углов). */
         private val VERTEX_PLITKA = """

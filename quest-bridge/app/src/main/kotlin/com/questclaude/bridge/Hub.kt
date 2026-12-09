@@ -48,7 +48,10 @@ object Hub {
     /** 2.8.23: окно DJ-пульта видно (рисует кадры) — без него деки, что стоят, выгружают звук из памяти. */
     @Volatile var djOknoVidno = false
     @Synchronized fun djZapisDai(): DjZapis? = djZapis ?: app?.let { DjZapis(it).also { z -> djZapis = z
-        z.posle = { imya, id -> fon?.zapisGotova(imya, id) } } }           // 2.8.29: запись готова — «на деку»
+        z.posle = { imya, id, sek -> fon?.zapisGotova(imya, id, sek) } } }           // 2.8.29: запись готова — «на деку»
+
+    /** 2.8.30: страница в эфире (Stranica.upr) — ставит служба глаз; FrameServer зовёт без Android. */
+    @Volatile var stranica: ((Map<String, String>) -> String)? = null
 
     /** 2.8.20 «снимок» (Snimok): кадр эфира целиком в «Изображения/Plus»; ставит служба глаз. Ответ — JSON. */
     @Volatile var snimok: (() -> String)? = null

@@ -1584,7 +1584,8 @@ def dj_zapis(U, a):
     dop = ''
     if 'avto_na_deku' in d:
         dop = ' АВТО НА ДЕКУ %s%s%s.' % ('вкл' if d['avto_na_deku'] else 'выкл', '; игра в записи — ' + ('да' if d.get('igra') else 'нет'),
-                                       ('; ждёт кнопки: ' + d['zhdyot']) if d.get('zhdyot') else '')
+                                       ('; ждёт кнопки: ' + d['zhdyot']) if d.get('zhdyot') else '') + (
+            ' ' + d['ne_vlezla'][:1].upper() + d['ne_vlezla'][1:] + '.' if d.get('ne_vlezla') else '')   # 2.8.30
     if d.get('idet'):
         return 0, ['Запись идёт %s%s → %s/%s. Кончить — dj zapis stop.' % (
             vr, ' (с голосом)' if d.get('golos') else '', d.get('papka'), d.get('imya')) + dop], None

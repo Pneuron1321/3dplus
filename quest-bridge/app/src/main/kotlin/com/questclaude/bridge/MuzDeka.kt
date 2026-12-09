@@ -35,6 +35,17 @@ object MuzDeka {
         else -> a.trim().replace(',', '.').removeSuffix("x").removeSuffix("×").toDoubleOrNull()
     }?.coerceIn(SK_MIN, SK_MAKS)
 
+    /** 2.8.30: дека A доиграла — ставить ли следующий: только трек, что поставила музыка ([muzTrek]), не трек с пульта. */
+    fun avtoSled(vkl: Boolean, muzTrek: String, naDeke: String): Boolean =
+        vkl && muzTrek.isNotEmpty() && DekaTreki.norm(muzTrek) == DekaTreki.norm(naDeke)
+
+    /** 2.8.30: диапазон темпа деки A под скорость музыки [sk]: шире — только если не влезает (±8 % → ±50 % → ±100 %);
+     *  было: всегда ±100 %, и ползунок темпа деки A в пульте становился в 12 раз чувствительнее. */
+    fun diapazon(sk: Double, bylo: Float): Float {
+        val nado = kotlin.math.abs(sk - 1.0).toFloat()
+        return if (nado <= bylo + 1e-4f) bylo else if (nado <= 0.08f) 0.08f else if (nado <= 0.5f) 0.5f else 1f
+    }
+
     const val SK_MIN = 0.5
     const val SK_MAKS = 2.0
 }
