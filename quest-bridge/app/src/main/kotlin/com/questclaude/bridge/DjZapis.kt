@@ -18,8 +18,9 @@ import kotlin.math.abs
  * Запись DJ-пульта (2.8.21, Александр 02.12: «записывать аудиофайл через диджейский пульт, сохранять на диске шлема»).
  * Кнопка «ЗАПИСЬ» в окне «Плюс · DJ» (или `dj zapis start` у Плюса) пишет микс: музыку после пульта (фильтр, полосы,
  * эхо, «тише»; громкость 100 %, без приглушения под голосом Плюса), пэды и — если включено «ГОЛОС В ЗАПИСЬ» — голос
- * Александра с микрофона ушей. Файл — AAC 48 кГц стерео 192 кбит/с (~1,4 МБ в минуту) «Музыка/Plus/plus-miks-ДАТА-
- * ВРЕМЯ.m4a» (MediaStore: видят «Файлы» шлема и страница клипов айфона). Своё время: раз в 20 мс берёт из лент музыки,
+ * Александра с микрофона ушей. Файл — AAC 48 кГц стерео 192 кбит/с (~1,4 МБ в минуту) «Загрузки/Plus-miksy/plus-miks-ДАТА-
+ * ВРЕМЯ.m4a» (2.8.28, Александр 05.12: «в папках я не вижу папку с миксами» — «Файлы» Quest показывают «Загрузки», а
+ * «Музыку» — нет; старые записи остались в «Музыка/Plus», деки и айфон видят обе папки). Своё время: раз в 20 мс берёт из лент музыки,
  * пэдов и голоса, что есть, — тишина тоже пишется. До 4 часов, потом сам закрывает файл. Мост закрыли — файл дописан.
  * Смесь и голос 16 → 48 кГц — обычная JVM ([Miks], DjZapisTest).
  */
@@ -65,7 +66,7 @@ class DjZapis(private val ctx: Context) {
         val im = "plus-miks-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(ms)) + ".m4a"
         val r = ctx.contentResolver
         val uri = try {
-            r.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {   // 2.8.28: «Загрузки» видят «Файлы» Quest
                 put(MediaStore.MediaColumns.DISPLAY_NAME, im)
                 put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, PAPKA)
@@ -235,6 +236,8 @@ class DjZapis(private val ctx: Context) {
         const val KBPS = 192
         const val MAKS_SEK = 4 * 3600L
         const val GOLOS = 1.6f
-        const val PAPKA = "Music/Plus"
+        const val PAPKA = "Download/Plus-miksy"
+        /** Где записи лежали до 2.8.28 (деки и айфон их тоже показывают). */
+        const val PAPKA_STARAYA = "Music/Plus"
     }
 }

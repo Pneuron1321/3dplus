@@ -42,4 +42,58 @@ class PleerPultTest {
         repeat(30) { p.komanda("vkl", "t$it") }
         assertTrue(p.zhdat(0).contains("t14"))                     // старое отброшено — 16 последних
     }
+
+    // ---- 2.8.28: ▶/⏸ помнит нажатое, пока плеер не подтвердит (Александр 08.12: «не включается, не выключается») ----
+    @Test fun puskVoVremyaStartaShlyotStop() {
+        var t = 1_000L
+        val p = PleerPult { t }
+        p.zapisat("{\"igraet\":false,\"vkl\":false}")
+        assertFalse(p.igraetVidno())
+        assertTrue(p.pusk())                                        // ▶ → vkl
+        assertTrue(p.zhdat(0).contains("\"vkl\""))
+        assertTrue(p.igraetVidno())                                 // плеер ещё не ответил — кнопка уже ⏸
+        t += 2_000; p.zapisat("{\"igraet\":false,\"vkl\":true}")   // демон поднимается: «не играет» по-старому
+        assertTrue(p.igraetVidno())
+        assertFalse(p.pusk())                                       // второе нажатие во время старта — «стоп», не vkl снова
+        assertTrue(p.zhdat(0).contains("\"stop\""))
+        assertEquals("{}", p.zhdat(0))                              // и ровно одна команда
+        assertFalse(p.igraetVidno())
+    }
+
+    @Test fun puskPodtverzhdyonIIstyok() {
+        var t = 1_000L
+        val p = PleerPult { t }
+        p.zapisat("{\"igraet\":false}")
+        p.pusk(); p.zhdat(0)
+        t += 1_000; p.zapisat("{\"igraet\":true}")
+        assertTrue(p.igraetVidno())                                 // подтвердил — дальше верим плееру
+        t += 1_000; p.zapisat("{\"igraet\":false}")               // трек кончился сам
+        assertFalse(p.igraetVidno())
+        assertTrue(p.pusk()); p.zhdat(0)                            // ▶, а плеер так и не заиграл (нет треков)
+        t += 7_000; p.zapisat("{\"igraet\":false}")
+        assertTrue(p.igraetVidno())                                 // 7 с — ещё ждём
+        t += 2_000; p.zapisat("{\"igraet\":false}")
+        assertFalse(p.igraetVidno())                                // 9 с — кнопка честно снова ▶
+        assertTrue(p.pusk())                                        // и нажатие снова «vkl»
+        assertTrue(p.zhdat(0).contains("\"vkl\""))
+    }
+
+    @Test fun stopOtDekiSrazuNaKnopke() {
+        var t = 1_000L
+        val p = PleerPult { t }
+        p.zapisat("{\"igraet\":true}")
+        p.stop()                                                    // дека заиграла — музыка на паузу
+        assertFalse(p.igraetVidno())                                // кнопка сразу ▶, хоть плеер ещё «играет»
+        assertTrue(p.zhdat(0).contains("\"stop\""))
+        assertTrue(p.pusk())                                        // ▶ снова — «vkl», а не второй «stop»
+        assertTrue(p.zhdat(0).contains("\"vkl\""))
+    }
+
+    @Test fun mertvyyPleerNeIgraet() {
+        var t = 1_000L
+        val p = PleerPult { t }
+        p.zapisat("{\"igraet\":true}")
+        t += 16_000                                                 // плеер замолчал (Плюс выключен) — не «играет»
+        assertFalse(p.igraetVidno())
+    }
 }

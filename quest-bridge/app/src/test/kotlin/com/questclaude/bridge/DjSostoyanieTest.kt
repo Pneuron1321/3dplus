@@ -21,7 +21,9 @@ class DjSostoyanieTest {
         zagruzit(m.deki.a, 48000 * 3, 77)
         m.deki.a.perejti(0.5f); m.deki.a.cueNazhat(); m.deki.a.temp = 0.04f
         m.deki.kross = -0.3f; m.deki.kanalB = 0.6f; m.deki.uhoB = true
+        DjPult.STIK_PEREMOTKA_S = 1.5f                                    // 2.8.28: скорость перемотки стиком — помнится
         val t = DjSostoyanie.json(m, DjSostoyanie.Okno(DjPult.DEKI, false))
+        DjPult.STIK_PEREMOTKA_S = 0.5f
 
         val n = FonMiks()
         val o = DjSostoyanie.primenit(t, n)!!
@@ -36,6 +38,8 @@ class DjSostoyanieTest {
         assertEquals(16000f / 32768f, a.obzor[10], 0.06f); assertEquals(4000f / 32768f, a.obzor[300], 0.06f)   // волна сохранилась
         assertEquals(-0.3f, n.deki.kross, 1e-3f); assertEquals(0.6f, n.deki.kanalB, 1e-3f); assertTrue(n.deki.uhoB)
         assertFalse(n.deki.b.nuzhnaZagruzka())                          // пустая дека — пустая
+        assertEquals(1.5f, DjPult.STIK_PEREMOTKA_S, 1e-3f)
+        DjPult.STIK_PEREMOTKA_S = 0.5f
         assertNull(DjSostoyanie.primenit("мусор", FonMiks()))
     }
 

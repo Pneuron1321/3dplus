@@ -454,4 +454,47 @@ class DjPultTest {
         assertTrue(p.stik(verhB.r.cx, verhB.r.cy, 0f, 1f, t))
         assertTrue(dop.last(), dop.last().startsWith("1 vysokie=0.06"))
     }
+
+    /** 2.8.28: ▶ дек вверху на FX перерисовывается от игры деки (раньше «отпечаток» FX игру не видел — кнопка не менялась). */
+    @Test fun fxVidnoIgruDekiIObshchij() {
+        p.stranica = DjPult.FX
+        val a = p.otpechatok()
+        p.deki[0].igraet = true
+        val b = p.otpechatok()
+        assertTrue(a != b)
+        p.obshchij = "фильтр: срез высоких 92 %"
+        assertTrue(b != p.otpechatok())                             // подсказка про общий звук — тоже перерисовка
+        p.deki[0].igraet = false; p.obshchij = ""
+        p.stranica = DjPult.MIKS
+    }
+
+    /** 2.8.28: ▶/⏸ музыки идёт через muzykaPusk (окно помнит нажатое); без окна — как раньше: vkl / stop. */
+    @Test fun puskMuzykiCherezNamerenie() {
+        val bylo = ArrayList<Boolean>()
+        val q = DjPult(object : DjPult.Deystviya by d { override fun muzykaPusk(igraet: Boolean) { bylo += igraet } }).apply { raskladka(1600f, 900f) }
+        q.igraet = false
+        q.kasanie(1, DjPult.VNIZ, q.el("pusk").r.cx, q.el("pusk").r.cy, 0); q.kasanie(1, DjPult.VVERH, q.el("pusk").r.cx, q.el("pusk").r.cy, 50)
+        assertEquals(listOf(false), bylo)
+    }
+
+    /** 2.8.28: «РЕЖИМ» и схемы — кнопки ряда на МИКШЕРЕ и FX: номер загружает, после «СОХРАНИТЬ В…» — сохраняет. */
+    @Test fun rezhimIShemyKnopki() {
+        val sh = ArrayList<String>()
+        val q = DjPult(object : DjPult.Deystviya by d { override fun shema(k: String, n: Int) { sh += "$k $n" } }).apply { raskladka(1600f, 900f) }
+        fun tap(id: String) { val r = q.el(id).r; q.kasanie(1, DjPult.VNIZ, r.cx, r.cy, 0); q.kasanie(1, DjPult.VVERH, r.cx, r.cy, 50) }
+        for (str in listOf(DjPult.MIKS, DjPult.FX)) { q.stranica = str; assertTrue(q.vidno(q.el("sh3")) && q.vidno(q.el("rezhim"))) }
+        q.stranica = DjPult.DEKI
+        assertFalse(q.vidno(q.el("sh3")))                                   // на ДЕКАХ — спектр, ряда нет
+        q.stranica = DjPult.FX
+        tap("rezhim"); tap("sh2"); tap("sh_sohr")
+        assertTrue(q.sohranyayu)
+        tap("sh5")
+        assertFalse(q.sohranyayu)
+        tap("sh_vernut")
+        assertEquals(listOf("obhod 0", "zagruzit 2", "sohranit 5", "vernut 0"), sh)
+        tap("sh_sohr"); tap("sh_sohr")                                      // передумал
+        assertFalse(q.sohranyayu)
+        val a = q.otpechatok(); q.obhod = true
+        assertTrue(a != q.otpechatok())
+    }
 }

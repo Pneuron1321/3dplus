@@ -33,7 +33,8 @@ fun kadryDj(out: File) {
     for ((imya, w, h) in listOf(Triple("dj-pult", 1600, 900), Triple("dj-pult-1280", 1280, 720), Triple("dj-deki", 1600, 900),
             Triple("dj-deki-spisok", 1600, 900), Triple("dj-fx", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
             Triple("dj-studiya-zvuki", 1600, 900), Triple("dj-deki-shtorka", 1600, 900), Triple("dj-deki-shtorki", 1600, 900),
-            Triple("dj-deki-shtorki-1280", 1280, 720))) {
+            Triple("dj-deki-shtorki-1280", 1280, 720), Triple("dj-deki-obshchij", 1600, 900), Triple("dj-miks-polosy-a", 1600, 900),
+            Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720))) {
         val p = DjPult(nichego)
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
@@ -43,6 +44,15 @@ fun kadryDj(out: File) {
         p.znach["filtr"] = -0.45f; p.znach["eho"] = 0.3f; p.znach["nizkie"] = 0.25f; p.znach["vysokie"] = -0.4f
         p.znach["kill1"] = 1f; p.znach["shlem"] = 1f; p.znach["efir"] = 0.72f
         if (imya == "dj-pult") { p.svoiPady[1] = true; p.padPishet = 3; p.eqCel = 0 }
+        // 2.8.28: общий звук пульта меняет и деки — подсказка внизу ДЕК/FX и точка на «МИКШЕР» (его состояние 08.12)
+        if (imya == "dj-deki-obshchij" || imya == "dj-miks-polosy-a")
+            p.obshchij = "фильтр: срез высоких 92 % · низкие −4 дБ · середина −18 дБ · верх −21 дБ · эхо 39 %"
+        if (imya == "dj-miks-polosy-a") p.eqCel = 0
+        // 2.8.28 «РЕЖИМ» и схемы: занятые 1, 2, 4; загружена 2, ручки сдвинуты
+        for (i in listOf(0, 1, 3)) p.shemyZanyaty[i] = true
+        p.shemaAkt = 2; p.shemaIzmeneno = imya != "dj-pult"
+        if (imya == "dj-fx-rezhim") p.obhod = true
+        if (imya == "dj-miks-sohranyayu") p.sohranyayu = true
         if (imya == "dj-pult") { p.zapisIdet = true; p.zapisSek = 754; p.zapisUroven = 0.62f; p.znach["golos"] = 1f }
         p.muzDlit = 245f; p.muzPoz = 103f; p.muzSkorost = 1.25f; p.znach["skor"] = p.skorV(1.25f); p.znach["muz_krug"] = 1f                  // 2.8.24: полоска трека и скорость
         if (imya == "dj-pult") {
@@ -80,14 +90,14 @@ fun kadryDj(out: File) {
                 p.spisokDlya = 1
             }
         }
-        if (imya == "dj-fx") {                                                // 2.8.26: вкладка FX
+        if (imya.startsWith("dj-fx")) {                                       // 2.8.26: вкладка FX
             p.stranica = DjPult.FX
             p.deki[0].apply { nazvanie = "Vice City Nights"; igraet = true; bpm = 128f; petlyaDoli = 4.0; metki[0] = true; metki[2] = true; fxTip = DekaFx.EHO; fxDolya = 0.5 }
             p.deki[1].apply { nazvanie = "Neon Highway"; bpm = 125f; petlyaDoli = 0.25; fxTip = DekaFx.FLANGER; fxDolya = 1.0; diapazon = 16 }
             p.znach["gain_a"] = 0.25f; p.znach["nizkie_a"] = -0.4f; p.znach["filtr_a"] = -0.3f; p.znach["petlya_a"] = 1f; p.znach["povtor_b"] = 1f
             p.znach["fx_vkl_a"] = 1f; p.znach["fx_sila_a"] = 0.65f; p.znach["fx_sila_b"] = 0.3f; p.znach["vysokie_b"] = 0.5f
             p.deki[1].vhod = true
-            p.soobshchit("A: петля 4, эффект ЭХО")
+            if (imya == "dj-fx") p.soobshchit("A: петля 4, эффект ЭХО")
         }
         if (imya.startsWith("dj-studiya")) {                                    // 2.8.22: студия — демо-бит, играет узор B
             p.stranica = DjPult.STUDIYA

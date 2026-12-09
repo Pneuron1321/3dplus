@@ -34,7 +34,7 @@ class Pleer(private val ctx: Context) {
     private var igraet = false
 
     private val seychas = TextView(ctx).apply { textSize = 18f }
-    private val pusk = knopka("▶") { if (igraet) komanda("stop") else komanda("vkl") }
+    private val pusk = knopka("▶") { muzykaPusk() }
     private val gromkost = SeekBar(ctx).apply {
         max = 100
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -140,13 +140,14 @@ class Pleer(private val ctx: Context) {
             return
         }
         val j = try { JSONObject(p.sostoyanie) } catch (e: Exception) { return }
-        igraet = j.optBoolean("igraet")
+        igraet = p.igraetVidno()                                         // 2.8.28: и только что нажатый ▶ (плеер ещё не ответил)
         val trek = j.optString("trek")
         val avtor = j.optString("avtor")
         seychasTrek = if (igraet) trek else ""
         udalitKnopka.visibility = if (seychasTrek.isNotEmpty()) View.VISIBLE else View.GONE
         seychas.text = when {
             igraet && trek.isNotEmpty() -> "▶ $trek — $avtor"
+            igraet -> "▶ включаю…"
             j.optBoolean("vkl") -> "Включена, пауза: ${j.optString("prichina").ifEmpty { "ждёт" }}"
             else -> "Музыка выключена"
         }
@@ -234,6 +235,15 @@ class Pleer(private val ctx: Context) {
             .setPositiveButton("Удалить") { _, _ -> komanda("udalit", trek) }
             .setNegativeButton("Нет", null)
             .show()
+    }
+
+    /** 2.8.28: ▶/⏸ — по намерению (PleerPult.pusk): пока плеер не ответил, второе нажатие — «стоп», а не «vkl» снова. */
+    private fun muzykaPusk() {
+        val p = Hub.fon?.pult
+        if (p == null) { seychas.text = "Музыка: мост ещё не запущен."; return }
+        p.pusk()
+        obnovit()
+        ui.postDelayed({ if (otkryta) obnovit() }, 700)
     }
 
     private fun komanda(k: String, a: String = "") {

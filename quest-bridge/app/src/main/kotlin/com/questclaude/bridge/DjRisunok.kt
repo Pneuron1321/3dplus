@@ -41,7 +41,11 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             linia.color = KANT; linia.strokeWidth = 2 * m; c.drawRoundRect(rect, 26 * m, 26 * m, linia)
         }
         verh(c, p, m)
-        if (studiya) setka(c, p, m) else spektr(c, p, m)
+        if (studiya) setka(c, p, m) else if (p.stranica == DjPult.DEKI) spektr(c, p, m)     // 2.8.28: на МИКШЕРЕ и FX — ряд схем
+        if (p.stranica == DjPult.MIKS || p.stranica == DjPult.FX) {
+            zag.textAlign = Paint.Align.CENTER; zag.textSize = 18 * m; zag.color = SERYJ
+            c.drawText("СХЕМЫ", p.x(355f), p.y(168f), zag)
+        }
         if (p.stranica == DjPult.DEKI) { shapkaDeki(c, p, 0, 24f, m); shapkaDeki(c, p, 1, 960f, m) }
         if (p.stranica == DjPult.FX) for (n in 0..1) {                                    // 2.8.26: чья половина — внизу карточки
             val d = p.deki[n]
@@ -50,12 +54,37 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             c.drawText(obrezat(t, txt, 560 * m), p.x(200f + n * 792f), p.y(792f), txt)
         }
         for (e in p.elementy) if (e.shN < 0 && p.vidno(e)) element(c, p, e, m)
+        if (p.obshchij.isNotEmpty()) p.elementy.firstOrNull { it.id == "tab_miks" }?.let { e ->      // 2.8.28: общий звук включён
+            zalivka.color = Vizor.ZOLOTO
+            c.drawCircle(e.r.x + e.r.w - 14 * m, e.r.y + 14 * m, 7 * m, zalivka)
+        }
         if (p.stranica == DjPult.DEKI) for (n in 0..1) shtorka(c, p, n, m)
         txt.textAlign = Paint.Align.LEFT; txt.textSize = 17 * m; txt.color = PODSKAZKA
         val sv = p.st.soobshchenie
+        val shirStroki = p.x(1568f) - p.x(40f)
         if (studiya) { if (sv.isNotEmpty()) txt.color = Vizor.ZOLOTO; c.drawText(sv.ifEmpty { "Клетка — коснись, проведи по строке — закрасишь подряд. " +
             "Название строки — выбрать звук. ЦЕПЬ — узоры A→D подряд. СОБРАТЬ — трек на деки." }, p.x(40f), p.y(856f), txt) }
         else if (p.soobshchenieSeychas().isNotEmpty()) { txt.color = Vizor.ZOLOTO; c.drawText(p.soobshchenieSeychas(), p.x(40f), p.y(856f), txt) }
+        else if (p.sohranyayu && (p.stranica == DjPult.MIKS || p.stranica == DjPult.FX)) {
+            txt.color = Vizor.ZOLOTO
+            c.drawText("Нажми номер 1–6 — сохраню туда все ручки эффектов (общие и обеих дек). Передумал — «КУДА? ЖМИ 1–6» ещё раз.",
+                p.x(40f), p.y(856f), txt)
+        }
+        else if (p.obhod && p.stranica != DjPult.STUDIYA) {                                          // 2.8.28 «РЕЖИМ»
+            txt.color = Vizor.ZOLOTO
+            c.drawText(obrezat("РЕЖИМ: эффекты выключены — трек звучит как есть (без фильтров, полос, эха и эффектов дек). " +
+                "Ручки на местах; вернуть — «ЭФФЕКТЫ ВЫКЛ» на МИКШЕРЕ или FX.", txt, shirStroki), p.x(40f), p.y(856f), txt)
+        }
+        else if ((p.stranica == DjPult.DEKI || p.stranica == DjPult.FX) && p.obshchij.isNotEmpty()) {   // 2.8.28: что глушит деки
+            txt.color = Vizor.ZOLOTO
+            c.drawText(obrezat("Общий звук МИКШЕРА меняет и деки: ${p.obshchij}. Убрать — МИКШЕР → СБРОС ЗВУКА.", txt, shirStroki),
+                p.x(40f), p.y(856f), txt)
+        }
+        else if (p.stranica == DjPult.MIKS && p.eqCel >= 0 && p.obshchij.isNotEmpty()) {
+            txt.color = Vizor.ZOLOTO
+            c.drawText(obrezat("Ручки — полосы деки ${if (p.eqCel == 0) "A" else "B"}. Общий звук тоже работает: ${p.obshchij} " +
+                "(его ручки — «ПОЛОСЫ: ВСЁ»).", txt, shirStroki), p.x(40f), p.y(856f), txt)
+        }
         else if (p.stranica == DjPult.FX) c.drawText("ПЕТЛЯ — кругом по долям (½ ×2 — короче/длиннее), РОЛЛ — держи: повтор, отпустил — трек идёт дальше. " +
             "Метка: пусто — ставит, есть — прыжок. Ручки и фейдеры — и правым стиком (наведи луч).", p.x(40f), p.y(856f), txt)
         else c.drawText(if (p.stranica == DjPult.DEKI && (p.shtorka[0] || p.shtorka[1])) "Шторка — микшер деки: громкость, гейн, " +
@@ -120,6 +149,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         val dj = zag.measureText("DJ ")
         zag.color = Vizor.LED; zag.textSize = 22 * m
         c.drawText("ПУЛЬТ", p.x(40f) + dj, p.y(88f), zag)
+        if (p.stranica == DjPult.DEKI || p.stranica == DjPult.FX) { verhDeki(c, p, m); return }   // 2.8.28: кнопки дек
         // сейчас играет (фон: плеер muzyka)
         val x0 = p.x(752f)
         zalivka.color = if (p.igraet) Vizor.ZOLOTO else SERYJ
@@ -141,6 +171,17 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         c.drawText("ПЛЕЙЛИСТ", p.x(1382f), p.y(56f), txt)
         txt.textSize = 26 * m; txt.color = Vizor.LED
         c.drawText(obrezat(p.pleylist.ifEmpty { "все треки" }, txt, 180 * m), p.x(1382f), p.y(94f), txt)
+    }
+
+    /** 2.8.28: вверху на ДЕКАХ и FX — буквы дек у их кнопок ▶/⏸, CUE, ТРЕК (кнопки рисуются как все). */
+    private fun verhDeki(c: Canvas, p: DjPult, m: Float) {
+        for ((n, x) in listOf(0 to 778f, 1 to 1192f)) {
+            val igraet = p.deki[n].igraet
+            zalivka.color = if (igraet) Vizor.ZOLOTO else KNOPKA
+            c.drawCircle(p.x(x), p.y(72f), 22 * m, zalivka)
+            zag.textAlign = Paint.Align.CENTER; zag.textSize = 26 * m; zag.color = if (igraet) Vizor.GRAFIT else Vizor.LED
+            c.drawText(if (n == 0) "A" else "B", p.x(x), p.y(72f) + 9 * m, zag)
+        }
     }
 
     private fun spektr(c: Canvas, p: DjPult, m: Float) {
@@ -340,6 +381,10 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             vkl && (e.id.startsWith("povtor_") || e.id.startsWith("petlya_") || e.id == "muz_krug" || e.id.startsWith("fx_vkl_") ||
                 e.id.startsWith("klyuch_")) -> ZOLOTO_GLUBOKO
             e.id == "eq_cel" && p.eqCel >= 0 -> TELO_AKT
+            e.id == "rezhim" && p.obhod -> Vizor.VIZOR                                         // 2.8.28: эффекты выключены
+            e.id == "sh_sohr" && p.sohranyayu -> Vizor.VIZOR
+            e.id.length == 3 && e.id.startsWith("sh") && p.sohranyayu -> UHO_ZALIVKA          // выбери, куда сохранить
+            e.id.length == 3 && e.id.startsWith("sh") && p.shemaAkt == e.id.last() - '0' -> TELO_AKT
             vkl && (e.id.startsWith("kill") || e.id.startsWith("ubrat")) -> Vizor.VIZOR
             vkl && e.id.startsWith("uho_") -> UHO_ZALIVKA
             vkl && e.id.startsWith("mt") -> Vizor.VIZOR
@@ -348,7 +393,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             e.id == "sobrat" && p.st.sobiraet -> TELO_AKT
             else -> KNOPKA
         }
-        val krug = e.id.startsWith("pusk")
+        val krug = e.id.startsWith("pusk") || e.id.startsWith("vpusk")
         if (krug) c.drawCircle(e.r.cx, e.r.cy, e.r.w / 2, zalivka) else c.drawRoundRect(rect, rad, rad, zalivka)
         linia.strokeWidth = (if (nav) 3f else 1.5f) * m
         linia.color = when { nav -> Vizor.ZOLOTO; vkl && !e.id.startsWith("kill") && !e.id.startsWith("ubrat") -> Vizor.ZOLOTO; else -> KANT }
@@ -356,7 +401,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         val cvet = if (akt && e.tip == DjPult.Tip.KNOPKA) Vizor.GRAFIT else Vizor.LED
         when (e.id) {
             "pred", "sled", "pusk", "pl_pred", "pl_sled" -> znachok(c, e, cvet, p.igraet, m)
-            "pusk_a", "pusk_b" -> znachok(c, e, cvet, p.deki[if (e.id.endsWith("b")) 1 else 0].igraet, m)
+            "pusk_a", "pusk_b", "vpusk_a", "vpusk_b" -> znachok(c, e, cvet, p.deki[if (e.id.endsWith("b")) 1 else 0].igraet, m)
             "zapis" -> zapis(c, p, e, m)
             "zakr_a", "zakr_b" -> {                                              // 2.8.27: крестик шторки (в шрифте «✕» нет)
                 linia.color = cvet; linia.strokeWidth = 5 * m
@@ -373,11 +418,15 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             }
             else -> if (e.id.startsWith("zv")) zvukStroki(c, p, e, m, cvet) else {
                 zag.textAlign = Paint.Align.CENTER; zag.color = cvet
-                zag.textSize = (if (e.id.startsWith("fdol_") || e.id.startsWith("zakr_")) 34f else if (e.id == "muz_krug" || e.id.startsWith("fx") && e.id[2].isDigit()) 12f else if (e.id == "sbros" || e.id.startsWith("uz")) 20f
+                zag.textSize = (if (e.id.startsWith("fdol_") || e.id.startsWith("zakr_")) 34f else if (e.id.length == 3 && e.id.startsWith("sh")) 28f else if (e.id == "muz_krug" || e.id.startsWith("fx") && e.id[2].isDigit()) 12f else if (e.id == "sbros" || e.id.startsWith("uz")) 20f
                     else if (e.id.startsWith("mt") || e.id == "igra_avto") 13f else 15f) * m
                 if (e.id.startsWith("uz") && p.st.pustye[e.id.last() - '0'] && p.st.uzor != e.id.last() - '0') zag.color = SERYJ
+                if (e.id.length == 3 && e.id.startsWith("sh") && !p.sohranyayu && !p.shemyZanyaty[e.id.last() - '1']) zag.color = SERYJ   // пустая
+                if (e.id == "sh_vernut" && !p.shemaIzmeneno) zag.color = SERYJ                              // возвращать нечего
                 val t = when {
                     e.id == "tik" -> if (vkl) "ЩЕЛЧОК ВКЛ" else "ЩЕЛЧОК ВЫКЛ"
+                    e.id == "rezhim" -> if (p.obhod) "ЭФФЕКТЫ ВЫКЛ" else "ЭФФЕКТЫ ВКЛ"
+                    e.id == "sh_sohr" -> if (p.sohranyayu) "КУДА? ЖМИ 1–6" else "СОХРАНИТЬ В…"
                     e.id == "golos" -> if (vkl) "ГОЛОС ПИШЕТСЯ" else "+ ГОЛОС В ЗАПИСЬ"
                     e.id.startsWith("uho_") -> e.nadpis
                     e.id == "lad" -> "ЛАД: ${p.st.lad}"
@@ -684,7 +733,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         zalivka.color = cvet
         val cx = e.r.cx; val cy = e.r.cy; val s = e.r.w * 0.16f
         path.reset()
-        when (if (e.id.startsWith("pusk")) "pusk" else e.id) {
+        when (if (e.id.startsWith("pusk") || e.id.startsWith("vpusk")) "pusk" else e.id) {
             "pusk" -> if (igraet) {
                 rect.set(cx - s * 0.95f, cy - s * 1.05f, cx - s * 0.3f, cy + s * 1.05f); c.drawRoundRect(rect, 3 * m, 3 * m, zalivka)
                 rect.set(cx + s * 0.3f, cy - s * 1.05f, cx + s * 0.95f, cy + s * 1.05f); c.drawRoundRect(rect, 3 * m, 3 * m, zalivka)

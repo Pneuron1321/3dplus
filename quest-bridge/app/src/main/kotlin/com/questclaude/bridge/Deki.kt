@@ -35,6 +35,8 @@ class DekaZvuk(val imya: String) {
     private var pcm: ShortBuffer? = null
     /** 2.8.23: звук выгружен из памяти (окно закрыто, дека стоит) — название, место, CUE, темп и волна остались. */
     @Volatile var vygruzhen = false; private set
+    /** 2.8.28: сколько загрузок трека идёт сейчас (DekaZagruzka) — второй «▶», пока грузится, загрузку не начинает заново. */
+    val gruzitsya = java.util.concurrent.atomic.AtomicInteger(0)
     /** 2.8.24 «СВЕСТИ»: ритм трека (Ritm) — BPM без темпа деки (0 — не найден) и кадр первой доли. */
     @Volatile var bpm = 0.0
     @Volatile var dolya0 = 0.0

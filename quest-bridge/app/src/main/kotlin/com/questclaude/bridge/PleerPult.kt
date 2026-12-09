@@ -40,7 +40,42 @@ class PleerPult(private val chasy: () -> Long = { System.currentTimeMillis() }) 
     /** Для плеера: следующая команда или «{}» через ms. */
     fun zhdat(ms: Long): String = komandy.pollFirst(ms.coerceIn(0, 25_000), TimeUnit.MILLISECONDS) ?: "{}"
 
+    // ---- 2.8.28 (Александр 08.12: «▶ не включается, не выключается нормально — в плеере, в микшере») ----
+    // Плеер сообщает «играет» с опозданием (демон поднимается, первый кусок, опрос раз в 3 с — до ~6 с), а кнопка решала
+    // по старому: второе нажатие во время старта снова слало «vkl» (плеер переключал трек), «стоп» не доходил. Теперь
+    // кнопка помнит намерение, пока плеер его не подтвердит (или прошло [ZHDAT_MS]): вид — по намерению, следующее
+    // нажатие — от него. Одно намерение на шторку и пульт — кнопки показывают одно и то же.
+    @Volatile private var hochu: Boolean? = null
+    @Volatile private var hochuMs = 0L
+
+    /** Играет ли по словам плеера (жив и прислал «igraet»). */
+    fun igraetPleer(): Boolean = zhiv() && Json.obekt(sostoyanie)?.get("igraet") == true
+
+    /** Что показать на кнопке ▶/⏸: намерение, пока плеер не догнал (не дольше [ZHDAT_MS]), иначе — что прислал плеер. */
+    fun igraetVidno(): Boolean {
+        val h = hochu ?: return igraetPleer()
+        val pl = igraetPleer()
+        if (h == pl || chasy() - hochuMs > ZHDAT_MS) { hochu = null; return pl }
+        return h
+    }
+
+    /** ▶/⏸ нажали (шторка, пульт): «vkl» или «stop» — от того, что видно сейчас. Ответ — играть ли теперь. */
+    fun pusk(): Boolean {
+        val nado = !igraetVidno()
+        if (nado) komanda("vkl") else komanda("stop")
+        hochu = nado; hochuMs = chasy()
+        return nado
+    }
+
+    /** Музыку — на паузу (деки заиграли): и команда, и намерение — чтобы кнопка не показывала «играет». */
+    fun stop() {
+        komanda("stop")
+        hochu = false; hochuMs = chasy()
+    }
+
     companion object {
+        /** Сколько кнопка держит нажатое, пока плеер не подтвердит: старт демона и первый кусок — до ~6 с. */
+        const val ZHDAT_MS = 8_000L
         val KOMANDY = setOf("vkl", "stop", "sled", "pred", "gromkost", "pleylist", "vse", "udalit", "poz", "skorost", "povtor")   // 2.8.26: «ПО КРУГУ»   // 2.8.24: перемотка, скорость
     }
 }

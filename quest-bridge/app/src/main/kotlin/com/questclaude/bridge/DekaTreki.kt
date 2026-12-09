@@ -22,11 +22,13 @@ object DekaTreki {
         try {
             ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.Audio.AudioColumns.DURATION),
-                "(${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?) AND ${MediaStore.MediaColumns.IS_PENDING}=0",
-                arrayOf(PAPKA + "/", DjZapis.PAPKA + "/"), "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE")?.use { c ->
+                "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?,?,?) AND ${MediaStore.MediaColumns.IS_PENDING}=0",   // 2.8.28: + «Загрузки/Plus-miksy»
+                arrayOf(PAPKA + "/", DjZapis.PAPKA + "/", DjZapis.PAPKA_STARAYA + "/"), "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE")?.use { c ->
+                val zapisiBylo = HashSet<String>()                  // 2.8.28: запись и её копия в «Загрузках» — одной строкой
                 while (c.moveToNext()) {
                     val imya = (c.getString(1) ?: continue).substringBeforeLast('.')
                     val papka = if ((c.getString(2) ?: "").startsWith(PAPKA)) DjPult.PAPKA_TREKOV else ZAPISI
+                    if (papka == ZAPISI && !zapisiBylo.add(imya)) continue
                     out += T(c.getLong(0), imya, papka, c.getLong(3))
                 }
             }

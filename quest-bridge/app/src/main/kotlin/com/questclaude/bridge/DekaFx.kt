@@ -28,6 +28,9 @@ class DekaFx(private val rate: Int = Vstavka.RATE) {
     @Volatile var sila = 0.5f
     @Volatile var dolya = 0.5                     // доли: 1/8 … 4
     @Volatile var vkl = false
+    /** 2.8.28 «РЕЖИМ»: обход — полосы, фильтр и эффект деки молчат, ручки стоят (FonMiks.obhod ставит всем сразу). */
+    @Volatile var obhod = false
+        set(v) { field = v; eq.obhod = v }
 
     private var mix = 0f                          // плавное включение
     // эхо
@@ -52,14 +55,14 @@ class DekaFx(private val rate: Int = Vstavka.RATE) {
     private val rnd = java.util.Random(7)
     private val shumS = Array(2) { FloatArray(2) }
 
-    fun neytralno(): Boolean = eq.neytralno() && !vkl && mix < 1e-4f
+    fun neytralno(): Boolean = eq.neytralno() && (!vkl || obhod) && mix < 1e-4f
 
     fun sbros() { eq.sbros(); vkl = false; tip = NET; sila = 0.5f; dolya = 0.5 }
 
     /** Обработать кусок деки на месте; [periodKadrov] — доля трека с темпом (0 — ритма нет: доля 0,5 с). */
     fun obrabotat(l: FloatArray, r: FloatArray, n: Int, periodKadrov: Double) {
         if (!eq.neytralno()) eq.obrabotat(l, r, n)
-        val cel = if (vkl && tip != NET) 1f else 0f
+        val cel = if (vkl && tip != NET && !obhod) 1f else 0f
         if (cel == 0f && mix < 1e-4f) { mix = 0f; return }
         val per = if (periodKadrov > 0) periodKadrov else rate * 0.5
         val s = sila.coerceIn(0f, 1f)

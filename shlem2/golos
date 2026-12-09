@@ -66,6 +66,9 @@ SKOROST = os.environ.get('GOLOS_SKOROST', '/tmp/golos.skorost')   # 02.12: «у�
 DERZHAT = os.environ.get('GOLOS_DERZHAT', '/tmp/golos.derzhat')
 PROPUSK = os.environ.get('GOLOS_PROPUSK', '/tmp/golos.propusk')   # 03.11: «плюс темп» — этот ответ пропустить, дальше следующий
 REZHIM = os.environ.get('GOLOS_REZHIM', '/root/.golos-rezhim')
+# 08.12: когда голос последний раз видел «эфира нет» (файл переживает перезапуск голоса) — новый эфир узнаётся и тогда,
+# когда голос (пере)запустили уже в эфире
+EFIR_NET = os.environ.get('GOLOS_EFIR_NET', '/root/.golos-efir-net')
 OFF = os.environ.get('GOLOS_OFF', '/root/.golos-off')
 ZAMER = os.environ.get('GOLOS_ZAMER', '/tmp/zamer.log')
 MOST = os.environ.get('GOLOS_MOST', 'http://localhost:8766')   # приложение 2 (1.0 — 8765)
@@ -229,6 +232,7 @@ MOST_SLOMAN_EFIR = 20     # с: то же во время эфира — play-au
 KUDA = os.environ.get('GOLOS_KUDA', '/tmp/golos.kuda')       # где звучит голос: для efir status
 EFIR_SEK = 15             # с: как часто спрашивать мост, идёт ли эфир (новый эфир — «в ухо» снова «вслух»)
 EFIR_IDYOT = ('efir', 'podklyuchayus', 'obryv')
+OBRYV_DOLGO = 20 * 60     # с: обрыв/подключение дольше — как «эфира не было» (08.12: эфир, брошенный обрывом, ждал до утра)
 SREZ_ZAPAS = 0.12         # с: чат ждёт — порцию обрываем за столько до следующей фразы (в паузе между ними)
 BAJT_SEK = 6000.0         # edge-tts: 48 кбит/с — 6000 байт на секунду звука
 DOSLUH = ('hook', 'potok0', 'potok', 'ved', 'vedu', 'joy', 'joyu')   # после чего уши слушают секунду без «плюс плюс»
@@ -1050,6 +1054,7 @@ class Golos:
         self.most_oba_t, self.most_oba = 0.0, None
         self.efir_f = efir or efir_sostoyanie
         self.efir_t, self.efir_bylo = 0.0, None    # шёл ли эфир при прошлом взгляде (None — ещё не знаем)
+        self.ne_efir_t = None                      # 08.12: с какого времени эфир не «efir» (обрыв, подключение, выключен)
         self.kuda = None                           # куда звучала последняя порция (/tmp/golos.kuda)
         self.most_sloman_do = 0.0  # самооткат: мост не сыграл «вслух» — до этого времени play-audio
         self.q = []
@@ -1127,14 +1132,32 @@ class Golos:
             s = None
         if s is None:
             return
-        idyot = s in EFIR_IDYOT
-        if idyot and self.efir_bylo is False and self.chitat_rezhim() == 'uho':
+        now = time.time()
+        if s == 'efir':
+            self.ne_efir_t = None
+        elif self.ne_efir_t is None:
+            self.ne_efir_t = now
+        # 08.12 (Александр: новый эфир Day 54 начался «в ухо» с прошлого раза): обрыв дольше OBRYV_DOLGO — как выключен
+        idyot = s in EFIR_IDYOT and not (self.ne_efir_t is not None and now - self.ne_efir_t >= OBRYV_DOLGO)
+        if not idyot:
             try:
-                open(REZHIM + '.tmp', 'w').write('vsluh\n')
-                os.replace(REZHIM + '.tmp', REZHIM)
-                log('эфир начался — голос снова вслух (в ухо было с прошлого раза)')
+                open(EFIR_NET, 'w').write('%d\n' % now)
             except OSError:
                 pass
+        if idyot and self.chitat_rezhim() == 'uho':
+            novyy = self.efir_bylo is False
+            if self.efir_bylo is None:             # голос (пере)запустился уже в эфире: был ли перерыв после «в ухо»?
+                try:
+                    novyy = os.path.getmtime(EFIR_NET) > os.path.getmtime(REZHIM)
+                except OSError:
+                    novyy = False
+            if novyy:
+                try:
+                    open(REZHIM + '.tmp', 'w').write('vsluh\n')
+                    os.replace(REZHIM + '.tmp', REZHIM)
+                    log('эфир начался — голос снова вслух (в ухо было с прошлого раза)')
+                except OSError:
+                    pass
         self.efir_bylo = idyot
 
     def zapisat_kuda(self, kuda):

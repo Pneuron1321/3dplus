@@ -189,6 +189,12 @@ class MainActivity : Activity() {
         perekl("Шаги", { Most.zvukShagi }) { Most.zvukShagi = it }
         perekl("Ровно", { Most.zvukRovno }) { Most.zvukRovno = it }
         perekl("Быстрый звук", { Most.zvukBystro }) { v -> Most.vFone { Most.bystro(v) } }
+        // 3.3.5 (Александр 09.12: «кнопку ручки на 4 положения ближе к центру, просто переставь местами»): была последней
+        addView(knopka("Ручки") {                            // 3.3.2: открытые ручки шторка помнит
+            val r = shtorka.pereklyuchitRuchki()
+            polzunki.visibility = if (r) View.VISIBLE else View.GONE
+            if (r) obnovitPolzunki()
+        })
         perekl("Звук в уши", { Most.zvukPryamo }) { v -> Most.vFone { Most.prostranstvo(v) } }
         addView(knopka("Клип 2,5 мин") { stroka.text = "Сохраняю клип игры…"; Most.vFone { val o = Most.sohranitKlip(150); ui.post { stroka.text = o } } })
         addView(knopka("Режим ▸") {
@@ -201,11 +207,6 @@ class MainActivity : Activity() {
             efK.text = "…"; Most.vFone { val o = Most.efirRezhim(sl); ui.post { efK.text = Most.efirRezhimOpisanie(); stroka.text = o } }
         }
         addView(efK)
-        addView(knopka("Ручки") {                            // 3.3.2: открытые ручки шторка помнит
-            val r = shtorka.pereklyuchitRuchki()
-            polzunki.visibility = if (r) View.VISIBLE else View.GONE
-            if (r) obnovitPolzunki()
-        })
     }
 
     /** Ползунок: имя настройки, подпись, диапазон, как взять и как поставить. */

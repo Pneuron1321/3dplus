@@ -76,7 +76,8 @@ SEG = 30.0          # с звука в куске
 SKOROSTI = (0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0)   # 02.12: ступени «быстрее / медленнее»
 KATALOG_DLIT = os.environ.get('MUZYKA_KATALOG', '/root/.muzyka-dlit.json')
 OCHERED = E('MUZYKA_OCHERED', os.path.join(os.path.dirname(CFG) or '.', '.muzyka-ochered.json'))   # 02.12: что дальше
-ZAPISI = [(E('MUZYKA_ZAPISI_PULT', '/sdcard/Music/Plus'), 'plus-miks-', 'пульт'),          # 02.12: «только что записал»
+ZAPISI = [(E('MUZYKA_ZAPISI_PULT', '/sdcard/Download/Plus-miksy'), 'plus-miks-', 'пульт'),  # 02.12: «только что записал»
+          (E('MUZYKA_ZAPISI_PULT_STAR', '/sdcard/Music/Plus'), 'plus-miks-', 'пульт'),       # до моста 2.8.28
           (E('MUZYKA_ZAPISI_STUDIYA', '/sdcard/Music/Plus-treki'), 'plus-studiya-', 'студия')]
 POSLEDNIY = re.compile(r'^(posledn\w*|svezh\w*|zapis\w*|последн\w*|свеж\w*|запис\w*|только что|tolko chto)(?:\s+(\d+))?$')
 PREDPOSL = re.compile(r'^(predposledn\w*|предпоследн\w*)$')
@@ -252,11 +253,12 @@ def och_ubrat(f=None):
 
 def zapisi():
     """Записи — пульт (plus-miks-…) и петли студии (plus-studiya-…), свежие первыми: [(время, путь, откуда)]."""
-    out = []
+    out, bylo = [], set()
     for papka, nach, otk in ZAPISI:
         try:
-            for f in os.listdir(papka):
-                if f.startswith(nach) and f.lower().endswith(EXT):
+            for f in sorted(os.listdir(papka)):
+                if f.startswith(nach) and f.lower().endswith(EXT) and f not in bylo:   # мост 2.8.28: копия в новой папке — одна
+                    bylo.add(f)
                     p = os.path.join(papka, f)
                     out.append((os.path.getmtime(p), p, otk))
         except OSError:
@@ -540,7 +542,9 @@ class Igra(threading.Thread):
         try:
             req = urllib.request.Request('%s%s?mode=%s' % (MOST, self.ruchka, self.rezhim), data=open(self.put, 'rb').read(),
                                          method='POST', headers={'Content-Type': 'audio/mpeg'})
-            with urllib.request.urlopen(req, timeout=120) as r:
+            # 08.12: мост держит кусок до 180 с (ждёт места в очереди) — ждём дольше его, иначе мост отвечал в закрытое
+            # соединение («ПАДЕНИЕ frame-client: Broken pipe» в журнале моста 07.12), а кусок считался ошибкой
+            with urllib.request.urlopen(req, timeout=200) as r:
                 self.res = json.loads(r.read().decode() or '{}').get('end', 'done')
         except Exception as e:
             log('POST: %s %s' % (type(e).__name__, str(e)[:80]))

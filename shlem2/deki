@@ -58,9 +58,11 @@ IZ = os.environ.get('DEKI_IZ', '/root/muzyka')
 V = os.environ.get('DEKI_V', '/sdcard/Music/Plus-treki')
 EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
 SVOI = 'plus-studiya-'          # собрала студия моста — не из /root/muzyka, не убирать
-MIKS = 'plus-miks-'             # записи пульта: деки и так видят «Музыка/Plus» — сюда не копируем
+MIKS = 'plus-miks-'             # записи пульта: деки и так видят их папки — сюда не копируем
 MOST = os.environ.get('DEKI_MOST', 'http://localhost:8766')
-ZAPISI = [(os.environ.get('DEKI_ZAPISI_PULT', '/sdcard/Music/Plus'), MIKS, 'пульт'),
+# мост 2.8.28: записи пульта — «Загрузки/Plus-miksy» (их видят «Файлы» Quest); до 2.8.28 — «Музыка/Plus»
+ZAPISI = [(os.environ.get('DEKI_ZAPISI_PULT', '/sdcard/Download/Plus-miksy'), MIKS, 'пульт'),
+          (os.environ.get('DEKI_ZAPISI_PULT_STAR', '/sdcard/Music/Plus'), MIKS, 'пульт'),
           (V, SVOI, 'студия')]
 POSLEDNIY = re.compile(r'^(posledn\w*|svezh\w*|zapis\w*|последн\w*|свеж\w*|запис\w*|только что|tolko chto)(?:\s+(\d+))?$')
 PREDPOSL = re.compile(r'^(predposledn\w*|предпоследн\w*)$')
@@ -163,11 +165,12 @@ def mmss(ms):
 
 def zapisi():
     """Записи — пульт (plus-miks-…) и петли студии (plus-studiya-…), свежие первыми: [(время, путь, откуда)]."""
-    out = []
+    out, bylo = [], set()
     for papka, nach, otk in ZAPISI:
         try:
-            for f in os.listdir(papka):
-                if f.startswith(nach) and f.lower().endswith(EXT):
+            for f in sorted(os.listdir(papka)):
+                if f.startswith(nach) and f.lower().endswith(EXT) and f not in bylo:   # мост 2.8.28: копия в новой папке — одна
+                    bylo.add(f)
                     p = os.path.join(papka, f)
                     out.append((os.path.getmtime(p), p, otk))
         except OSError:

@@ -29,6 +29,12 @@ class DjZvuk(private val rate: Int = Vstavka.RATE) {
     @Volatile var eho = 0f
     @Volatile var ehoMs = EHO_MS
     @Volatile var tishe = false
+    /**
+     * 2.8.28 «РЕЖИМ» (Александр 09.12: «включить-выключить всё, что меняется в эффектах — чтобы трек играл по умолчанию,
+     * без высоких и т. п.»): обход — фильтр, полосы, «убрать» и эхо молчат, ручки стоят; выключили — звучит как было.
+     * Плавно (тот же ход ручек ~60 мс), «тише» — не эффект, работает.
+     */
+    @Volatile var obhod = false
 
     // плавные (то, что звучит сейчас)
     private var f = 0f
@@ -48,8 +54,8 @@ class DjZvuk(private val rate: Int = Vstavka.RATE) {
     private var hvost = 0                                    // кадров отзвука после того, как эхо убрали
 
     /** Всё в нуле и ничего не звучит из прошлого — обработка не нужна. */
-    fun neytralno(): Boolean = abs(filtr) < 0.02f && abs(f) < 0.02f && nizkie == 0f && srednie == 0f && vysokie == 0f &&
-        !kill[0] && !kill[1] && !kill[2] && gDb.all { abs(it) < 0.01f } && eho == 0f && e < 1e-4f && hvost <= 0 &&
+    fun neytralno(): Boolean = (obhod || abs(filtr) < 0.02f && nizkie == 0f && srednie == 0f && vysokie == 0f &&
+        !kill[0] && !kill[1] && !kill[2] && eho == 0f) && abs(f) < 0.02f && gDb.all { abs(it) < 0.01f } && e < 1e-4f && hvost <= 0 &&
         !tishe && abs(gT - 1f) < 1e-3f
 
     /** Сбросить все ручки (кнопка «СБРОС»): звук возвращается плавно. */
@@ -65,8 +71,9 @@ class DjZvuk(private val rate: Int = Vstavka.RATE) {
         // ручки — плавно, за ~60 мс (тишина — 80 мс вниз, 400 мс вверх)
         val sh = (blokMs / 60f).coerceAtMost(1f)
         val f0 = f
-        f += (filtr.coerceIn(-1f, 1f) - f) * sh
-        val cel = floatArrayOf(polosaDb(nizkie, kill[0]), polosaDb(srednie, kill[1]), polosaDb(vysokie, kill[2]))
+        val ob = obhod
+        f += ((if (ob) 0f else filtr.coerceIn(-1f, 1f)) - f) * sh
+        val cel = if (ob) floatArrayOf(0f, 0f, 0f) else floatArrayOf(polosaDb(nizkie, kill[0]), polosaDb(srednie, kill[1]), polosaDb(vysokie, kill[2]))
         val eqVkl = BooleanArray(3)
         for (i in 0..2) {
             gDb[i] += (cel[i] - gDb[i]) * sh
@@ -78,8 +85,9 @@ class DjZvuk(private val rate: Int = Vstavka.RATE) {
         val tCel = if (tishe) TISHE else 1f
         gT += (tCel - gT) * (blokMs / if (tCel < gT) 80f else 400f).coerceAtMost(1f)
         val e0 = e
-        e += (eho.coerceIn(0f, 1f) - e) * sh
-        if (eho > 0f) hvost = 3 * rate else hvost -= n
+        val ehoCel = if (ob) 0f else eho.coerceIn(0f, 1f)
+        e += (ehoCel - e) * sh
+        if (ehoCel > 0f) hvost = 3 * rate else hvost -= n
 
         val filtrNado = abs(f) >= 0.02f || abs(f0) >= 0.02f
         if (filtrNado) koefFiltra(f) else if (bqTip != 0) { bqTip = 0; bq.forEach { it.fill(0f) } }
@@ -171,6 +179,25 @@ class DjZvuk(private val rate: Int = Vstavka.RATE) {
         if (tip != bqTip) { bqTip = tip; bq.forEach { it.fill(0f) } }
     }
 
+
+    /**
+     * 2.8.28 (Александр 08.12: «микшеры и деки между собой не работают»): что общий пульт сейчас меняет — словами (пусто —
+     * ничего). Он стоит после дек: фильтр 92 % на МИКШЕРЕ глушит и деки, а на ДЕКАХ и FX его ручек не видно — пишем там.
+     */
+    fun opisanie(): String {
+        if (obhod) return ""                                        // «РЕЖИМ»: эффекты выключены — ничего не меняет
+        val t = ArrayList<String>()
+        if (abs(filtr) >= 0.02f) t += (if (filtr < 0) "фильтр: срез высоких " else "фильтр: срез низких ") + "${Math.round(abs(filtr) * 100)} %"
+        val imena = listOf("низкие", "середина", "верх")
+        val ubrany = listOf("низкие убраны", "середина убрана", "верх убран")
+        listOf(nizkie, srednie, vysokie).forEachIndexed { i, v ->
+            if (kill[i] || v <= -0.98f) t += ubrany[i]
+            else if (abs(v) >= 0.01f) t += "${imena[i]} ${String.format(java.util.Locale.ROOT, "%+.0f", polosaDb(v, false)).replace('-', '−')} дБ"
+        }
+        if (eho > 0.005f) t += "эхо ${Math.round(eho * 100)} %"
+        if (tishe) t += "«тише»"
+        return t.joinToString(" · ")
+    }
 
     /** Для /dj и окна пульта. */
     fun json(): String = "{\"filtr\":${r2(filtr)},\"nizkie\":${r2(nizkie)},\"srednie\":${r2(srednie)},\"vysokie\":${r2(vysokie)}," +

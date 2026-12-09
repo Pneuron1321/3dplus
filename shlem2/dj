@@ -8,7 +8,7 @@
 #   dj ubrat nizkie vkl|vykl    — убрать полосу кнопкой
 #   dj tishe vkl|vykl           — «тише»: музыка в 3 раза тише, говоришь поверх
 #   dj sbros                    — всё в ноль
-#   dj zapis start [golos]      — запись микса в «Музыка/Plus» на шлеме (golos — и голос с микрофона)
+#   dj zapis start [golos]      — запись микса в «Загрузки/Plus-miksy» на шлеме (мост 2.8.28; раньше «Музыка/Plus»)
 #   dj zapis stop | dj zapis    — кончить и сохранить | как идёт
 L=${0%/*}/plus-lib; [ -f "$L" ] || L=/usr/local/bin/plus-lib
 exec python3 -S "$L" dj "$@"

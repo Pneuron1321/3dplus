@@ -35,13 +35,16 @@ class DjOkno : Activity() {
         panel = DjPanel(this).also { setContentView(it) }
     }
 
-    override fun onResume() { super.onResume(); panel?.zhit(true) }
+    // 2.8.28: окно живёт, пока его ВИДНО (onStart…onStop), а не пока оно в фокусе: на Quest панель без фокуса
+    // получает onPause, но остаётся на экране — раньше пульт тогда замирал (▶ и деки показывали старое), а через минуту
+    // стоящие деки выгружались, хотя окно висело перед глазами.
+    override fun onStart() { super.onStart(); panel?.zhit(true) }
 
     override fun onRequestPermissionsResult(kod: Int, r: Array<out String>, otv: IntArray) {
         super.onRequestPermissionsResult(kod, r, otv)
         if (kod == DjPanel.RAZRESHENIE_KOD) panel?.trekiObnovit()                    // 2.8.21: разрешили «Музыку» — список
     }
-    override fun onPause() { panel?.zhit(false); super.onPause() }
+    override fun onStop() { panel?.zhit(false); super.onStop() }
     override fun onDestroy() { panel?.osvobodit(); super.onDestroy() }
 }
 
@@ -125,6 +128,11 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         m.spektr.copyInto(pult.spektr)
         val d = m.dj
         val eq = if (pult.eqCel >= 0) m.deki.fx[pult.eqCel].eq else d                       // 2.8.26: ВСЁ / A / B
+        pult.obshchij = d.opisanie()                                                        // 2.8.28: общий звук — словами
+        pult.obhod = m.obhod                                                                // 2.8.28 «РЕЖИМ» и схемы
+        pult.shemaAkt = fon.shemy.aktivnaya
+        for (i in 0 until DjPult.SHEM) pult.shemyZanyaty[i] = fon.shemy.zanyata(i + 1)
+        pult.shemaIzmeneno = fon.shemy.izmeneno(m)
         pult.izMosta("filtr", eq.filtr); pult.izMosta("nizkie", eq.nizkie); pult.izMosta("srednie", eq.srednie)
         pult.izMosta("vysokie", eq.vysokie)
         fon.svoiPady.kakie().copyInto(pult.svoiPady)
@@ -174,7 +182,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val p = fon.pult
         pult.plejerZhiv = p.zhiv()
         val j = try { JSONObject(p.sostoyanie.ifEmpty { "{}" }) } catch (e: Exception) { return }
-        pult.igraet = j.optBoolean("igraet")
+        pult.igraet = p.igraetVidno()                                    // 2.8.28: и только что нажатый ▶ (плеер ещё не ответил)
         pult.trek = j.optString("trek"); pult.avtor = j.optString("avtor")
         pult.pleylist = j.optString("aktivnyy")
         val pl = j.optJSONArray("pleylisty")
@@ -208,7 +216,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             val v = e.getAxisValue(MotionEvent.AXIS_VSCROLL); val h = e.getAxisValue(MotionEvent.AXIS_HSCROLL)
-            if (pult.stik(e.x, e.y, h, v, android.os.SystemClock.uptimeMillis())) { invalidate(); return true }
+            if (pult.stik(e.x, e.y, h, v, android.os.SystemClock.uptimeMillis(), e.source)) { invalidate(); return true }
         }
         return super.onGenericMotionEvent(e)
     }
@@ -280,7 +288,17 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         }
     }
 
-    override fun sbros() { Hub.fon?.miks?.dj?.sbros() }
+    /** «СБРОС ЗВУКА»: 2.8.28 — то, что сейчас на ручках: «ПОЛОСЫ: ДЕКА A/B» — фильтр и полосы этой деки, «ВСЁ» — общий звук. */
+    override fun sbros() {
+        val m = Hub.fon?.miks ?: return
+        val n = pult.eqCel
+        if (n >= 0) {
+            val eq = m.deki.fx[n].eq
+            eq.filtr = 0f; eq.nizkie = 0f; eq.srednie = 0f; eq.vysokie = 0f; eq.kill.fill(false)
+            pult.soobshchit("Фильтр и полосы деки ${if (n == 0) "A" else "B"} — в ноль (общий звук пульта не трогал)")
+        } else m.dj.sbros()
+        Hub.fon?.djSohranit()
+    }
 
     override fun tik() { if (tikId > 0) zvuki.play(tikId, 0.35f, 0.35f, 2, 0, 1f) }
 
@@ -294,6 +312,27 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     override fun golosVZapis(da: Boolean) { Hub.djZapisDai()?.golos = da }
 
+    /** 2.8.28 «РЕЖИМ» и схемы эффектов — то же, что /dj (Fon.shema). */
+    override fun shema(k: String, n: Int) {
+        val f = Hub.fon ?: return
+        val q = when (k) {
+            "obhod" -> mapOf("obhod" to "perekl")
+            "zagruzit" -> mapOf("shema" to "$n")
+            "sohranit" -> mapOf("shema_sohrani" to "$n")
+            "vernut" -> mapOf("shema_vernut" to "1")
+            else -> return
+        }
+        f.shema(q)?.let { pult.soobshchit(it) }
+        sverit(true); invalidate()
+    }
+
+    /** 2.8.28: ▶/⏸ музыки — по намерению (PleerPult.pusk): пока плеер не ответил, второе нажатие — «стоп», а не «vkl» снова. */
+    override fun muzykaPusk(igraet: Boolean) {
+        val p = Hub.fon?.pult ?: return komanda(if (igraet) "stop" else "vkl")
+        p.pusk()
+        sverit(true); invalidate()
+    }
+
     // ---- деки ----
     override fun deka(n: Int, k: String, v: Float) {
         val f = Hub.fon ?: return
@@ -305,7 +344,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             "perehod" -> {                                                     // 2.8.24: кроссфейдер сам, 8 с
                 val s = dk.perehod(n, 8f)
                 pult.soobshchit(s.tekst)
-                if (s.ok) { f.budit(); if (pult.igraet) f.pult.komanda("stop") }
+                if (s.ok) { f.budit(); if (f.muzykaIgraet()) f.pult.stop() }
             }
             "cue" -> d.cueNazhat()
             "uho" -> if (n == 0) dk.uhoA = v > 0.5f else dk.uhoB = v > 0.5f
@@ -324,7 +363,9 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         val f = Hub.fon ?: return
         val t = f.dekaDop(n, q) ?: return
         if (!tiho) pult.soobshchit(t)
-        if (f.miks.deki.igrayut()) { f.budit(); if (pult.igraet) f.pult.komanda("stop") }
+        // 2.8.28: музыка на паузу — только когда дека заиграла (это решает Fon.dekaDop), а не от каждой ручки FX:
+        // раньше любое касание полосы/эффекта при играющей деке выключало фоновую музыку
+        if (f.miks.deki.igrayut()) f.budit()
     }
 
     // ---- 2.8.22 студия ----

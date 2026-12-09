@@ -99,7 +99,7 @@ import kotlin.concurrent.thread
  *                              (WAV), /studiya/paki, /studiya/pak?imya=&udalit=1, /studiya/sobrat[?krugov=N&petlya=1] — трек в
  *                              «Музыка/Plus-treki» с паспортом
  *   GET /efir/perehod[?v=svet|net|proba] -> световой переход основы эфира игра ↔ шлем (2.8.25): {"perehod":"svet|net"}
- *   GET /dj/zapis[?start=1&golos=1|stop=1] -> запись пульта (2.8.21): микс в «Музыка/Plus/plus-miks-….m4a» —
+ *   GET /dj/zapis[?start=1&golos=1|stop=1] -> запись пульта (2.8.21): микс в «Загрузки/Plus-miksy/plus-miks-….m4a» (2.8.28) —
  *                              {"idet","sek","golos","imya","sohranen","papka"}
  *   GET /snimok[?aifon=0]    -> «снимок» (2.8.20, Snimok): кадр эфира целиком (что видят зрители; без эфира — вид шлема)
  *                              JPEG в «Изображения/Plus»: {"ok","put","w","h","kb","otkuda":"efir|shlem"}; страница клипов
@@ -305,9 +305,27 @@ class FrameServer(
         acceptor = thread(name = "frame-server", isDaemon = true) {
             while (!s.isClosed) {
                 val client = try { s.accept() } catch (e: SocketException) { break }
-                thread(name = "frame-client", isDaemon = true) { serve(client) }
+                thread(name = "frame-client", isDaemon = true) {
+                    // 2.8.28 (журнал 07.12 23:01: «ПАДЕНИЕ в потоке frame-client: Broken pipe»): клиент ушёл раньше ответа —
+                    // чаще всего кусок музыки (/fon ждёт места в очереди, а плеер успел остановиться). Мост от этого не падал
+                    // (поток один на запрос), но в журнале было «ПАДЕНИЕ». Теперь — тихо, строкой раз в минуту.
+                    try { serve(client) } catch (e: java.io.IOException) { obryv(e) }
+                }
             }
         }
+    }
+
+    @Volatile private var obryvov = 0
+    @Volatile private var obryvMs = 0L
+
+    /** Клиент оборвал соединение (Broken pipe, сброс, таймаут чтения): не ошибка моста — счёт и строка в журнал раз в минуту. */
+    private fun obryv(e: java.io.IOException) {
+        obryvov++
+        val t = System.currentTimeMillis()
+        if (t - obryvMs < 60_000) return
+        obryvMs = t
+        try { Pamyat.zapis("сеть моста: клиент ушёл раньше ответа ($obryvov раз; последний — ${e.javaClass.simpleName}: ${e.message}) — не страшно") } catch (x: Throwable) { }
+        obryvov = 0
     }
 
     /** Порт свободен, когда stop() вернулся: JVM отпускает сокет, только когда

@@ -132,8 +132,14 @@ class DekaPetliTest {
         assertTrue(log.last(), log.last().startsWith("dop 1 {gain="))
         p.stranica = DjPult.DEKI
         val o = p.el("obzor_a").r
-        p.stik(o.cx, o.cy, 1f, 0f, 2000)                                       // по волне вбок — джог
-        assertEquals("dop 0 {jog=1.00}", log.last())
+        p.stik(o.cx, o.cy, 1f, 0f, 2000)                                       // по волне вбок — перемотка (2.8.28)
+        assertEquals("dop 0 {sdvig=0.50}", log.last())
+        p.stik(o.cx, o.cy, 0f, -1f, 2100)                                      // вниз — назад
+        assertEquals("dop 0 {sdvig=-0.50}", log.last())
+        DjPult.STIK_PEREMOTKA_S = 2f
+        p.stik(o.cx, o.cy, 0f, 1f, 2200)
+        assertEquals("dop 0 {sdvig=2.00}", log.last())
+        DjPult.STIK_PEREMOTKA_S = 0.5f
         assertFalse(p.stik(5f, 5f, 0f, 1f, 3000))                              // мимо всего — ничего
         DjPult.STIK_NAOBOROT = true
         p.stranica = DjPult.MIKS; p.znach["filtr"] = 0.3f

@@ -24,7 +24,7 @@ object DjSostoyanie {
         return "{\"dj\":${m.dj.json()},\"deki\":{\"a\":${deka(d.a)},\"b\":${deka(d.b)},\"kross\":${f(d.kross)},\"kanal_a\":${f(d.kanalA)}," +
             "\"kanal_b\":${f(d.kanalB)},\"uho_a\":${d.uhoA},\"uho_b\":${d.uhoB}}," +
             "\"igra\":{\"gromkost\":${f(IgraMiks.gromkost)},\"avto\":${IgraMiks.avto},\"glubina\":${f(IgraMiks.glubina)}}," +
-            "\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"dop\":[${dop(m, 0)},${dop(m, 1)}]," +
+            "\"stik_naoborot\":${DjPult.STIK_NAOBOROT},\"stik_peremotka\":${f(DjPult.STIK_PEREMOTKA_S)},\"stik_sila\":${f(DjPult.STIK_SILA)},\"dop\":[${dop(m, 0)},${dop(m, 1)}]," +
             "\"okno\":{\"stranica\":${FrameServer.json(okno.stranica)}," +
             "\"tik\":${okno.tik},\"shtorka_a\":${okno.shtorkaA},\"shtorka_b\":${okno.shtorkaB}}}"
     }
@@ -61,6 +61,8 @@ object DjSostoyanie {
             g.num("glubina")?.let { IgraMiks.glubina = it.toFloat().coerceIn(0f, 0.9f) }
         }
         DjPult.STIK_NAOBOROT = o.bool("stik_naoborot") ?: false
+        DjPult.STIK_PEREMOTKA_S = o.num("stik_peremotka")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.1f, 5f) ?: 0.5f   // 2.8.28
+        DjPult.STIK_SILA = o.num("stik_sila")?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.2f, 5f) ?: 1f
         (o["dop"] as? List<*>)?.forEachIndexed { i, x -> @Suppress("UNCHECKED_CAST") (x as? Map<String, Any?>)?.let { if (i < 2) dopPrimenit(it, m, i) } }
         val ok = o.obj("okno")
         return Okno(ok?.str("stranica")?.takeIf { it in setOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA) } ?: DjPult.MIKS, ok?.bool("tik") ?: true,

@@ -935,8 +935,34 @@ def rezhim(r):
             'Пока говорю вслух.')
         return
     open(REZHIM, 'w').write(r)
-    say('Теперь в ухо.' if r == 'uho' else
-        'Теперь вслух.')
+    # 08.12 (эфир Day 54: «плюс плюс вслух» — ни звука, ни слова, Александр решил, что не услышан): подтверждение
+    # сразу — коротким звуком моста в шлем и словом только ему в ухо, мимо очереди ответов (как итог клипа).
+    zvuk_mosta('otvet')
+    v_uho('В ухо.' if r == 'uho' else 'Вслух.')
+    print(time.strftime('%H:%M:%S'), 'режим', r, '— подтвердил звуком и словом в ухо', flush=True)
+
+
+def zvuk_mosta(imya):
+    """Короткий звук моста в шлем, не в эфир (/zvuk, 2.8.6): otvet, novyy, vazhno, narushenie, soobshchenie."""
+    try:
+        urllib.request.urlopen('%s/zvuk?imya=%s' % (EAR.rsplit('/ear', 1)[0], imya), timeout=2).read()
+    except Exception:
+        pass
+
+
+def v_uho(tekst):
+    """Короткая фраза только Александру: голосу файлом .uho (как итог клипа); голоса нет — как обычно (skazhi)."""
+    if not demon_zhiv():
+        say(tekst)
+        return
+    try:
+        os.makedirs(G_Q, exist_ok=True)
+        put = os.path.join(G_Q, '%d.uho' % time.time_ns())
+        with open(put + '.tmp', 'w') as f:
+            f.write(tekst)
+        os.replace(put + '.tmp', put)
+    except OSError:
+        say(tekst)
 
 
 def rechi_net(wav, ot=0.0):

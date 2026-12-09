@@ -54,13 +54,15 @@ class KlipyGalereya(ctx: Context) : KlipyStranica.Galereya {
                     c.getLong(2) * 1000L, 0L, c.getLong(3), foto = true)
             }
         } catch (e: Exception) { }
-        try {                                                   // 2.8.21: записи DJ-пульта — свои файлы «Музыка/Plus»
+        // 2.8.21: записи DJ-пульта — свои файлы; 2.8.28: новые в «Загрузки/Plus-miksy», старые — «Музыка/Plus»
+        val miksyBylo = HashSet<String>()                        // копия старой записи в новой папке — одна
+        for (papka in listOf(DjZapis.PAPKA, DjZapis.PAPKA_STARAYA)) try {
             ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE,
                 MediaStore.Audio.AudioColumns.DURATION), gde,
-                arrayOf(DjZapis.PAPKA + "/", DjZapis.PAPKA), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
-                while (c.moveToNext()) out += KlipyStranica.Klip(c.getLong(0), c.getString(1) ?: "miks.m4a",
-                    c.getLong(2) * 1000L, c.getLong(4), c.getLong(3), audio = true)
+                arrayOf("$papka/", papka), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext()) if (miksyBylo.add(c.getString(1) ?: "")) out += KlipyStranica.Klip(c.getLong(0),
+                    c.getString(1) ?: "miks.m4a", c.getLong(2) * 1000L, c.getLong(4), c.getLong(3), audio = true)
             }
         } catch (e: Exception) { }
         return out

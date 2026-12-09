@@ -17,11 +17,14 @@ object DekaZagruzka {
     /** Загрузить [uri] на [deka] в фоне; [gotovo] — когда кончили (null — удачно, иначе почему нет). */
     fun zagruzit(ctx: Context, uri: Uri, nazvanie: String, id: Long, deka: DekaZvuk, gotovo: (String?) -> Unit = {},
                  poz0: Double = 0.0, cue0: Long = 0L, igrat: Boolean = false) {
+        deka.gruzitsya.incrementAndGet()                                   // 2.8.28: повторный «▶» во время загрузки — не заново
         thread(name = "deka-${deka.imya}", isDaemon = true) {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            val o = try { raskodirovat(ctx, uri, nazvanie, id, deka, poz0, cue0, igrat) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
-            if (o != null) { deka.oshibka = o; Pamyat.zapis("дека ${deka.imya}: «$nazvanie» не загрузилась — $o") }
-            gotovo(o)
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                val o = try { raskodirovat(ctx, uri, nazvanie, id, deka, poz0, cue0, igrat) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
+                if (o != null) { deka.oshibka = o; Pamyat.zapis("дека ${deka.imya}: «$nazvanie» не загрузилась — $o") }
+                gotovo(o)
+            } finally { deka.gruzitsya.decrementAndGet() }
         }
     }
 

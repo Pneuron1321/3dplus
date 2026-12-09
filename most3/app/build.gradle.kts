@@ -13,8 +13,8 @@ android {
         applicationId = "com.questclaude.most3"
         minSdk = 29
         targetSdk = 34
-        versionCode = 334
-        versionName = "3.3.4"
+        versionCode = 335
+        versionName = "3.3.5"
         ndk { abiFilters += "arm64-v8a" }
     }
 

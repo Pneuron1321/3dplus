@@ -97,8 +97,12 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     private val djFayl = File(nastroyki.parentFile ?: dir, "dj-sostoyanie.json")
     @Volatile var okno = DjSostoyanie.Okno(DjPult.MIKS, true)
 
+    /** 2.8.28: схемы эффектов (6 ячеек) и «РЕЖИМ» (обход эффектов) — fx-shemy.json, переживают перезапуск. */
+    val shemy = FxShemy(File(nastroyki.parentFile ?: dir, "fx-shemy.json"))
+
     init {
         zagruzit(); studiyaZagruzit(); djZagruzit()
+        shemy.prochitat(miks)
         try { katalog = MuzKatalog.izJson(katalogFayl.readText()) } catch (e: Exception) { }
     }
 
@@ -150,10 +154,32 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
 
     /** 2.8.21 DJ-пульт: ручки звука (DjZvuk.upr) и что сейчас. */
     override fun dj(q: Map<String, String>): String {
-        val igra = IgraMiks.upr(q) || (q["stik_naoborot"]?.let { DjPult.STIK_NAOBOROT = it == "1"; true } ?: false)   // 2.8.24 / 2.8.26
+        val igra = IgraMiks.upr(q) or (q["stik_naoborot"]?.let { DjPult.STIK_NAOBOROT = it == "1"; true } ?: false) or   // 2.8.24 / 2.8.26
+            (q["stik_peremotka"]?.replace(',', '.')?.toFloatOrNull()?.takeIf { it.isFinite() }?.let {                  // 2.8.28
+                DjPult.STIK_PEREMOTKA_S = it.coerceIn(0.1f, 5f); true } ?: false) or
+            (q["stik_sila"]?.replace(',', '.')?.toFloatOrNull()?.takeIf { it.isFinite() }?.let {
+                DjPult.STIK_SILA = it.coerceIn(0.2f, 5f); true } ?: false)
         if (miks.dj.upr(q) || igra) djSohranit()
-        return "{\"dj\":${miks.dj.json()},\"gromkost\":{\"shlem\":${proc(miks.gromShlem)},\"efir\":${proc(miks.gromEfir)}}," +
-            "\"duck\":${okr2(miks.duck)},\"igra\":${IgraMiks.json()}}"
+        val sh = shema(q)
+        return "{\"dj\":${miks.dj.json()},\"shemy\":${shemy.json(miks)}," + (sh?.let { "\"soobshchenie\":${FrameServer.json(it)}," } ?: "") +
+            "\"gromkost\":{\"shlem\":${proc(miks.gromShlem)},\"efir\":${proc(miks.gromEfir)}}," +
+            "\"duck\":${okr2(miks.duck)},\"igra\":${IgraMiks.json()},\"stik\":{\"sila\":${okr2(DjPult.STIK_SILA)}," +
+            "\"peremotka\":${okr2(DjPult.STIK_PEREMOTKA_S)},\"zhurnal\":[${DjPult.stikZhurnal().joinToString(",") { FrameServer.json(it) }}]}}"
+    }
+
+    /**
+     * 2.8.28 «РЕЖИМ» и схемы (окно пульта, /dj, Плюс `dj rezhim|shema`): obhod=1|0|perekl — все эффекты в обход / снова;
+     * shema=N — загрузить, shema_sohrani=N — сохранить нынешние ручки, shema_vernut=1 — к загруженной. Ответ — словами (null — не про это).
+     */
+    fun shema(q: Map<String, String>): String? {
+        val t = ArrayList<String>()
+        q["obhod"]?.let { v -> t += shemy.obhod(miks, if (v == "perekl") !miks.obhod else v == "1") }
+        q["shema_sohrani"]?.toIntOrNull()?.let { t += shemy.sohranit(it, miks) }
+        q["shema"]?.toIntOrNull()?.let { t += shemy.zagruzit(it, miks) }
+        if (q["shema_vernut"] == "1") t += shemy.vernut(miks)
+        if (t.isEmpty()) return null
+        djSohranit()
+        return t.joinToString("; ")
     }
 
     private fun studiyaZagruzit() {
@@ -291,7 +317,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 dop = ",\"postavil\":${FrameServer.json(t.imya)},\"deka\":\"${dd.imya}\"" +
                     (if (dd.igraet && dd.nazvanie.isNotEmpty()) ",\"bylo\":${FrameServer.json(dd.nazvanie)}" else "")
                 DekaZagruzka.zagruzit(ctx, DekaTreki.uri(t.id), t.imya, t.id, dd, igrat = igrat)
-                if (igrat) { budit(); if (muzykaIgraet()) pult.komanda("stop") }
+                if (igrat) { budit(); if (muzykaIgraet()) pult.stop() }
                 izm = true
             } else q["igraj"]?.let { dekaPusk(nomer, it == "1"); izm = true }
             if (q["cue"] == "1") { dd.cueNazhat(); izm = true }
@@ -318,7 +344,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             val n = DekaTreki.nomerDeki(v) ?: return "{\"ok\":false,\"oshibka\":\"переход — на a или b\"}"
             val s = dk.perehod(n, q["sek"]?.toFloatOrNull() ?: 8f, q["ostavit"] == "1")
             dop += ",\"perehod\":{\"ok\":${s.ok},\"tekst\":${FrameServer.json(s.tekst)}}"
-            if (s.ok && muzykaIgraet()) pult.komanda("stop")
+            if (s.ok && muzykaIgraet()) pult.stop()
             izm = true
         }
         d(q["kross"])?.let { v ->
@@ -336,13 +362,15 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     /**
      * 2.8.26 — деке: povtor=1|0 (по кругу), petlya=1/4…16|0, petlya_x=2|0.5, roll=1/4…|0 (держать/отпустить), metka=1–4
      * [&udalit=1], tormoz=1, gain=дБ, filtr|nizkie|srednie|vysokie=−1…1, ubrat=n|s|v &da=1|0, fx=eho|flanger|reverb|gejt|krash|
-     * shum|net, fx_sila=0…1 (или %), fx_dolya=1/4…4, fx_vkl=1|0, diapazon=8|16|50, jog=±1. Ответ — что сделано (или null).
+     * shum|net, fx_sila=0…1 (или %), fx_dolya=1/4…4, fx_vkl=1|0, diapazon=8|16|50, jog=±1, sdvig=±секунд (2.8.28: перемотка,
+     * и на стоящей деке). Ответ — что сделано (или null).
      * То же зовёт окно пульта (вкладка FX) и правый стик.
      */
     fun dekaDop(n: Int, q: Map<String, String>): String? {
         val d = miks.deki.deka(n)
         val fx = miks.deki.fx[n]
         val t = ArrayList<String>()
+        val igrala = d.igraet                                            // 2.8.28: заиграла ли от этой команды (метка, петля)
         fun dol(s: String?): Double? = s?.trim()?.let { x -> if ('/' in x) x.split('/').let { (a, b) -> (a.toDoubleOrNull() ?: return null) / (b.toDoubleOrNull() ?: return null) } else x.replace(',', '.').toDoubleOrNull() }
         q["povtor"]?.let { d.povtor = it == "1"; t += if (d.povtor) "по кругу" else "не по кругу" }
         q["petlya"]?.let { v -> val x = dol(v) ?: 0.0
@@ -362,6 +390,10 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         q["fx_vkl"]?.let { fx.vkl = it == "1" && fx.tip != DekaFx.NET; t += if (fx.vkl) "эффект вкл" else "эффект выкл" }
         q["diapazon"]?.toIntOrNull()?.let { d.diapazon = (it.coerceIn(8, 50) / 100f); d.temp = d.temp.coerceIn(-d.diapazon, d.diapazon); t += "темп ±${it.coerceIn(8, 50)} %" }
         q["jog"]?.replace(',', '.')?.toFloatOrNull()?.let { d.bend = (d.bend + it * 0.04f).coerceIn(-0.5f, 0.5f) }
+        q["sdvig"]?.replace(',', '.')?.toFloatOrNull()?.takeIf { it.isFinite() && it != 0f }?.let {   // 2.8.28: перемотка, ± секунд
+            d.sdvinut(it.toDouble() * DekaZvuk.RATE)
+            t += "перемотка ${"%+.1f".format(Locale.ROOT, it)} с"
+        }
         q["klyuch"]?.let { d.klyuch = it == "1"; t += if (d.klyuch) "KEY LOCK: темп без смены высоты" else "KEY LOCK выкл" }
         if (q["vhod"] == "1") t += d.petlyaVhod()
         if (q["vyhod"] == "1") t += d.petlyaVyhod()
@@ -370,8 +402,23 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             t += if (z == null) "нечего взять" else svoiPady.postavit(p - 1, z)?.let { "сэмпл в пэд $p (${"%.1f".format(Locale.ROOT, it)} с)" } ?: "сэмпл пустой"
         }
         if (t.isEmpty()) return null
+        if (!igrala && d.igraet) zaigrala(n)                            // 2.8.28: метка на стоящей деке и т. п.
         if (miks.deki.igrayut()) budit()
         return "${d.imya}: " + t.joinToString(", ")
+    }
+
+    /**
+     * 2.8.28: дека [n] только что заиграла не кнопкой ▶ (горячая метка, петля): звук выгружен (окно закрывали) — загрузить
+     * с того же места, как «▶»; фон (muzyka) — на паузу. Раньше метка на выгруженной деке «играла» молча.
+     */
+    private fun zaigrala(n: Int) {
+        val d = miks.deki.deka(n)
+        if (d.igraet && d.nuzhnaZagruzka() && d.gruzitsya.get() == 0) {
+            val ctx = Hub.app
+            if (ctx != null) DekaZagruzka.zagruzit(ctx, DekaTreki.uri(d.id), d.nazvanie, d.id, d, poz0 = d.poz, cue0 = d.cue, igrat = true)
+            else d.igraet = false
+        }
+        if (muzykaIgraet()) pult.stop()
     }
 
     /** 2.8.24: «▶» деки (окно и Плюс): [igrat] null — переключить; выгружен звук — загрузить и играть с места; заиграла — фон на паузу. */
@@ -380,18 +427,23 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         if (!(igrat ?: !d.igraet)) { d.igraet = false; return }
         if (d.igraet) return
         if (d.nuzhnaZagruzka()) {
+            if (d.gruzitsya.get() > 0) return                           // 2.8.28: уже грузится по «▶» — заново не начинать
             val ctx = Hub.app ?: return
             DekaZagruzka.zagruzit(ctx, DekaTreki.uri(d.id), d.nazvanie, d.id, d, poz0 = d.poz, cue0 = d.cue, igrat = true)
         } else {
             d.pusk()
             if (!d.igraet) return
+            if (d.nuzhnaZagruzka() && d.gruzitsya.get() == 0) {          // 2.8.28: звук выгрузили между проверкой и «▶» — загрузить
+                val ctx = Hub.app ?: run { d.igraet = false; return }
+                DekaZagruzka.zagruzit(ctx, DekaTreki.uri(d.id), d.nazvanie, d.id, d, poz0 = d.poz, cue0 = d.cue, igrat = true)
+            }
         }
         budit()
-        if (muzykaIgraet()) pult.komanda("stop")                       // деки заиграли — фон (muzyka) на паузу
+        if (muzykaIgraet()) pult.stop()                                // деки заиграли — фон (muzyka) на паузу
     }
 
-    /** Фоновая музыка (muzyka) играет — по её последнему состоянию. */
-    fun muzykaIgraet(): Boolean = pult.zhiv() && Json.obekt(pult.sostoyanie)?.get("igraet") == true
+    /** Фоновая музыка (muzyka) играет — по её последнему состоянию; 2.8.28: и только что нажатый ▶ (плеер ещё не ответил). */
+    fun muzykaIgraet(): Boolean = pult.igraetVidno()
 
     /** 2.8.21: деки пульта заиграли — поток музыки нужен, даже если фоновой очереди нет. */
     fun budit() = zapustit()

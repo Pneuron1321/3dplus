@@ -32,6 +32,10 @@ class DjPult(private val d: Deystviya) {
     interface Deystviya {
         /** Плееру muzyka: vkl, stop, sled, pred, pleylist ИМЯ, vse. */
         fun komanda(k: String, a: String = "")
+        /** 2.8.28: ▶/⏸ фоновой музыки — окно помнит нажатое, пока плеер не подтвердит (PleerPult.pusk). */
+        fun muzykaPusk(igraet: Boolean) { komanda(if (igraet) "stop" else "vkl") }
+        /** 2.8.28 «РЕЖИМ» и схемы: obhod (переключить), zagruzit N, sohranit N, vernut. */
+        fun shema(k: String, n: Int = 0) {}
         /** Ручки звука: filtr, nizkie, srednie, vysokie (−1…1), eho (0…1), duck (0…1 — насколько тише под голосом). */
         fun ruchka(id: String, v: Float)
         /** Убрать полосу (0 низкие, 1 середина, 2 высокие). */
@@ -93,14 +97,28 @@ class DjPult(private val d: Deystviya) {
     }
 
     val elementy: List<El> = listOf(
-        // верх: плейлист ‹ › и звук клавиш
-        El("pl_pred", Tip.KNOPKA, "‹", 1196f, 28f, 88f, 88f, ""),
-        El("pl_sled", Tip.KNOPKA, "›", 1480f, 28f, 88f, 88f, ""),
-        El("tik", Tip.PEREKL, "ЩЕЛЧОК", 1004f, 36f, 168f, 72f, ""),
+        // верх: плейлист ‹ › и звук клавиш (2.8.28: на МИКШЕРЕ и в СТУДИИ; на ДЕКАХ и FX там — кнопки дек)
+        El("pl_pred", Tip.KNOPKA, "‹", 1196f, 28f, 88f, 88f, VERH_PLEER),
+        El("pl_sled", Tip.KNOPKA, "›", 1480f, 28f, 88f, 88f, VERH_PLEER),
+        El("tik", Tip.PEREKL, "ЩЕЛЧОК", 1004f, 36f, 168f, 72f, VERH_PLEER),
+        // 2.8.28 (Александр 05.12: «микшеры закрывают play и паузу», «во вкладке FX нет доступа к декам — ни к плею, ни к
+        // следующему, приходится переключать вкладки»): ▶/⏸, CUE и ТРЕК обеих дек — вверху на ДЕКАХ и FX, всегда видны
+        El("vpusk_a", Tip.KNOPKA, "▶", 812f, 28f, 88f, 88f, VERH_DEKI),
+        El("vcue_a", Tip.KNOPKA, "CUE", 910f, 36f, 92f, 72f, VERH_DEKI),
+        El("vtrek_a", Tip.KNOPKA, "ТРЕК", 1012f, 36f, 112f, 72f, VERH_DEKI),
+        El("vpusk_b", Tip.KNOPKA, "▶", 1226f, 28f, 88f, 88f, VERH_DEKI),
+        El("vcue_b", Tip.KNOPKA, "CUE", 1324f, 36f, 92f, 72f, VERH_DEKI),
+        El("vtrek_b", Tip.KNOPKA, "ТРЕК", 1426f, 36f, 112f, 72f, VERH_DEKI),
         El("tab_miks", Tip.VKLADKA, "МИКШЕР", 240f, 36f, 144f, 72f, ""),
         El("tab_deki", Tip.VKLADKA, "ДЕКИ", 392f, 36f, 104f, 72f, ""),
         El("tab_fx", Tip.VKLADKA, "FX", 504f, 36f, 80f, 72f, ""),          // 2.8.26: петли, метки, гейн, полосы, эффекты дек
         El("tab_studiya", Tip.VKLADKA, "СТУДИЯ", 592f, 36f, 144f, 72f, ""),
+        // 2.8.28 (Александр 08–09.12): «РЕЖИМ» — все эффекты выкл/вкл (ручки на местах) и схемы эффектов 1–6 — ряд под
+        // вкладками на МИКШЕРЕ и FX (там, где раньше был спектр; на ДЕКАХ спектр остался)
+        El("rezhim", Tip.KNOPKA, "ЭФФЕКТЫ", 40f, 124f, 250f, 72f, RYAD_FX),
+        *Array(SHEM) { El("sh${it + 1}", Tip.KNOPKA, "${it + 1}", 420f + it * 92f, 124f, 84f, 72f, RYAD_FX) },
+        El("sh_sohr", Tip.KNOPKA, "СОХРАНИТЬ В…", 990f, 124f, 260f, 72f, RYAD_FX),
+        El("sh_vernut", Tip.KNOPKA, "ВЕРНУТЬ СХЕМУ", 1270f, 124f, 220f, 72f, RYAD_FX),
         // транспорт и голос
         El("pred", Tip.KNOPKA, "⏮", 40f, 236f, 112f, 112f),
         El("pusk", Tip.KNOPKA, "⏯", 168f, 220f, 144f, 144f),
@@ -285,8 +303,11 @@ class DjPult(private val d: Deystviya) {
     }
 
     /** Видно ли (рисовать) элемент на этой странице: под выехавшей до конца шторкой карточки деки не видно. */
+    /** На этой ли вкладке элемент: "" — на всех, "a+b" — на нескольких (2.8.28). */
+    fun naStranice(e: El) = e.str.isEmpty() || e.str == stranica || ('+' in e.str && stranica in e.str.split('+'))
+
     fun vidno(e: El): Boolean {
-        if (!(e.str.isEmpty() || e.str == stranica)) return false
+        if (!naStranice(e)) return false
         if (e.shN >= 0) return shtorkaDolya[e.shN] > 0f
         val n = podShtorkoj(e)
         return n < 0 || shtorkaDolya[n] < 1f
@@ -444,7 +465,7 @@ class DjPult(private val d: Deystviya) {
     private fun postavit(e: El, v0: Float) {
         val dvuh = e.tip == Tip.RUCHKA || e.tip == Tip.GORIZ
         val v = if (dvuh) v0.coerceIn(-1f, 1f) else v0.coerceIn(0f, 1f)
-        val v1 = if (dvuh && abs(v) < 0.04f) 0f else v                          // у середины — щелчок в 0
+        val v1 = if (dvuh && abs(v) < SHCHELCHOK) 0f else v                     // у середины — щелчок в 0
         if (v1 == znach[e.id]) return
         znach[e.id] = v1
         when {
@@ -465,7 +486,7 @@ class DjPult(private val d: Deystviya) {
 
     private fun nazhat(id: String) {
         when (id) {
-            "pusk" -> d.komanda(if (igraet) "stop" else "vkl")
+            "pusk" -> d.muzykaPusk(igraet)
             "pred", "sled" -> d.komanda(id)
             "pl_pred", "pl_sled" -> {
                 if (pleylisty.isEmpty()) return
@@ -476,8 +497,8 @@ class DjPult(private val d: Deystviya) {
             "zapis" -> d.zapis()
             "skor_m" -> d.komanda("skorost", "-")                     // 2.8.24: скорость фоновой музыки
             "skor_p" -> d.komanda("skorost", "+")
-            "pusk_a", "pusk_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "pusk")
-            "cue_a", "cue_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "cue")
+            "pusk_a", "pusk_b", "vpusk_a", "vpusk_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "pusk")
+            "cue_a", "cue_b", "vcue_a", "vcue_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "cue")
             "diap_a", "diap_b" -> { val n = if (id.endsWith("b")) 1 else 0; val nov = when (deki[n].diapazon) { 8 -> 16; 16 -> 50; else -> 8 }
                 d.dekaDop(n, mapOf("diapazon" to nov.toString())) }
             "pmen_a", "pmen_b" -> d.dekaDop(if (id.endsWith("b")) 1 else 0, mapOf("petlya_x" to "0.5"))
@@ -486,6 +507,13 @@ class DjPult(private val d: Deystviya) {
             "sempl_a", "sempl_b" -> { val n = if (id.endsWith("b")) 1 else 0; semplKuda = semplKuda % 7 + 1
                 d.dekaDop(n, mapOf("sempl" to semplKuda.toString(), "doli" to DekaFx.dolyaStr(deki[n].fxDolya))) }
             "eq_cel" -> eqCel = when (eqCel) { -1 -> 0; 0 -> 1; else -> -1 }                      // ВСЁ → A → B
+            "rezhim" -> d.shema("obhod")                                                           // 2.8.28
+            "sh_sohr" -> sohranyayu = !sohranyayu
+            "sh_vernut" -> { sohranyayu = false; d.shema("vernut") }
+            "sh1", "sh2", "sh3", "sh4", "sh5", "sh6" -> {
+                val n = id.last() - '0'
+                if (sohranyayu) { sohranyayu = false; d.shema("sohranit", n) } else d.shema("zagruzit", n)
+            }
             "pbol_a", "pbol_b" -> d.dekaDop(if (id.endsWith("b")) 1 else 0, mapOf("petlya_x" to "2"))
             "tormoz_a", "tormoz_b" -> d.dekaDop(if (id.endsWith("b")) 1 else 0, mapOf("tormoz" to "1"))
             "fdol_m_a", "fdol_m_b", "fdol_p_a", "fdol_p_b" -> {
@@ -500,7 +528,7 @@ class DjPult(private val d: Deystviya) {
             "zakr_a", "zakr_b" -> shtorkaOtkryt(if (id.endsWith("b")) 1 else 0, false)
             "svesti_a", "svesti_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "svesti")
             "perehod_a", "perehod_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "perehod")
-            "trek_a", "trek_b" -> { val n = if (id.endsWith("b")) 1 else 0; spisokPapka = ""; spisokSdvig = 0f; d.spisok(n) }
+            "trek_a", "trek_b", "vtrek_a", "vtrek_b" -> { val n = if (id.endsWith("b")) 1 else 0; spisokPapka = ""; spisokSdvig = 0f; d.spisok(n) }
             "st_pusk" -> { st.igraet = !st.igraet; d.studiya("pusk") }
             "uz0", "uz1", "uz2", "uz3" -> { st.uzor = id.last() - '0'; d.studiya("uzor", st.uzor) }
             "stupen" -> d.studiya("stupen", st.stupenN % 7 + 1)
@@ -582,6 +610,15 @@ class DjPult(private val d: Deystviya) {
     private var semplKuda = 0
     /** 2.8.26: чьи полосы на МИКШЕРЕ: −1 — всего микса, 0 — деки A, 1 — деки B. */
     @Volatile var eqCel = -1
+    /** 2.8.28: что общий звук пульта (МИКШЕР) меняет сейчас — словами (DjZvuk.opisanie); пусто — ничего. */
+    @Volatile var obshchij = ""
+    /** 2.8.28 «РЕЖИМ»: все эффекты в обходе; схемы — загруженная (0 — нет), занятые ячейки, сдвинуты ли ручки после неё. */
+    @Volatile var obhod = false
+    @Volatile var shemaAkt = 0
+    val shemyZanyaty = BooleanArray(SHEM)
+    @Volatile var shemaIzmeneno = false
+    /** Нажали «СОХРАНИТЬ В…» — следующий номер сохраняет, а не загружает. */
+    @Volatile var sohranyayu = false
 
     /** 2.8.26: тянут ползунок скорости — отпустят, тогда команда плееру. */
     @Volatile var skorTyanu = false
@@ -741,38 +778,60 @@ class DjPult(private val d: Deystviya) {
     /** Каждый кадр окна (~30/с): держат «−»/«+» темпа дольше 0,4 с — темп бежит, 8 шагов в секунду. true — перерисовать. */
     // ---- 2.8.26 правый стик Quest ----
     // Horizon OS отдаёт стик 2D-окну как прокрутку (MotionEvent.ACTION_SCROLL: AXIS_VSCROLL / AXIS_HSCROLL), пока луч на окне:
-    // наведи луч на ручку, фейдер, ползунок или волну деки — и веди стиком (вверх/вправо — больше). Отпустил на полсекунды —
+    // наведи луч на ручку, фейдер, ползунок или волну деки — и веди стиком (вверх/вправо — больше; на волне — перемотка
+    // вперёд, 2.8.28: раньше там был толчок скорости, он гас за доли секунды и на стоящей деке не делал ничего). Отпустил на полсекунды —
     // как будто отпустил палец (громкость — в файл, скорость и перемотка — плееру).
     private var stikEl: El? = null
     private var stikMs = 0L
 
     /** Стик под лучом в ([px], [py]): [h] — вбок, [v] — вверх/вниз. Ответ — было ли что двигать. */
-    fun stik(px: Float, py: Float, h: Float, v: Float, t: Long): Boolean {
-        if (spisokDlya >= 0) {                                               // список треков — листать
-            spisokSdvig = (spisokSdvig - v * STIK_SPISOK).coerceAtLeast(0f); return true
+    fun stik(px: Float, py: Float, h: Float, v: Float, t: Long, istochnik: Int = 0): Boolean {
+        val e0 = if (spisokDlya >= 0) null else pod(px, py)
+        stikZhurnal(t, istochnik, h, v, if (spisokDlya >= 0) "список" else e0?.id ?: "мимо")
+        if (spisokDlya >= 0) {                                               // список треков — листать (2.8.28: не дальше конца)
+            spisokSdvig = (spisokSdvig - v * STIK_SPISOK * STIK_SILA).coerceIn(0f, spisokMaks()); return true
         }
-        val e = pod(px, py) ?: return false
-        val z = if (STIK_NAOBOROT) -1f else 1f
+        val e = e0 ?: return false
+        val z = (if (STIK_NAOBOROT) -1f else 1f) * STIK_SILA
         val os = z * (if (e.tip == Tip.GORIZ || e.tip == Tip.POLOSA) (if (abs(h) > abs(v)) h else v) else (if (abs(v) >= abs(h)) v else h))
         if (os == 0f) return false
         when (e.tip) {
-            Tip.RUCHKA, Tip.RUCHKA0 -> postavit(e, (znach[e.id] ?: 0f) + os * STIK_SHAG * (if (e.tip == Tip.RUCHKA) 2f else 1f))
+            Tip.RUCHKA, Tip.RUCHKA0 -> postavit(e, stikZnach(e, os * STIK_SHAG * (if (e.tip == Tip.RUCHKA) 2f else 1f)))
             Tip.FADER -> {
                 val n = ((znach[e.id] ?: 1f) + os * STIK_SHAG * e.maks).coerceIn(0f, e.maks)
                 if (n == znach[e.id]) return true
                 znach[e.id] = n
                 if (e.id.startsWith("kanal_")) d.deka(nomer(e), "kanal", n) else d.gromkost(e.id, n, false)
             }
-            Tip.GORIZ -> postavit(e, (znach[e.id] ?: 0f) + os * STIK_SHAG * 2f)
+            Tip.GORIZ -> postavit(e, stikZnach(e, os * STIK_SHAG * 2f))
             Tip.POLOSA -> if (e.id == "muz_poz") {
                 if (muzDlit <= 0f) return false
                 muzPozTyanu = ((muzPozTyanu ?: (muzPoz / muzDlit).coerceAtLeast(0f)) + os * STIK_PEREMOTKA).coerceIn(0f, 1f)
-            } else d.dekaDop(nomer(e), mapOf("jog" to "%.2f".format(java.util.Locale.ROOT, os)), true)   // джог: подтолкнуть деку
+            } else d.dekaDop(nomer(e), mapOf("sdvig" to "%.2f".format(java.util.Locale.ROOT, os * STIK_PEREMOTKA_S)), true)   // 2.8.28: перемотка деки (и стоящей)
             else -> return false
         }
         stikEl = e; stikMs = t
         return true
     }
+
+    /**
+     * 2.8.28 (Александр 05.12: «прокручивает до центра, потом не работает»): у ручки с нулём посередине (полосы, фильтр,
+     * кроссфейдер, темп) щелчок в 0 ловил всё меньше [SHCHELCHOK] — шаг стика не нажатого до упора меньше, и ручка навсегда
+     * оставалась в 0. Теперь: перешёл середину — щелчок в 0, из 0 — сразу за щелчок.
+     */
+    private fun stikZnach(e: El, d: Float): Float {
+        val sejchas = znach[e.id] ?: 0f
+        val n = sejchas + d
+        if (e.tip != Tip.RUCHKA && e.tip != Tip.GORIZ) return n
+        return when {
+            sejchas == 0f && abs(n) < SHCHELCHOK -> Math.signum(d) * SHCHELCHOK
+            sejchas != 0f && Math.signum(n) != Math.signum(sejchas) -> 0f
+            else -> n
+        }
+    }
+
+    /** Сколько можно пролистать список (как пальцем). */
+    private fun spisokMaks() = (vidnyeTreki().size * STROKA - (SP_NIZ - SP_VERH)).coerceAtLeast(0f)
 
     /** Стик отпущен (полсекунды тишины) — как поднятый палец. */
     private fun stikKonec(t: Long): Boolean {
@@ -838,7 +897,7 @@ class DjPult(private val d: Deystviya) {
         ds(stranica); di(spisokDlya); df(spisokSdvig, 1f); ds(spisokPapka); di(treki.size); ds(spisokPusto); ds(navedeno)
         for (id in nazhato.sorted()) ds(id)
         for ((k, v) in znach.entries.sortedBy { it.key }) { ds(k); df(v, 1000f) }
-        if (stranica == MIKS) for (x in spektr) df(x, 24f)
+        if (stranica == DEKI) for (x in spektr) df(x, 24f)                                      // 2.8.28: спектр — на ДЕКАХ
         db(igraet); ds(trek); ds(avtor); ds(pleylist); di(pleylisty.size); db(plejerZhiv); db(mostEst)
         db(zapisIdet); dl(zapisSek); df(zapisUroven, 20f); dl(zapisSohranenMs); ds(zapisOshibka)
         if (stranica == DEKI) for (x in deki) {
@@ -853,6 +912,8 @@ class DjPult(private val d: Deystviya) {
             db(x.tormozit); db(x.vhod); if (stranica != DEKI) { ds(x.nazvanie); df(x.bpm, 10f) }
         }
         di(padPishet); for (x in svoiPady) db(x); di(eqCel)
+        for (x in deki) { db(x.igraet); df(x.gotovo, 100f); ds(x.oshibka) }                    // 2.8.28: ▶ дек вверху и на FX
+        ds(obshchij); db(obhod); di(shemaAkt); for (x in shemyZanyaty) db(x); db(shemaIzmeneno); db(sohranyayu)
         if (stranica == STUDIYA) {
             val s = st
             db(s.igraet); di(s.shag); di(s.uzorIgraet); di(s.uzor); di(s.bpm); db(s.tsep); ds(s.stupen); ds(s.lad); df(s.uroven, 20f); db(s.sobiraet)
@@ -883,6 +944,12 @@ class DjPult(private val d: Deystviya) {
         const val DEKI = "deki"
         const val STUDIYA = "studiya"
         const val FX = "fx"
+        /** 2.8.28: элемент на нескольких вкладках — через «+». */
+        const val VERH_PLEER = "$MIKS+$STUDIYA"
+        const val VERH_DEKI = "$DEKI+$FX"
+        /** 2.8.28: ряд «РЕЖИМ» и схем — на МИКШЕРЕ и FX. */
+        const val RYAD_FX = "$MIKS+$FX"
+        const val SHEM = 6
         /** Сетка студии (точки 1600×900): левый край, верх, клетка, шаг строк; шаги — по 4 с промежутком. */
         const val SET_X0 = 280f
         const val SET_Y0 = 204f
@@ -915,6 +982,25 @@ class DjPult(private val d: Deystviya) {
         const val STIK_KONEC_MS = 500L
         /** Стик «наоборот» (если на шлеме вверх уменьшает): /dj?stik_naoborot=1, `dj stik naoborot`. */
         @Volatile var STIK_NAOBOROT = false
+        /**
+         * 2.8.28 (Александр 05.12: «перемотка джойстиком не работает, только если зажму триггером и потяну»): стик на волне
+         * деки — перемотка, секунд на единицу прокрутки (вверх/вправо — вперёд). Своё — /dj?stik_peremotka=0.1…5.
+         */
+        @Volatile var STIK_PEREMOTKA_S = 0.5f
+        /** 2.8.28: сила стика (×): /dj?stik_sila=0.2…5, помнится. */
+        @Volatile var STIK_SILA = 1f
+        /** Щелчок двухсторонней ручки в 0 — ближе этого к середине. */
+        const val SHCHELCHOK = 0.04f
+        /** 2.8.28: что на деле присылает Quest от стика (последние 12 событий) — /dj, `dj stik`; по ним подстроить силу. */
+        private val STIK_ZHURNAL = ArrayDeque<String>()
+        private var stikPoslT = 0L
+        fun stikZhurnal(t: Long, istochnik: Int, h: Float, v: Float, chto: String) = synchronized(STIK_ZHURNAL) {
+            val dt = if (stikPoslT == 0L) 0L else (t - stikPoslT).coerceIn(0L, 99_999L)
+            stikPoslT = t
+            STIK_ZHURNAL.addLast(String.format(java.util.Locale.ROOT, "+%dмс ист=0x%x h=%.2f v=%.2f %s", dt, istochnik, h, v, chto))
+            while (STIK_ZHURNAL.size > 12) STIK_ZHURNAL.removeFirst()
+        }
+        fun stikZhurnal(): List<String> = synchronized(STIK_ZHURNAL) { STIK_ZHURNAL.toList() }
         const val ZAKRYT_W = 190f
         /** Пэды: звук из assets (0…6). */
         val PADY = listOf("zvuki/donat.mp3", "zvuki/folover.mp3", "zvuki/chat-soobshchenie.mp3", "zvuki/chat-otvet.mp3",

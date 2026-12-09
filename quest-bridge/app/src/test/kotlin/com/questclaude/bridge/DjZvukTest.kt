@@ -119,4 +119,16 @@ class DjZvukTest {
         assertTrue(sqrt(rmsSh) < 0.1 * sqrt(8000.0 * 8000 / 2 * 2 * FonMiks.BLOK * 10))
         assertEquals(rmsSh, rmsEf, rmsSh * 0.01 + 1)
     }
+
+    /** 2.8.28: что общий пульт меняет — словами (для ДЕК и FX); его состояние 08.12 — как в журнале Плюса. */
+    @Test fun opisanieObshchegoZvuka() {
+        val d = DjZvuk()
+        assertEquals("", d.opisanie())
+        d.upr(mapOf("filtr" to "-0.92", "nizkie" to "-0.154", "srednie" to "-0.692", "vysokie" to "-0.808", "eho" to "0.39"))
+        assertEquals("фильтр: срез высоких 92 % · низкие −4 дБ · середина −18 дБ · верх −21 дБ · эхо 39 %", d.opisanie())
+        d.sbros()
+        assertEquals("", d.opisanie())
+        d.kill[1] = true; d.vysokie = 0.5f; d.filtr = 0.3f
+        assertEquals("фильтр: срез низких 30 % · середина убрана · верх +3 дБ", d.opisanie())
+    }
 }

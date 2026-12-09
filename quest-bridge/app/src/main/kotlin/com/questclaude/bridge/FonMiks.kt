@@ -54,6 +54,10 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
     val studiya = Studiya(StudiyaZvuki())
     private val ul = FloatArray(BLOK)
     private val ur = FloatArray(BLOK)
+    /** 2.8.28 «РЕЖИМ»: все эффекты (общие и обеих дек) — в обход, ручки на местах; громкости, гейн, темп — как были. */
+    var obhod: Boolean
+        get() = dj.obhod
+        set(v) { dj.obhod = v; deki.fx.forEach { it.obhod = v } }
 
     /** Кадров в очереди. */
     val ochered: Int get() = synchronized(lock) { ostalos }
