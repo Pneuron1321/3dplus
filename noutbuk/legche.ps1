@@ -47,7 +47,8 @@ $LISHNEE = @('chrome', 'firefox', 'opera', 'opera_gx', 'brave', 'vivaldi', 'msed
     'microsoft.photos', 'hxoutlook', 'hxtsr', 'winstore.app', 'googleupdate', 'microsoftedgeupdate', 'adobearm',
     'acrotray', 'jusched', 'ccleaner', 'ccleaner64', 'widgets', 'widgetservice', 'phoneexperiencehost', 'yourphone',
     'gamebar', 'gamebarftserver', 'xboxappservices', 'xboxpcapp', 'cortana', 'searchprotocolhost', 'searchfilterhost',
-    'perplexity', 'chatgpt', 'copilot')
+    'perplexity', 'chatgpt', 'copilot',
+    'mediasdk_server')           # 11.12: его сервер для очков Meta (не из папки Live Studio — та проверка раньше)
 # службы на время эфира (диск и сеть): после перезагрузки или -Vernut — снова
 $SLUZHBY = @('wuauserv', 'UsoSvc', 'BITS', 'DoSvc', 'WSearch', 'SysMain', 'DiagTrack')
 
