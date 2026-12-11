@@ -32,7 +32,7 @@ $OSTAVIT = @('system', 'idle', 'registry', 'smss', 'csrss', 'wininit', 'winlogon
     'consent', 'tabtip', 'inputpersonalization', 'systemsettings', 'systemsettingsbroker', 'mmc', 'regedit', 'notepad',
     'winword', 'excel', 'powerpnt', 'outlook', 'onenote', 'wordpad', 'mspaint', 'calc')
 # по шаблону: драйверы и железо ноутбука, звук, сеть, защита, сам эфир
-$OSTAVIT_SHABLON = @('*tiktok*', '*live studio*', '*livestudio*', 'mpv*', 'yt-dlp*', 'ffmpeg*', 'streamlink*', 'obs*',
+$OSTAVIT_SHABLON = @('*tiktok*', '*live studio*', '*livestudio*', 'vlc*', 'mpv*', 'yt-dlp*', 'ffmpeg*', 'streamlink*', 'obs*',
     'syntp*', '*synaptics*', 'rtk*', 'rav*', '*realtek*', 'stac*', 'sttray*', 'idt*', 'ati*', 'amd*', 'radeon*', 'ccc*',
     'mom*', '*audio*', '*wlan*', '*wifi*', '*wireless*', '*bluetooth*', 'hpwmisvc', 'hpqwmiex', 'hpmsgsvc', '*hotkey*',
     '*quicklaunch*', '*battery*', '*vpn*', '*punto*', '*keyboard*', '*defender*', '*kaspersky*', 'avp*', 'avast*', 'avg*',
@@ -311,7 +311,7 @@ foreach ($r in $REG) { RegPostavit $r[0] $r[1] 0 }
 Write-Host 'Прозрачность окон и запись Game Bar — выключены.'
 
 # ---------- эфир: плеер и Live Studio ----------
-$mpv = Get-Command mpv -ErrorAction SilentlyContinue
+$mpv = $null      # 11.12: сборка mpv падает на A8-3510MX (код -1073741795) — плеер теперь VLC, его запускает Александр
 if ($ssylka -and $mpv -and -not (Get-Process mpv -ErrorAction SilentlyContinue)) {
     $o = if ($Da) { 'д' } else { Read-Host "Открыть эфир в плеере ($ssylka)? Д/Н" }
     if ($o -match '^[дdДDyY]') {
@@ -335,7 +335,7 @@ if ($ls -and $ls.Count) {
     foreach ($p in $ls) { try { $p.PriorityClass = 'High' } catch { } }
     Write-Host ('Live Studio — высокий приоритет: {0}.' -f ((@($ls | ForEach-Object ProcessName | Select-Object -Unique)) -join ', ')) -ForegroundColor Green
 } else { Write-Host 'Live Studio не появилась — запусти её и запусти скрипт ещё раз (он только поднимет приоритет).' }
-foreach ($p in @(Get-Process mpv -ErrorAction SilentlyContinue)) { try { $p.PriorityClass = 'AboveNormal' } catch { } }
+foreach ($p in @(Get-Process mpv, vlc -ErrorAction SilentlyContinue)) { try { $p.PriorityClass = 'AboveNormal' } catch { } }
 
 Start-Sleep -Seconds 2
 Write-Host ''
