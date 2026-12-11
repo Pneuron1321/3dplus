@@ -48,7 +48,8 @@ $LISHNEE = @('chrome', 'firefox', 'opera', 'opera_gx', 'brave', 'vivaldi', 'msed
     'acrotray', 'jusched', 'ccleaner', 'ccleaner64', 'widgets', 'widgetservice', 'phoneexperiencehost', 'yourphone',
     'gamebar', 'gamebarftserver', 'xboxappservices', 'xboxpcapp', 'cortana', 'searchprotocolhost', 'searchfilterhost',
     'perplexity', 'chatgpt', 'copilot',
-    'mediasdk_server')           # 11.12: его сервер для очков Meta (не из папки Live Studio — та проверка раньше)
+    'mediasdk_server', 'filecoauth', 'onedrive.sync.service', 'ccxprocess', 'cclibrary', 'adobeipcbroker',
+    'adobe desktop service', 'coresync', 'creative cloud', 'adobeupdateservice', 'adobecollabsync')           # 11.12: его сервер для очков Meta (не из папки Live Studio — та проверка раньше)
 # службы на время эфира (диск и сеть): после перезагрузки или -Vernut — снова
 $SLUZHBY = @('wuauserv', 'UsoSvc', 'BITS', 'DoSvc', 'WSearch', 'SysMain', 'DiagTrack')
 
@@ -117,6 +118,7 @@ function Klass($p) {
     try { $put = ([string]$p.Path).ToLowerInvariant() } catch { }
     if (ChastLiveStudio $p) { return 'ostavit' }                                  # 11.12: и MediaSDK_Server из её папки
     if ($n -eq 'browser' -and $put -like '*yandex*') { return 'lishnee' }          # Яндекс Браузер
+    if ($n -eq 'node' -and $put -like '*\adobe\*') { return 'lishnee' }            # фон Adobe Creative Cloud
     if ($OSTAVIT -contains $n) { return 'ostavit' }
     foreach ($s in $OSTAVIT_SHABLON) { if ($n -like $s) { return 'ostavit' } }
     if ($put -like '*\windows\*' -or $put -like '*windowsapps\microsoft.windows*') { return 'ostavit' }   # часть Windows
@@ -313,7 +315,7 @@ $mpv = Get-Command mpv -ErrorAction SilentlyContinue
 if ($ssylka -and $mpv -and -not (Get-Process mpv -ErrorAction SilentlyContinue)) {
     $o = if ($Da) { 'д' } else { Read-Host "Открыть эфир в плеере ($ssylka)? Д/Н" }
     if ($o -match '^[дdДDyY]') {
-        Start-Process $mpv.Source -ArgumentList @('--hwdec=auto', '--profile=fast', '"--ytdl-format=best[height<=720]"',
+        Start-Process $mpv.Source -ArgumentList @('--hwdec=auto', '--profile=fast', '"--ytdl-format=best[height<=720]/best"',
             '--geometry=1280x720', '--title=PLUS-EFIR', $ssylka)
         Write-Host 'Плеер открыт (окно PLUS-EFIR): в Live Studio — «Захват окна» → PLUS-EFIR.'
     }
