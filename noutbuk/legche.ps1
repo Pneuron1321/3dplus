@@ -46,17 +46,75 @@ $LISHNEE = @('chrome', 'firefox', 'opera', 'opera_gx', 'brave', 'vivaldi', 'msed
     'utorrent', 'qbittorrent', 'bittorrent', 'transmission-qt', 'mediaget', 'spotify', 'itunes', 'music.ui', 'video.ui',
     'microsoft.photos', 'hxoutlook', 'hxtsr', 'winstore.app', 'googleupdate', 'microsoftedgeupdate', 'adobearm',
     'acrotray', 'jusched', 'ccleaner', 'ccleaner64', 'widgets', 'widgetservice', 'phoneexperiencehost', 'yourphone',
-    'gamebar', 'gamebarftserver', 'xboxappservices', 'xboxpcapp', 'cortana', 'searchprotocolhost', 'searchfilterhost')
+    'gamebar', 'gamebarftserver', 'xboxappservices', 'xboxpcapp', 'cortana', 'searchprotocolhost', 'searchfilterhost',
+    'perplexity', 'chatgpt', 'copilot')
 # службы на время эфира (диск и сеть): после перезагрузки или -Vernut — снова
 $SLUZHBY = @('wuauserv', 'UsoSvc', 'BITS', 'DoSvc', 'WSearch', 'SysMain', 'DiagTrack')
 
 function Imya($p) { return ([string]$p.ProcessName).ToLowerInvariant() }
+
+function ChastLiveStudio($p) {
+    # Live Studio — её окно и всё, что запущено из её папки (видео-движок и помощники): им — высокий приоритет
+    $n = Imya $p
+    $put = ''
+    try { $put = ([string]$p.Path).ToLowerInvariant() } catch { }
+    return ($n -like '*tiktok*' -or $n -like '*live studio*' -or $put -like '*\tiktok live studio\*' -or $put -like '*\tiktok*\*')
+}
+
+function Papka($put) {
+    # «C:\Program Files\TikTok LIVE Studio\x\a.exe» → «TikTok LIVE Studio»: первая папка после Program Files/AppData
+    if (-not $put) { return '' }
+    $ch = @(([string]$put) -split '[\\/]' | Where-Object { $_ })
+    for ($i = 0; $i -lt $ch.Count - 1; $i++) {
+        if ($ch[$i] -match '^(program files( \(x86\))?|local|roaming|programdata)$' -and $i + 1 -lt $ch.Count - 1) {
+            $sl = $ch[$i + 1]
+            if ($sl -match '^(programs|microsoft)$' -and $i + 2 -lt $ch.Count - 1) { $sl = $ch[$i + 2] }
+            return $sl
+        }
+    }
+    if ($ch.Count -ge 2) { return $ch[$ch.Count - 2] }
+    return ''
+}
+
+function Opisanie($p) {
+    # неизвестная программа: имя, память, папка, чья подпись — чтобы решить, нужна ли
+    $put = ''
+    try { $put = [string]$p.Path } catch { }
+    $chya = ''
+    try { $c = (Get-AuthenticodeSignature -FilePath $put -ErrorAction Stop).SignerCertificate
+        if ($c) { $chya = ($c.Subject -replace '^.*?CN="?([^,"]+)"?.*$', '$1') } } catch { }
+    $d = @('{0} МБ' -f [math]::Round($p.WorkingSet64 / 1MB))
+    $pk = Papka $put
+    if ($pk) { $d += 'папка «' + $pk + '»' }
+    if ($chya) { $d += 'подпись: ' + $chya }
+    return '{0} ({1})' -f $p.ProcessName, ($d -join ', ')
+}
+
+function KtoEst([double]$sek = 3) {
+    # кто сейчас ест процессор: доля всех ядер за [sek] секунд (как «ЦП» в диспетчере задач)
+    $yader = [Environment]::ProcessorCount
+    $bylo = @{}
+    foreach ($p in Get-Process) { try { $bylo[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch { } }
+    Start-Sleep -Milliseconds ([int]($sek * 1000))
+    $r = @()
+    foreach ($p in Get-Process) {
+        try {
+            if ($bylo.ContainsKey($p.Id)) {
+                $proc = ($p.TotalProcessorTime.TotalSeconds - $bylo[$p.Id]) / $sek / $yader * 100
+                if ($proc -ge 1) { $r += [pscustomobject]@{ Imya = $p.ProcessName; Proc = $proc } }
+            }
+        } catch { }
+    }
+    return @($r | Group-Object Imya | ForEach-Object { [pscustomobject]@{ Imya = $_.Name; Proc = [math]::Round(($_.Group | Measure-Object Proc -Sum).Sum) } } |
+        Sort-Object Proc -Descending | Select-Object -First 6)
+}
 
 function Klass($p) {
     # ostavit — не трогать; lishnee — закрыть; okno — чужое окно (спросить); fon — неизвестный фон (не трогать)
     $n = Imya $p
     $put = ''
     try { $put = ([string]$p.Path).ToLowerInvariant() } catch { }
+    if (ChastLiveStudio $p) { return 'ostavit' }                                  # 11.12: и MediaSDK_Server из её папки
     if ($n -eq 'browser' -and $put -like '*yandex*') { return 'lishnee' }          # Яндекс Браузер
     if ($OSTAVIT -contains $n) { return 'ostavit' }
     foreach ($s in $OSTAVIT_SHABLON) { if ($n -like $s) { return 'ostavit' } }
@@ -115,7 +173,10 @@ function Svobodno() {
 }
 
 function Zagruzka() {
-    try { return [math]::Round((Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average) } catch { return -1 }
+    try {
+        $z = @(); for ($i = 0; $i -lt 3; $i++) { $z += (Get-CimInstance Win32_Processor -ErrorAction Stop | Measure-Object LoadPercentage -Average).Average; Start-Sleep -Milliseconds 700 }
+        return [math]::Round(($z | Measure-Object -Average).Average)
+    } catch { return -1 }
 }
 
 function Reg($put, $imya) {
@@ -200,7 +261,10 @@ if ($plan.okno.Count) {
 if ($admin -and $sluzhby.Count) { Write-Host ("Службы на время эфира: {0}." -f ($sluzhby -join ', ')) -ForegroundColor Yellow }
 Write-Host 'Питание — «Высокая производительность», прозрачность окон и запись Game Bar — выкл.' -ForegroundColor Yellow
 $tyazh = @($plan.fon | Sort-Object WorkingSet64 -Descending | Select-Object -First 5)
-if ($tyazh.Count) { Write-Host ("Не трогаю (не знаю, что это): {0}." -f ((Gruppa $tyazh) -join '; ')) -ForegroundColor DarkGray }
+if ($tyazh.Count) {
+    Write-Host 'Не трогаю (не знаю, что это — скажи Claude Code, если что-то лишнее):' -ForegroundColor DarkGray
+    $tyazh | Group-Object ProcessName | ForEach-Object { Write-Host ('  - ' + (Opisanie $_.Group[0]) + $(if ($_.Count -gt 1) { ' ×' + $_.Count } else { '' })) -ForegroundColor DarkGray }
+}
 Write-Host 'Не трогаю никогда: Windows, звук, Wi-Fi, тачпад, видеодрайвер, антивирус, Live Studio, mpv.' -ForegroundColor DarkGray
 
 if ($Proba) { Write-Host ''; Write-Host 'Проба: ничего не менял.' -ForegroundColor Green; return }
@@ -258,17 +322,21 @@ $zhdat = 5; if ($env:LEGCHE_ZHDAT_MIN) { $zhdat = [double]$env:LEGCHE_ZHDAT_MIN 
 $do = (Get-Date).AddMinutes($zhdat)
 $ls = $null
 while ((Get-Date) -lt $do) {
-    $ls = @(Get-Process | Where-Object { (Imya $_) -like '*tiktok*' -or (Imya $_) -like '*live studio*' })
+    $ls = @(Get-Process | Where-Object { ChastLiveStudio $_ })
     if ($ls.Count) { break }
     Start-Sleep -Seconds 5
 }
 if ($ls -and $ls.Count) {
+    Start-Sleep -Seconds 2                                                     # её помощники стартуют чуть позже
+    $ls = @(Get-Process | Where-Object { ChastLiveStudio $_ })
     foreach ($p in $ls) { try { $p.PriorityClass = 'High' } catch { } }
-    Write-Host 'Live Studio — высокий приоритет.' -ForegroundColor Green
+    Write-Host ('Live Studio — высокий приоритет: {0}.' -f ((@($ls | ForEach-Object ProcessName | Select-Object -Unique)) -join ', ')) -ForegroundColor Green
 } else { Write-Host 'Live Studio не появилась — запусти её и запусти скрипт ещё раз (он только поднимет приоритет).' }
 foreach ($p in @(Get-Process mpv -ErrorAction SilentlyContinue)) { try { $p.PriorityClass = 'AboveNormal' } catch { } }
 
 Start-Sleep -Seconds 2
 Write-Host ''
 if ($ram0 -ge 0) { Write-Host ("Было свободно {0} МБ, стало {1} МБ; процессор был занят {2} %, сейчас {3} %." -f $ram0, (Svobodno), $cpu0, (Zagruzka)) -ForegroundColor Green }
+$kto = KtoEst 3
+if ($kto.Count) { Write-Host ('Больше всего процессора сейчас берут: {0}.' -f (($kto | ForEach-Object { '{0} {1} %' -f $_.Imya, $_.Proc }) -join ', ')) -ForegroundColor Cyan }
 Write-Host 'Вернуть всё как было (службы, питание, прозрачность) — та же строка с -Vernut или перезагрузка.'
