@@ -1,4 +1,4 @@
-﻿# kamera-stavim.ps1 (ТЕСТ) — поставить виртуальную камеру, которую можно выбрать в списке камер Live Studio.
+﻿﻿# kamera-stavim.ps1 (ТЕСТ) — поставить виртуальную камеру, которую можно выбрать в списке камер Live Studio.
 # Ставит OBS Studio 27.2.4 (старая версия под процессор 2011 года) — в ней есть «OBS Virtual Camera».
 # Шаг 1 нашей задачи: проверить, ВИДИТ и ВЫБИРАЕТ ли Live Studio эту камеру. Потом заведём в неё картинку со шлема.
 # Запуск: powershell -ExecutionPolicy Bypass -File "...\kamera-stavim.ps1"
@@ -84,10 +84,11 @@ Write-Host '1) Открой OBS Studio (ярлык на рабочем стол�
 Write-Host '   «Оптимизировать для виртуальной камеры» или просто закрой мастер.'
 Write-Host '2) Справа внизу нажми кнопку «Запустить виртуальную камеру» (Start Virtual Camera).'
 Write-Host '   OBS можно свернуть — камера работает, пока OBS открыт.'
-Write-Host '3) В TikTok Live Studio открой список камер — в нём должна появиться «OBS Virtual Camera».'
-Write-Host '   ВЫБЕРИ её.'
+Write-Host '3) Переименуй камеру в «OBS VCamera» — запусти рядом лежащий скрипт:'
+Write-Host '      powershell -ExecutionPolicy Bypass -File "%USERPROFILE%\Desktop\kamera-pereimenovat.ps1"'
+Write-Host '4) В TikTok Live Studio открой список камер — в нём должна появиться «OBS VCamera». ВЫБЕРИ её.'
 Write-Host ''
-Write-Host '   • Если «OBS Virtual Camera» ЕСТЬ в списке и ВЫБИРАЕТСЯ — путь живой, напиши мне: заведу в неё картинку со шлема.'
+Write-Host '   • Если «OBS VCamera» ЕСТЬ в списке и ВЫБИРАЕТСЯ — путь живой, напиши мне: заведу в неё картинку со шлема.'
 Write-Host '   • Если Live Studio снова пишет «Не удалось добавить источник» на камеру — скажи мне, свернём на другой путь.'
 Write-Host '   • Если сам OBS не открывается (вылетает сразу) — скажи: процессор старый, поставлю OBS постарее или другую камеру.'
 Write-Host ''
