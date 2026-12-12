@@ -67,3 +67,4 @@ if ($pereim -gt 0) {
     }
 }
 Write-Host ''
+try { Read-Host 'Нажми Enter, чтобы закрыть это окно' | Out-Null } catch {}
