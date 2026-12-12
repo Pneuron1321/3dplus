@@ -1,39 +1,53 @@
-﻿# tiktok-klyuch-shlemu.ps1 (ТЕСТ 2.8.31-tt) — прочитать push-адрес TikTok из логов Live Studio и передать его ШЛЕМУ по
+﻿# tiktok-klyuch-shlemu.ps1 (ТЕСТ 2.8.31-tt) — найти push-адрес TikTok в файлах Live Studio и передать его ШЛЕМУ по
 # домашней Wi-Fi. Дальше шлем сам шлёт картинку в TikTok (четвёртой площадкой), ноутбук в эфире не участвует.
+# Ищет по ВСЕМ файлам папок Live Studio за ВСЁ время (берёт самый свежий найденный адрес) — в т.ч. тот, что был раньше.
 # Ключ — секрет: в окне не показывается, уходит только на шлем (http://<шлем>:8779), больше никуда.
 # Это в обход правил TikTok (ключ он не выдавал) — тестовая сборка, риск ограничения аккаунта принят.
-# Порядок: в Live Studio «Начать эфир» (пустой) → эта строка. -Adres — адрес шлема вручную (если plus.local не нашёлся).
-param([string]$Adres, [string[]]$Papki, [double]$Chasov = 2, [int]$Port = 8779)
+# Запуск: powershell -ExecutionPolicy Bypass -File "...\tiktok-klyuch-shlemu.ps1"
+#   -Adres 192.168.x.x   адрес шлема вручную (если plus.local не нашёлся)
+#   -Papki "C:\путь"     добавить свою папку к поиску
+param([string]$Adres, [string[]]$Papki, [int]$Port = 8779, [int]$MaksMB = 60)
 
-if (-not $Papki) {
-    $Papki = @()
+$TT = 'rtmps?://[A-Za-z0-9.\-]*(tiktokcdn|byteoversea|tiktokv|tiktok)[A-Za-z0-9.\-]*(:\d+)?/[^\s"''<>\\,;]+/[^\s"''<>\\,;]+'
+
+function Papki-LS($ruchnye) {
+    $k = @(
+        (Join-Path $env:APPDATA 'TikTok LIVE Studio'),
+        (Join-Path $env:LOCALAPPDATA 'Bytedance'),
+        (Join-Path $env:LOCALAPPDATA 'TikTok LIVE Studio'),
+        (Join-Path $env:LOCALAPPDATA 'Temp\tiktok-live-studio-compile-cache'),
+        (Join-Path $env:LOCALAPPDATA 'Temp\TikTokLiveStudio'),
+        (Join-Path $env:TEMP 'TikTokLiveStudio'),
+        'C:\Program Files\TikTok LIVE Studio'
+    )
+    if ($ruchnye) { $k += $ruchnye }
     foreach ($b in @($env:APPDATA, $env:LOCALAPPDATA, $env:TEMP)) {
-        if ($b) { $Papki += @(Get-ChildItem -Path $b -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'tiktok|live ?studio|bytedance' } | ForEach-Object FullName) }
-    }
-}
-$RASSH = '\.(log|txt|json|cfg|conf|ini|dat|trace|out|jsonl|ndjson)$'
-$TT_HOST = '(^|\.)(tiktokcdn|tiktokcdn-eu|tiktokcdn-us|byteoversea|tiktokv)\.(com|net)$'
-
-function Svezhij-Adres($papki, [double]$chasov) {
-    $s = (Get-Date).AddHours(-$chasov); $luchshee = $null
-    foreach ($p in $papki) {
-        foreach ($f in @(Get-ChildItem -Path $p -Recurse -ErrorAction SilentlyContinue | Where-Object {
-            -not $_.PSIsContainer -and $_.LastWriteTime -gt $s -and $_.Length -lt 20MB -and $_.Name -match $RASSH })) {
-            $t = $null; try { $t = [IO.File]::ReadAllText($f.FullName) } catch { continue }
-            if ($t.IndexOf('rtmp', [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
-            foreach ($m in [regex]::Matches($t, 'rtmps://[A-Za-z0-9.\-]+(:\d+)?/[^\s"''<>\\,;]+/[^\s"''<>\\,;]+')) {
-                $u = $m.Value
-                $mm = [regex]::Match($u, '^rtmps://([^/:\s]+)')
-                if ($mm.Success -and $mm.Groups[1].Value.ToLowerInvariant() -match $TT_HOST) {
-                    if (-not $luchshee -or $luchshee.Kogda -lt $f.LastWriteTime) {
-                        $server = ($u -replace '(^rtmps://[^/]+/[^/?]+)/.*$', '$1')
-                        $luchshee = [pscustomobject]@{ Url = $u; Server = $server; Kogda = $f.LastWriteTime }
-                    }
-                }
-            }
+        if ($b -and (Test-Path $b)) {
+            $k += @(Get-ChildItem -Path $b -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match 'tiktok|live ?studio|bytedance' } | ForEach-Object FullName)
         }
     }
-    return $luchshee
+    return @($k | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+}
+
+function Najti-Adres($papki, [int]$maksMB) {
+    $fajly = @()
+    foreach ($p in $papki) { $fajly += @(Get-ChildItem -Path $p -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt ($maksMB * 1MB) }) }
+    $i = 0
+    foreach ($f in @($fajly | Sort-Object LastWriteTime -Descending)) {
+        $i++
+        if ($i % 40 -eq 0) { Write-Host -NoNewline '.' }
+        $m = $null
+        try { $m = Select-String -Path $f.FullName -Pattern $TT -AllMatches -ErrorAction SilentlyContinue } catch { continue }
+        if ($m) {
+            $u = $m.Matches[0].Value
+            $server = ($u -replace '(^rtmps?://[^/]+/[^/?]+)/.*$', '$1')
+            Write-Host ''
+            return [pscustomobject]@{ Url = $u; Server = $server; Fayl = $f.Name; Kogda = $f.LastWriteTime }
+        }
+    }
+    Write-Host ''
+    return $null
 }
 
 function Shlem-Adresa($ruchnoy) {
@@ -45,9 +59,10 @@ function Shlem-Adresa($ruchnoy) {
 
 Write-Host ''
 Write-Host '=== Передать адрес TikTok шлему (тест) ===' -ForegroundColor Cyan
-$push = Svezhij-Adres $Papki $Chasov
-if (-not $push) { Write-Host 'Адреса TikTok в логах нет. Запусти пустой эфир в Live Studio и попробуй снова.' -ForegroundColor Yellow; return }
-Write-Host ("Нашёл адрес TikTok: {0}/… (ключ скрыт)." -f $push.Server) -ForegroundColor Green
+Write-Host 'Ищу во всех файлах Live Studio (точка — каждые 40 файлов)…' -ForegroundColor DarkGray
+$push = Najti-Adres (Papki-LS $Papki) $MaksMB
+if (-not $push) { Write-Host 'Адреса TikTok в файлах Live Studio не нашёл.' -ForegroundColor Yellow; return }
+Write-Host ("Нашёл адрес TikTok: {0}/… (ключ скрыт; файл {1}, {2})." -f $push.Server, $push.Fayl, $push.Kogda) -ForegroundColor Green
 
 $otpravlen = $false
 foreach ($sh in Shlem-Adresa $Adres) {
@@ -63,3 +78,4 @@ foreach ($sh in Shlem-Adresa $Adres) {
 if (-not $otpravlen) {
     Write-Host 'Шлем не найден. Узнай его адрес в сети (IP Quest) и запусти: ...\tiktok-klyuch-shlemu.ps1 -Adres 192.168.x.x' -ForegroundColor Yellow
 }
+try { Read-Host 'Нажми Enter, чтобы закрыть' | Out-Null } catch {}
