@@ -20,9 +20,6 @@ class Plenka(private val keepMs: Long = 30_000) {
 
     @Synchronized fun size() = kadry.size
 
-    /** Самый свежий кадр (для живой картинки эфира по сети, 2.8.31-tt); нет — null. */
-    @Synchronized fun posledniy(): Kadr? = kadry.lastOrNull()
-
     /** Кадр, ближайший к моменту t, не дальше [dopusk] мс (2.3.9: кадр вызова для «посмотри»); нет — null. */
     @Synchronized fun blizhayshiy(t: Long, dopusk: Long = 1000): Kadr? =
         kadry.minByOrNull { abs(it.ms - t) }?.takeIf { abs(it.ms - t) <= dopusk }
