@@ -67,6 +67,7 @@ class CaptureService : Service() {
         private const val KLYUCH_KICK = "efir-klyuch-kick"         // 2.7.0: ключи Kick и YouTube — там же, свои файлы
         private const val KLYUCH_YOUTUBE = "efir-klyuch-youtube"
         private const val ADRES_KICK = "efir-adres-kick"           // адрес приёма Kick (свой у аккаунта, без ключа)
+        private const val TIKTOK_URL = "efir-tiktok-url"           // 2.8.31-tt: полный push-адрес TikTok (с ключом, от ноутбука)
         private const val PLOSHCHADKI = "efir-ploshchadki"         // площадки эфира — запомненные: «twitch,kick»
         private const val MIC = "efir-mic"         // громкость голоса в эфире — запомненная
         private const val NASTROYKI = "efir-nastroyki"   // частота и поток эфира — запомненные (2.6.9): «fps kbps»
@@ -518,7 +519,7 @@ class CaptureService : Service() {
                 "\"kluchi\":${kluchiJson()},\"adres_kick\":${adresKick() != null}," +
                 "\"vybor\":[${ploshchadkiZapomneny().joinToString(",") { "\"$it\"" }}]}"
         override fun key(k: String) = key("twitch", k)
-        override fun key(pl: String, k: String) = try { klyuchFile(pl).writeText(k); true } catch (e: Exception) { false }
+        override fun key(pl: String, k: String) = if (pl == "tiktok") false else try { klyuchFile(pl).writeText(k); true } catch (e: Exception) { false }
         override fun adres(pl: String, url: String): String {
             val a = if (pl == "kick") Ploshchadki.adresKick(url) else null
             if (a != null) try { File(filesDir, ADRES_KICK).writeText(a) } catch (e: Exception) { return "{\"adres\":false}" }
@@ -596,9 +597,11 @@ class CaptureService : Service() {
 
     /** Файл ключа площадки (twitch — прежний файл, как до 2.7.0). */
     private fun klyuchFile(pl: String) = File(filesDir, when (pl) { "kick" -> KLYUCH_KICK; "youtube" -> KLYUCH_YOUTUBE; else -> KLYUCH })
+    private fun tiktokUrl(): String? = try { File(filesDir, TIKTOK_URL).readText().trim().takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
 
     private fun klyuch(pl: String): String? =
-        try { klyuchFile(pl).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
+        if (pl == "tiktok") Ploshchadki.tiktokRazbor(tiktokUrl())?.second          // 2.8.31-tt: ключ TikTok — хвост push-адреса
+        else try { klyuchFile(pl).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
 
     private fun kluchiJson() = Ploshchadki.kluchiJson { klyuch(it) != null }
 
@@ -609,7 +612,7 @@ class CaptureService : Service() {
         try { Ploshchadki.razobrat(File(filesDir, PLOSHCHADKI).readText().trim()) } catch (e: Exception) { null } ?: listOf("twitch")
 
     private fun nastroykiPloshchadok(vybor: List<String>, twitchUrl: String) =
-        vybor.map { Ploshchadki.Nastroyka(it, Ploshchadki.adresa(it, twitchUrl, adresKick()), klyuch(it)) }
+        vybor.map { Ploshchadki.Nastroyka(it, Ploshchadki.adresa(it, twitchUrl, adresKick(), tiktokUrl()), klyuch(it)) }
 
     private fun micZapomnen() = try { File(filesDir, MIC).readText().trim().toFloat() } catch (e: Exception) { Efir.Opts.MIC }
 
@@ -699,7 +702,8 @@ class CaptureService : Service() {
     private fun netKlyucha(vybor: List<String>): String =
         if (vybor == listOf("twitch")) "нет ключа эфира: в Termux `kluch twitch`, потом `efir`"
         else "нет ключа эфира для " + vybor.joinToString(", ") + ": в Termux `kluch " + vybor.first() + "`" +
-            (if ("kick" in vybor && adresKick() == null) " (для Kick — и адрес: kluch kick с адресом в буфере)" else "") + ", потом `efir`"
+            (if ("kick" in vybor && adresKick() == null) " (для Kick — и адрес: kluch kick с адресом в буфере)" else "") +
+            (if ("tiktok" in vybor && tiktokUrl() == null) " (для TikTok — адрес с ноутбука: tiktok-klyuch-shlemu.ps1)" else "") + ", потом `efir`"
 
     private var efirRazmer = ""
     private var efirW = 1920

@@ -138,6 +138,8 @@ object Hub {
     @Volatile var fonLenta: Lenta? = null
 
     private var server: FrameServer? = null
+    /** 2.8.31-tt (ТЕСТ): приёмник push-адреса TikTok с ноутбука (все сети шлема, :8779). */
+    @Volatile var tiktokPriyom: TikTokPriyom? = null
     private val users = mutableSetOf<String>()
 
     /** Бросает исключение, если порт занят. */
@@ -154,6 +156,9 @@ object Hub {
             s.start()
             server = s
         }
+        if (tiktokPriyom == null) app?.let { c ->                 // 2.8.31-tt: приёмник адреса TikTok — пока мост жив
+            tiktokPriyom = try { TikTokPriyom(java.io.File(c.filesDir, "efir-tiktok-url")).also { it.start() } } catch (e: Exception) { null }
+        }
         users += who
     }
 
@@ -162,6 +167,7 @@ object Hub {
         if (users.isEmpty()) {
             server?.stop()
             server = null
+            tiktokPriyom?.stop(); tiktokPriyom = null
             fon?.stop()                  // мост закрыт — очередь музыки не доигрывать (Александр 17.10)
             klipy?.zakrytVse()           // мост закрыт — и страница клипов
         }

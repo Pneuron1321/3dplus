@@ -197,9 +197,9 @@ class Ploshchadki(
     }
 
     companion object {
-        val VSE = listOf("twitch", "kick", "youtube")
-        /** Больше трёх сразу — не бывает (Александр: «арсенал из 3, одновременно 2»). */
-        const val MAKS = 3
+        val VSE = listOf("twitch", "kick", "youtube", "tiktok")      // 2.8.31-tt: TikTok — тест, 4-я площадка
+        /** 2.8.31-tt: до 4 сразу (добавился TikTok). Раньше 3 («арсенал из 3, одновременно 2»). */
+        const val MAKS = 4
         const val TWITCH = "rtmp://live.twitch.tv/app"
         const val YOUTUBE = "rtmps://a.rtmps.youtube.com:443/live2"
         const val YOUTUBE_ZAPAS = "rtmp://a.rtmp.youtube.com/live2"
@@ -210,7 +210,8 @@ class Ploshchadki(
         const val TESNO_MS = 20_000L
 
         private val IMENA = mapOf("twitch" to "twitch", "tw" to "twitch", "твич" to "twitch", "твитч" to "twitch",
-            "kick" to "kick", "кик" to "kick", "youtube" to "youtube", "yt" to "youtube", "ютуб" to "youtube")
+            "kick" to "kick", "кик" to "kick", "youtube" to "youtube", "yt" to "youtube", "ютуб" to "youtube",
+            "tiktok" to "tiktok", "тикток" to "tiktok", "тик-ток" to "tiktok", "tt" to "tiktok", "тт" to "tiktok")
 
         /** «twitch,kick» (запятые, пробелы, «+») → список; null — пусто, чужое имя или больше MAKS. */
         fun razobrat(s: String?): List<String>? {
@@ -227,10 +228,11 @@ class Ploshchadki(
             val u = URI(url)
             val h = u.host.orEmpty().lowercase()
             val sh = u.scheme
-            pl in VSE && (sh == "rtmp" || sh == "rtmps") && (petlya(h) || when (pl) {
+            pl in VSE && (sh == "rtmp" || sh == "rtmps") && ((petlya(h) && pl != "tiktok") || when (pl) {
                 "twitch" -> h == "live.twitch.tv" || h.endsWith(".twitch.tv") || h.endsWith(".contribute.live-video.net")
                 "kick" -> sh == "rtmps" && h.endsWith(".global-contribute.live-video.net")
                 "youtube" -> (sh == "rtmps" && h == "a.rtmps.youtube.com") || (sh == "rtmp" && h == "a.rtmp.youtube.com")
+                "tiktok" -> sh == "rtmps" && tiktokHost(h)                 // 2.8.31-tt: push-серверы TikTok
                 else -> false
             })
         } catch (e: Exception) { false }
@@ -248,11 +250,29 @@ class Ploshchadki(
         } catch (e: Exception) { null }
 
         /** Адреса площадки по порядку: twitch — свой (или из запроса), kick — запомненный, youtube — rtmps и запасной rtmp. */
-        fun adresa(pl: String, twitch: String = TWITCH, kick: String? = null): List<String> = when (pl) {
+        fun adresa(pl: String, twitch: String = TWITCH, kick: String? = null, tiktok: String? = null): List<String> = when (pl) {
             "twitch" -> listOf(twitch)
             "kick" -> listOfNotNull(kick)
             "youtube" -> listOf(YOUTUBE, YOUTUBE_ZAPAS)
+            "tiktok" -> listOfNotNull(tiktokRazbor(tiktok)?.first)         // 2.8.31-tt: сервер из сохранённого push-url
             else -> emptyList()
+        }
+
+        /** 2.8.31-tt: хост — push-сервер TikTok (сюда можно слать ключ). */
+        fun tiktokHost(h: String): Boolean = Regex("(^|\\.)(tiktokcdn|tiktokcdn-eu|tiktokcdn-us|byteoversea|tiktokv)\\.(com|net)$").containsMatchIn(h)
+
+        /**
+         * 2.8.31-tt: полный push-адрес TikTok (из логов Live Studio, «rtmps://host:443/app/ИМЯ-ПОТОКА?…») → (сервер, ключ):
+         * сервер — rtmps://host:port/app для Rtmp, ключ — имя потока с «хвостом». null — не похоже на TikTok.
+         */
+        fun tiktokRazbor(full: String?): Pair<String, String>? {
+            val m = Regex("^(rtmps)://([^/:\\s]+)(:\\d+)?/([^/?\\s]+)/(\\S+)$").find(full?.trim().orEmpty()) ?: return null
+            val host = m.groupValues[2].lowercase(java.util.Locale.ROOT)
+            if (!tiktokHost(host)) return null
+            val port = m.groupValues[3].ifEmpty { ":443" }
+            val klyuch = m.groupValues[5]
+            if (klyuch.length < 8) return null
+            return "rtmps://$host$port/${m.groupValues[4]}" to klyuch
         }
 
         /** «kluchi»: есть ли ключ у каждой площадки — только да/нет. */

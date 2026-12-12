@@ -171,9 +171,10 @@ def golos_kuda():
 
 
 # 2.7.0: мульти-эфир — площадки, у каждой свой ключ (kluch twitch|kick|youtube) и своя строка в статусе
-NAZV = {'twitch': 'Twitch', 'kick': 'Kick', 'youtube': 'YouTube'}
+NAZV = {'twitch': 'Twitch', 'kick': 'Kick', 'youtube': 'YouTube', 'tiktok': 'TikTok'}   # tiktok — тест 2.8.31-tt
 PL_IMENA = {'twitch': 'twitch', 'tw': 'twitch', 'твич': 'twitch', 'твитч': 'twitch', 'kick': 'kick', 'кик': 'kick',
-            'youtube': 'youtube', 'yt': 'youtube', 'ютуб': 'youtube'}
+            'youtube': 'youtube', 'yt': 'youtube', 'ютуб': 'youtube',
+            'tiktok': 'tiktok', 'тикток': 'tiktok', 'тик-ток': 'tiktok', 'tt': 'tiktok', 'тт': 'tiktok'}   # 2.8.31-tt (тест)
 SOST = {'idyot': 'идёт', 'podklyuchayus': 'подключаюсь', 'obryv': 'обрыв, переподключаюсь',
         'net_klyucha': 'не идёт', 'vykl': 'выключена'}
 
@@ -193,7 +194,7 @@ def efir_pl(slova):
             return None
         if PL_IMENA[x] not in pl:
             pl.append(PL_IMENA[x])
-    return pl if 0 < len(pl) <= 3 else None
+    return pl if 0 < len(pl) <= 4 else None            # 2.8.31-tt: до 4 (с TikTok)
 
 
 def efir_ploshchadki(d):
@@ -545,12 +546,12 @@ def efir(a):
     elif c == 'na':                                     # 2.7.0: «эфир на твич и кик» — запомнить набор и начать / сменить
         pl = efir_pl([x for x in a[1:] if x not in ('720', '1080')])
         if not pl:
-            return 1, ['efir na twitch,kick — площадки через запятую: twitch, kick, youtube (не больше трёх).'], None
+            return 1, ['efir na twitch,kick — площадки через запятую: twitch, kick, youtube, tiktok (не больше четырёх).'], None
         k, out = efir_pusk(U, pl, '720' in a[1:])
     elif c in ('dobav', 'ubrat'):                       # «добавь ютуб», «убери кик» — от тех, что сейчас
         pl = efir_pl(a[1:])
         if not pl:
-            return 1, ['efir dobav youtube — добавить площадку, efir ubrat kick — убрать (twitch, kick, youtube).'], None
+            return 1, ['efir dobav youtube — добавить площадку, efir ubrat kick — убрать (twitch, kick, youtube, tiktok).'], None
         r = zapros(U, '/efir', 5)
         if r is None:
             return 1, [MOLCHIT], None
@@ -558,8 +559,8 @@ def efir(a):
         novye = [x for x in sejchas if x not in pl] if c == 'ubrat' else sejchas + [x for x in pl if x not in sejchas]
         if not novye:
             return 1, ['Последнюю площадку не убираю — закончить эфир: efir stop.'], None
-        if len(novye) > 3:
-            return 1, ['Больше трёх площадок сразу нельзя.'], None
+        if len(novye) > 4:
+            return 1, ['Больше четырёх площадок сразу нельзя.'], None
         k, out = efir_pusk(U, novye, False)
     elif c == 'perehod':                                        # 2.8.25: игра ↔ вид шлема — порталом света
         v = a[1] if len(a) > 1 else ''

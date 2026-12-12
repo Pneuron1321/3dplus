@@ -739,7 +739,7 @@ class FrameServer(
                     String(ByteArray(got) { ch[it].code.toByte() }, Charsets.UTF_8).trim()
                 } else ""
                 val pl = query["pl"] ?: "twitch"                // без pl — twitch, как до 2.7.0
-                val ok = e != null && pl in Ploshchadki.VSE && body.length in 8..300 &&
+                val ok = e != null && pl in Ploshchadki.VSE && pl != "tiktok" && body.length in 8..300 &&
                     body.none { it.isWhitespace() || it < ' ' } && e.key(pl, body)
                 reply(out, if (ok) 200 else if (e == null) 503 else 400, "application/json", "{\"key\":$ok}".toByteArray())
             }

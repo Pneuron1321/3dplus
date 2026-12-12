@@ -288,10 +288,10 @@ class PloshchadkiTest {
         assertEquals(listOf("twitch", "kick"), Ploshchadki.razobrat("Twitch, kick, twitch"))
         assertEquals(listOf("kick", "youtube"), Ploshchadki.razobrat("кик и ютуб"))
         assertEquals(listOf("twitch", "kick", "youtube"), Ploshchadki.razobrat("twitch+kick+youtube"))
-        assertNull(Ploshchadki.razobrat("twitch,tiktok"))
+        assertEquals(listOf("twitch", "tiktok"), Ploshchadki.razobrat("twitch,tiktok"))   // 2.8.31-tt: TikTok теперь известна
         assertNull(Ploshchadki.razobrat(""))
         assertNull(Ploshchadki.razobrat(null))
-        assertEquals("{\"twitch\":true,\"kick\":false,\"youtube\":false}", Ploshchadki.kluchiJson { it == "twitch" })
+        assertEquals("{\"twitch\":true,\"kick\":false,\"youtube\":false,\"tiktok\":false}", Ploshchadki.kluchiJson { it == "twitch" })
     }
 
     @Test fun bezKlyuchaVSpiskeNoNeShlyot() {
@@ -407,5 +407,69 @@ class PloshchadkiTest {
         assertEquals(1, l.kadry.size)
         bezKlyuchey(oshibka + log)
         dir.deleteRecursively()
+    }
+}
+
+/** 2.8.31-tt: TikTok — четвёртая площадка, разбор push-адреса из логов Live Studio, приёмник с ноутбука. */
+class TikTokTest {
+    private val PRIMER = "rtmps://push-rtmp-f5-tt04.tiktokcdn-eu.com:443/game/stream-abc123DEF456ghi789?expire=99&sign=xyz"
+
+    @Test fun razborAdresaTikTok() {
+        val r = Ploshchadki.tiktokRazbor(PRIMER)!!
+        assertEquals("rtmps://push-rtmp-f5-tt04.tiktokcdn-eu.com:443/game", r.first)   // сервер для Rtmp
+        assertEquals("stream-abc123DEF456ghi789?expire=99&sign=xyz", r.second)         // ключ — имя потока с хвостом
+        assertEquals("rtmps://push-rtmp-f5-tt04.tiktokcdn-eu.com:443/game",
+            Ploshchadki.adresa("tiktok", tiktok = PRIMER).single())
+        // без порта — :443 по умолчанию
+        assertEquals("rtmps://push-rtmp-l1.tiktokcdn.com:443/live",
+            Ploshchadki.tiktokRazbor("rtmps://push-rtmp-l1.tiktokcdn.com/live/keykeykeykey")!!.first)
+    }
+
+    @Test fun tolkoTikTokIRtmps() {
+        assertNull(Ploshchadki.tiktokRazbor("rtmp://push-rtmp.tiktokcdn.com/live/keykeykey"))   // не rtmps
+        assertNull(Ploshchadki.tiktokRazbor("rtmps://live.twitch.tv/app/keykeykey"))            // не TikTok
+        assertNull(Ploshchadki.tiktokRazbor("rtmps://evil.tiktokcdn.com.attacker.net/live/k"))  // хост-подделка
+        assertNull(Ploshchadki.tiktokRazbor("rtmps://push.tiktokcdn-eu.com/game/short"))        // ключ < 8
+        assertNull(Ploshchadki.tiktokRazbor(null))
+        assertTrue(Ploshchadki.razreshyon("tiktok", "rtmps://push-rtmp-f5-tt04.tiktokcdn-eu.com:443/game"))
+        assertFalse(Ploshchadki.razreshyon("tiktok", "rtmp://push-rtmp.tiktokcdn.com/game"))     // tiktok только rtmps
+        assertFalse(Ploshchadki.razreshyon("youtube", "rtmps://push.tiktokcdn.com/game"))        // ключ YT не на TikTok
+    }
+
+    @Test fun razobratImena() {
+        assertEquals(listOf("tiktok"), Ploshchadki.razobrat("тикток"))
+        assertEquals(listOf("twitch", "youtube", "tiktok"), Ploshchadki.razobrat("twitch, youtube, tiktok"))
+        assertEquals(4, Ploshchadki.MAKS)
+        assertEquals(listOf("twitch", "kick", "youtube", "tiktok"), Ploshchadki.razobrat("twitch, kick, youtube, tiktok, tiktok"))   // повтор убирается
+    }
+
+    @Test fun priyomSNoutbuka() {
+        val f = File.createTempFile("ttpr", ".url").apply { delete() }
+        val srv = TikTokPriyom(f, 0, java.net.InetAddress.getByName("127.0.0.1"))
+        srv.start()
+        try {
+            val port = (vzyatPole(srv, "socket") as java.net.ServerSocket).localPort
+            assertEquals(200, post(port, PRIMER).first)
+            assertEquals(PRIMER, f.readText())                                         // адрес сохранён целиком
+            assertEquals("rtmps://push-rtmp-f5-tt04.tiktokcdn-eu.com:443/game", srv.server)
+            val (kod, telo) = post(port, "rtmps://live.twitch.tv/app/notkick")         // чужое — отказ, файл не меняется
+            assertEquals(400, kod); assertFalse(telo.contains("ok\":true"))
+            assertEquals(PRIMER, f.readText())
+            assertFalse(telo.contains("notkick"))                                      // ключ в ответе не светится
+        } finally { srv.stop(); f.delete() }
+    }
+
+    private fun vzyatPole(o: Any, imya: String): Any? {
+        val fld = o.javaClass.getDeclaredField(imya); fld.isAccessible = true; return fld.get(o)
+    }
+    private fun post(port: Int, body: String): Pair<Int, String> {
+        java.net.Socket("127.0.0.1", port).use { s ->
+            val b = body.toByteArray(Charsets.UTF_8)
+            s.getOutputStream().write(("POST / HTTP/1.1\r\nContent-Length: ${b.size}\r\n\r\n").toByteArray() + b)
+            s.getOutputStream().flush()
+            val t = s.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val kod = Regex("HTTP/1.1 (\\d+)").find(t)!!.groupValues[1].toInt()
+            return kod to t.substringAfter("\r\n\r\n")
+        }
     }
 }
