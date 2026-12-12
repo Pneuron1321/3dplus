@@ -10,7 +10,7 @@ android {
     defaultConfig {
         // Вторая версия — отдельное приложение рядом с 1.0 (com.questclaude.bridge):
         // своё имя пакета, свой порт (Hub.PORT), своя Ubuntu «plus2» в Termux.
-        applicationId = "com.questclaude.bridge2"
+        applicationId = "com.questclaude.bridge2.tt"   // ТЕСТ: отдельное приложение рядом с Мостом 2, не перезаписывает его
         minSdk = 29
         // 34: правила Android 14 для MediaProjection соблюдены (служба переднего плана,
         // колбэк до createVirtualDisplay, одноразовый токен). Служба нужна с targetSdk 29.

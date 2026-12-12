@@ -31,7 +31,6 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Струны (2.6.7): Мост 3 рисует кадр игры в эфир. Только приложения с той же подписью (Мост 3). -->
-    <permission android:name="com.questclaude.STRUNY" android:protectionLevel="signature" />
     <uses-permission android:name="com.questclaude.STRUNY" />
 
     <!-- Android 11+: без этого приложение «не видит» Termux и не может его позвать -->
@@ -48,7 +47,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Quest Claude Bridge 2"
+        android:label="Quest Bridge TikTok тест"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <activity
@@ -133,7 +132,7 @@
         <!-- 2.8.29: APK для системного установщика — только чтение, только из своей папки, по разовому разрешению -->
         <provider
             android:name=".ApkProvider"
-            android:authorities="com.questclaude.bridge2.apk"
+            android:authorities="com.questclaude.bridge2.tt.apk"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

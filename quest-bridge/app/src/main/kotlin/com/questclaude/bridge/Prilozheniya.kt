@@ -18,7 +18,7 @@ import java.io.File
  */
 object Prilozheniya {
     const val MAKS_BAJT = 1_500_000_000L
-    const val AVTORITET = "com.questclaude.bridge2.apk"
+    const val AVTORITET = "com.questclaude.bridge2.tt.apk"
 
     /** Имя файла APK — безопасное (буквы, цифры, «.-_»), с «.apk»; null — не годится. */
     fun imyaApk(s: String?): String? {
