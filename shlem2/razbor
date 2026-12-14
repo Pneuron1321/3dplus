@@ -35,8 +35,10 @@ MAKS_SEK = 720
 
 USTANOVKA = ['! uv venv --python 3.12 /opt/razbor',
              '! uv pip install --python /opt/razbor/bin/python librosa',
-             '! uv pip install --python /opt/razbor/bin/python torch einops julius lameenc pyyaml safetensors tqdm huggingface-hub',
-             '! uv pip install --python /opt/razbor/bin/python --no-deps demucs']
+             # torch — только для процессора: с PyPI на ARM-Linux он тянет весь CUDA (гигабайты; в шлеме NVIDIA нет)
+             '! uv pip install --python /opt/razbor/bin/python --index-url https://download.pytorch.org/whl/cpu torch',
+             '! uv pip install --python /opt/razbor/bin/python einops julius lameenc pyyaml safetensors tqdm huggingface-hub',
+             '! uv pip install --python /opt/razbor/bin/python --no-deps --upgrade demucs']
 # у sphn (чтение звука Demucs) нет сборки под ARM-Linux: demucs — без зависимостей, а sphn — заглушка (Demucs сам падает на ffmpeg)
 ZAGLUSHKA_SPHN = ('# razbor: заглушка sphn (нет сборки под ARM) - Demucs при ошибке читает звук через ffmpeg\n\n\n'
                   'def read(*a, **k):\n    raise RuntimeError("sphn нет, читаем ffmpeg")\n')
@@ -405,7 +407,7 @@ def est_demucs(py):
                        capture_output=True, text=True)
     mesto = r.stdout.strip()
     if r.returncode != 0 or not mesto:
-        return False
+        return False                                                       # нет demucs — или старый (4.0.1 без api): --upgrade
     try:
         with open(os.path.join(mesto, 'sphn.py'), 'w', encoding='utf-8') as f:
             f.write(ZAGLUSHKA_SPHN)
@@ -463,6 +465,12 @@ def glavnaya(a):
         py = os.path.join(VENV, 'bin', 'python')
         py = py if os.path.exists(py) else sys.executable
         d = 'Demucs — есть' if est_demucs(py) else 'Demucs — нет'
+        v = subprocess.run([py, '-c', 'import importlib.metadata as m; print(m.version("demucs"))'], capture_output=True, text=True)
+        if d.endswith('нет') and v.returncode == 0 and v.stdout.strip():
+            d = 'Demucs %s — старый (нужен 4.1.0): ! uv pip install --python /opt/razbor/bin/python --no-deps --upgrade demucs' % v.stdout.strip()
+        t = subprocess.run([py, '-c', 'import torch; print(torch.__version__)'], capture_output=True, text=True)
+        if t.returncode == 0 and '+cu' in t.stdout:
+            d += '; torch %s — сборка для видеокарты (лишние гигабайты, в шлеме NVIDIA нет)' % t.stdout.strip()
         return 0, '%s; %s.\nСтроки установки (каждую — отдельно):\n%s' % (l, d, '\n'.join(USTANOVKA))
     if cmd == 'vyrezat':
         if len(a) < 4:
