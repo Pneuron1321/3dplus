@@ -187,6 +187,20 @@ class Gosti(private val dir: File, private val stranicaAifona: () -> String?) : 
 
     fun videoVidno(id: Int) = komnata.po(id)?.sVideo == true && razvilka?.gostVidno(id) == true
 
+    // ---------- 2.8.31: окно «Плюс · Гость» ----------
+
+    /** Кого может показать окно: все внутри, кроме хозяина (это сам Александр), по порядку прихода. */
+    fun dlyaOkna(): List<Komnata.Uchastnik> = komnata.vse().filter { it.vnutri && it.rol != "hozyain" }.sortedBy { it.vnutriMs }
+
+    /** Поверхность окна для гостя [id] (null — окно скрыто): свой декодер, только пока окно видно. */
+    fun okno(s: android.view.Surface?, id: Int, naRazmer: ((Int, Int) -> Unit)? = null) = video.okno(s, id, naRazmer)
+
+    val oknoPokazano: Long get() = video.oknoPokazano
+
+    /** 2.8.31: ссылка-приглашение гостя (с ключом) для кнопки «КОПИРОВАТЬ» в мосте; туннеля нет — null. */
+    fun ssylkaGostya(): String? = komnata.ssylka(klyuchi.gost)
+    val vpuskAvto: Boolean get() = komnata.vpuskAvto
+
     // ---------- FrameServer.GostiUpr ----------
 
     override fun status(): String {

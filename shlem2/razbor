@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""razbor — РАЗБОР ТРЕКОВ (14.12, Александр: «дать Плюсу серьёзный профессиональный инструмент — анализировать треки,
+находить и вырезать звуки»). Слух — librosa (наука о музыке, ISC), стемы — Demucs (Meta, MIT), громкость — ffmpeg EBU R128.
+Всё считает шлем сам (без сети), кроме первой загрузки модели Demucs.
+
+  razbor ТРЕК              — паспорт: BPM, тональность (и Camelot для сведения), громкость LUFS, части трека, дроп
+  razbor udary ТРЕК [ВИД] [N] — лучшие удары в треке (bochka|malyj|het|perk): где, длина, чистота + готовая команда вырезки
+  razbor vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок на полку звукотеки (страж лицензий звукотеки: только CC0 / CC BY / CC BY-SA)
+  razbor pohozhie ТРЕК     — что с ним сводится: тональность рядом по кругу Camelot и темп в ±8 % (нужны паспорта — razbor vse)
+  razbor vse               — паспорта всех треков (в фоне, долго; готовые не пересчитывает)
+  razbor stemy ТРЕК [golos] — разложить: голос / барабаны / бас / остальное (Demucs htdemucs; golos — голос и минус);
+                             мп3 — в «Музыка/Plus-treki» как «plus-stem-ТРЕК - barabany.mp3» (деки их видят); ND — нельзя
+  razbor ustanovka         — что стоит, чего нет, и строки установки
+ТРЕК — часть имени (как у deki) или путь к файлу. Паспорта — в /root/muzyka/.razbor/ (JSON, их читает и Плюс).
+Разбирать можно любой трек; резать на полку — только свободный (как zvukoteka vyrezat); стемы чужого трека — для деки
+и уха, не в звукотеку.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import sys
+
+IZ = os.environ.get('RAZBOR_IZ', '/root/muzyka')
+V = os.environ.get('RAZBOR_V', '/sdcard/Music/Plus-treki')
+KESH = os.environ.get('RAZBOR_KESH', os.path.join(IZ, '.razbor'))
+STEM = 'plus-stem-'                    # стемы — прямо в Plus-treki (деки видят только её), deki sinhron их не убирает
+VENV = os.environ.get('RAZBOR_VENV', '/opt/razbor')
+ZVUKOTEKA = os.environ.get('RAZBOR_ZVUKOTEKA', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zvukoteka'))
+AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a', '.opus')
+SR = 22050
+MAKS_SEK = 720
+
+USTANOVKA = ['! uv venv --python 3.12 /opt/razbor',
+             '! uv pip install --python /opt/razbor/bin/python librosa',
+             '! uv pip install --python /opt/razbor/bin/python torch einops julius lameenc pyyaml safetensors tqdm huggingface-hub',
+             '! uv pip install --python /opt/razbor/bin/python --no-deps demucs']
+# у sphn (чтение звука Demucs) нет сборки под ARM-Linux: demucs — без зависимостей, а sphn — заглушка (Demucs сам падает на ffmpeg)
+ZAGLUSHKA_SPHN = ('# razbor: заглушка sphn (нет сборки под ARM) - Demucs при ошибке читает звук через ffmpeg\n\n\n'
+                  'def read(*a, **k):\n    raise RuntimeError("sphn нет, читаем ffmpeg")\n')
+
+NOTY = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+NOTY_B = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+# Камелот: тоника → номер (мажор — B, минор — A)
+CAM_DUR = {0: 8, 7: 9, 2: 10, 9: 11, 4: 12, 11: 1, 6: 2, 1: 3, 8: 4, 3: 5, 10: 6, 5: 7}
+CAM_MOL = {9: 8, 4: 9, 11: 10, 6: 11, 1: 12, 8: 1, 3: 2, 10: 3, 5: 4, 0: 5, 7: 6, 2: 7}
+# профили Крумхансла–Кесслер (тональность по хроме)
+PROF_DUR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+PROF_MOL = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+VIDY_UDAROV = ['bochka', 'malyj', 'het', 'perk']
+
+
+def v_venv():
+    """Без librosa в системном питоне — перезапуск в /opt/razbor (как Whisper в /opt/sluh)."""
+    if est_librosa():
+        return
+    py = os.path.join(VENV, 'bin', 'python')
+    if os.path.exists(py) and os.path.realpath(sys.prefix) != os.path.realpath(VENV) and not os.environ.get('RAZBOR_V_VENV'):
+        # python в venv — ссылка на системный: сравниваем не файл, а prefix
+        os.environ['RAZBOR_V_VENV'] = '1'
+        os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
+
+
+def est_librosa():
+    import importlib.util
+    return importlib.util.find_spec('librosa') is not None
+
+
+def nuzhen_librosa():
+    if est_librosa():
+        return None
+    return 'Нет librosa (слух разбора). Поставь (каждую строку — отдельно):\n' + '\n'.join(USTANOVKA[:2])
+
+
+def mmss(s):
+    return '%d:%04.1f' % (int(s) // 60, s - int(s) // 60 * 60)
+
+
+def najti(imya):
+    """Трек по пути или по части имени в /root/muzyka и Plus-treki (короче имя — точнее)."""
+    if os.path.isfile(imya):
+        return os.path.abspath(imya), None
+    k = imya.lower().strip()
+    nashli = []
+    for d in (IZ, V):
+        try:
+            for f in os.listdir(d):
+                if f.lower().endswith(AUDIO) and k in f.lower():
+                    nashli.append(os.path.join(d, f))
+        except OSError:
+            pass
+    if not nashli:
+        return None, 'Нет трека «%s» (искал в %s и %s).' % (imya, IZ, V)
+    nashli.sort(key=lambda p: (len(os.path.basename(p)), not p.startswith(IZ)))
+    return nashli[0], None
+
+
+def zagruzit(put, sek=MAKS_SEK):
+    """Моно 22 050 Гц через ffmpeg (любой формат, без audioread)."""
+    import numpy as np
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', put, '-t', str(sek), '-ac', '1', '-ar', str(SR),
+                        '-f', 'f32le', 'pipe:1'], capture_output=True, timeout=600)
+    if r.returncode != 0 or not r.stdout:
+        raise OSError('ffmpeg не прочитал: %s' % r.stderr.decode('utf-8', 'ignore').strip()[-200:])
+    return np.frombuffer(r.stdout, dtype=np.float32).copy()
+
+
+def gromkost(put):
+    """EBU R128: интегральная громкость (LUFS), разброс (LU), истинный пик (dBTP)."""
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', put, '-t', str(MAKS_SEK), '-af', 'ebur128=peak=true',
+                        '-f', 'null', '-'], capture_output=True, timeout=600)
+    t = r.stderr.decode('utf-8', 'ignore')
+    t = t[t.rfind('Summary:'):] if 'Summary:' in t else t
+    def ch(p):
+        m = re.search(p + r':\s*(-?[\d.]+|-inf)', t)
+        return None if not m or m.group(1) == '-inf' else float(m.group(1))
+    return {'lufs': ch(r'\bI'), 'lra': ch('LRA'), 'pik_dbtp': ch('Peak')}
+
+
+def tonalnost(hroma):
+    """Тональность по средней хроме: лучший из 24 профилей; уверенность — отрыв от второго."""
+    import numpy as np
+    h = hroma.mean(axis=1)
+    if h.std() < 1e-9:
+        return None
+    var = []
+    for t in range(12):
+        for lad, prof in (('dur', PROF_DUR), ('mol', PROF_MOL)):
+            var.append((float(np.corrcoef(h, np.roll(prof, t))[0, 1]), t, lad))
+    var.sort(reverse=True)
+    (k1, t, lad), k2 = var[0], var[1][0]
+    cam = (CAM_DUR if lad == 'dur' else CAM_MOL)[t]
+    imya = (NOTY_B[t] + (' major' if lad == 'dur' else ' minor'))
+    ru = (NOTY_B[t] + (' мажор' if lad == 'dur' else ' минор'))
+    return {'imya': imya, 'ru': ru, 'tonika': t, 'lad': lad, 'camelot': '%d%s' % (cam, 'B' if lad == 'dur' else 'A'),
+            'uverennost': round(max(0.0, min(1.0, (k1 - k2) * 5)), 2), 'korrelyaciya': round(k1, 3)}
+
+
+def chasti(y, sr, doli):
+    """Части трека: громкость по тактам, границы — где меняется звук (agglomerative по тембру и гармонии)."""
+    import numpy as np
+    import librosa
+    dlit = len(y) / sr
+    if len(doli) < 16:
+        return [], None
+    hop = 512
+    mf = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=13, hop_length=hop)
+    hr = librosa.feature.chroma_stft(y=y, sr=sr, hop_length=hop)
+    rms = librosa.feature.rms(y=y, hop_length=hop)[0]
+    takty = doli[::4]
+    pr = np.vstack([librosa.util.normalize(mf, axis=1), hr, rms[None, :] / (rms.max() + 1e-9) * 3])
+    pt = librosa.util.sync(pr, takty, aggregate=np.median)
+    k = int(max(3, min(10, round(dlit / 25))))
+    k = min(k, pt.shape[1] - 1)
+    if k < 2:
+        return [], None
+    gr = librosa.segment.agglomerative(pt, k)
+    kadry = [0] + [int(takty[i - 1]) if i > 0 else 0 for i in gr[1:]] + [len(rms)]
+    t = librosa.frames_to_time(kadry, sr=sr, hop_length=hop)
+    t[-1] = dlit
+    db_max = 20 * np.log10(rms.max() + 1e-9)
+    ch = []
+    for i in range(len(t) - 1):
+        a, b = kadry[i], max(kadry[i] + 1, kadry[i + 1])
+        db = 20 * np.log10(np.sqrt(np.mean(rms[a:b] ** 2)) + 1e-9) - db_max
+        sila = 'пик' if db > -3 else 'громко' if db > -7 else 'средне' if db > -13 else 'тихо'
+        ch.append({'ot': round(float(t[i]), 2), 'do': round(float(t[i + 1]), 2), 'db': round(float(db), 1), 'sila': sila})
+    ch = [c for c in ch if c['do'] - c['ot'] >= 1.0] or ch
+    drop, skachok = None, 3.0
+    for i in range(1, len(ch)):
+        d = ch[i]['db'] - ch[i - 1]['db']
+        if d > skachok and ch[i]['db'] > -7:
+            drop, skachok = ch[i]['ot'], d
+    if ch:
+        ch[0]['imya'] = 'вступление'
+        ch[-1].setdefault('imya', 'конец')
+    for c in ch:
+        if drop is not None and c['ot'] == drop:
+            c['imya'] = 'ДРОП'
+    return ch, drop
+
+
+def temp_bpm(y, sr):
+    import numpy as np
+    import librosa
+    oenv = librosa.onset.onset_strength(y=y, sr=sr)
+    tempo, doli = librosa.beat.beat_track(onset_envelope=oenv, sr=sr)
+    bpm = float(np.atleast_1d(tempo)[0])
+    if bpm <= 0:
+        return 0.0, [], 0.0
+    if len(doli) >= 16:                                                    # сетка темпа librosa грубая (123 вместо 126):
+        tt = librosa.frames_to_time(doli, sr=sr)                           # прямая через все доли — точнее десятой BPM
+        iv = np.diff(tt)
+        med = np.median(iv)
+        ok = np.abs(iv - med) < med * 0.15                                 # пропуски и сбои — мимо
+        if ok.sum() >= 8:
+            nom = np.concatenate([[0], np.cumsum(np.maximum(1, np.round(iv / med)))])
+            per = np.polyfit(nom, tt, 1)[0]
+            if per > 0:
+                bpm = 60.0 / per
+    while bpm < 78:
+        bpm *= 2
+    while bpm > 185:
+        bpm /= 2
+    # уверенность: насколько ровные доли (разброс межударных интервалов)
+    if len(doli) > 8:
+        iv = np.diff(librosa.frames_to_time(doli, sr=sr))
+        ust = float(max(0.0, 1 - np.std(iv) / (np.mean(iv) + 1e-9) * 4))
+    else:
+        ust = 0.0
+    return round(bpm, 1), doli, round(ust, 2)
+
+
+def pasport_schitat(put):
+    import librosa
+    y = zagruzit(put)
+    if len(y) < SR * 2:
+        raise OSError('слишком короткий (меньше 2 с)')
+    dlit = len(y) / SR
+    bpm, doli, ust = temp_bpm(y, SR)
+    garm = librosa.effects.harmonic(y, margin=2)
+    hroma = librosa.feature.chroma_cqt(y=garm, sr=SR)
+    ton = tonalnost(hroma)
+    ch, drop = chasti(y, SR, doli)
+    p = {'fayl': os.path.basename(put), 'put': put, 'razmer': os.path.getsize(put), 'mtime': int(os.path.getmtime(put)),
+         'dlit': round(dlit, 2), 'bpm': bpm, 'bpm_uverennost': ust,
+         'pervaya_dolya': round(float(librosa.frames_to_time(doli[0], sr=SR)), 3) if len(doli) else None,
+         'tonalnost': ton, 'gromkost': gromkost(put), 'chasti': ch, 'drop': drop, 'versiya': 1}
+    return p
+
+
+def kesh_put(put):
+    return os.path.join(KESH, os.path.splitext(os.path.basename(put))[0] + '.json')
+
+
+def pasport(put, zanovo=False):
+    k = kesh_put(put)
+    if not zanovo:
+        try:
+            p = json.load(open(k, encoding='utf-8'))
+            if p.get('razmer') == os.path.getsize(put) and p.get('mtime') == int(os.path.getmtime(put)):
+                return p
+        except (OSError, ValueError):
+            pass
+    p = pasport_schitat(put)
+    os.makedirs(KESH, exist_ok=True)
+    with open(k + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(p, f, ensure_ascii=False, indent=1)
+    os.replace(k + '.tmp', k)
+    return p
+
+
+def pasport_tekst(p):
+    s = ['«%s» — %s' % (os.path.splitext(p['fayl'])[0], mmss(p['dlit']))]
+    if p['bpm']:
+        s.append('Темп: %.1f BPM%s' % (p['bpm'], '' if p['bpm_uverennost'] >= 0.6 else ' (ритм неровный — проверь на слух)'))
+    else:
+        s.append('Темп: ритм не найден')
+    t = p.get('tonalnost')
+    if t:
+        s.append('Тональность: %s (%s, Camelot %s)%s' % (t['ru'], t['imya'], t['camelot'],
+                                                         '' if t['uverennost'] >= 0.3 else ' — неуверенно'))
+    g = p.get('gromkost') or {}
+    if g.get('lufs') is not None:
+        s.append('Громкость: %.1f LUFS, разброс %.1f LU, пик %s dBTP' % (g['lufs'], g.get('lra') or 0,
+                                                                     '%.1f' % g['pik_dbtp'] if g.get('pik_dbtp') is not None else '?'))
+    if p.get('chasti'):
+        s.append('Части: ' + '; '.join('%s–%s %s%s' % (mmss(c['ot']), mmss(c['do']), c['sila'],
+                                                         ' (%s)' % c['imya'] if c.get('imya') else '') for c in p['chasti']))
+    if p.get('drop') is not None:
+        s.append('Дроп: %s' % mmss(p['drop']))
+    return '\n'.join(s)
+
+
+def udary(put, vid=None, n=5):
+    """Удары: перкуссия (HPSS) → начала звуков → вид по полосам спектра; чистота — мало гармоники вокруг и есть хвост."""
+    import numpy as np
+    import librosa
+    y = zagruzit(put)
+    perk = librosa.effects.percussive(y, margin=3)
+    garm = y - perk
+    hop = 256                                                              # 11,6 мс: удар — с точностью до долей кадра
+    sila = librosa.onset.onset_strength(y=perk, sr=SR, hop_length=hop)
+    on = librosa.onset.onset_detect(onset_envelope=sila, sr=SR, hop_length=hop, units='samples')
+    on = np.maximum(0, on - hop)                                           # пик новизны чуть позже атаки — шаг назад
+    if len(on) == 0:
+        return []
+    okno = int(0.08 * SR)
+    f = np.fft.rfftfreq(2048, 1 / SR)
+    pol = [(f >= 30) & (f < 150), (f >= 150) & (f < 2500), (f >= 2500) & (f < 5000), f >= 5000]
+    smax = float(sila.max() + 1e-9)
+    nashli = []
+    for i, a in enumerate(on):
+        b = min(len(y), a + okno)
+        if b - a < okno // 2:
+            continue
+        kus = perk[a:b] * np.hanning(b - a)
+        sp = np.abs(np.fft.rfft(kus, 2048)) ** 2
+        e = [float(sp[m].sum()) for m in pol]
+        vse = sum(e) + 1e-12
+        niz, sred, verh = e[0] / vse, e[1] / vse, (e[2] + e[3]) / vse
+        ploskost = float(np.exp(np.mean(np.log(sp[1:] + 1e-12))) / (np.mean(sp[1:]) + 1e-12))
+        if niz > 0.5:
+            v = 'bochka'
+        elif verh > 0.6 and e[3] / vse > 0.35:
+            v = 'het'
+        elif ploskost > 0.08 and sred + verh > 0.6:
+            v = 'malyj'
+        else:
+            v = 'perk'
+        sled = on[i + 1] if i + 1 < len(on) else len(y)
+        hvost = (sled - a) / SR
+        dl = {'bochka': 0.5, 'malyj': 0.4, 'het': 0.25, 'perk': 0.4}[v]
+        dl = round(max(0.05, min(dl, hvost)), 3)
+        pe = float(np.sum(perk[a:a + int(dl * SR)] ** 2)) + 1e-12
+        ge = float(np.sum(garm[a:a + int(dl * SR)] ** 2))
+        chist = pe / (pe + ge)
+        fr = librosa.samples_to_frames(a, hop_length=hop)
+        s = float(sila[fr:fr + 3].max()) / smax
+        ocenka = s * chist * min(1.0, hvost / dl)
+        nashli.append({'vid': v, 'ot': round(a / SR, 3), 'dlit': dl, 'chistota': round(chist, 2), 'sila': round(s, 2),
+                       'ocenka': round(ocenka, 3)})
+    nashli.sort(key=lambda u: -u['ocenka'])
+    vybor = []
+    for v in ([vid] if vid else VIDY_UDAROV):                              # без вида — лучшие n каждого вида
+        zanyato = []
+        for u in nashli:
+            if u['vid'] == v and all(abs(u['ot'] - t) > 0.15 for t in zanyato):   # не два удара из одного места
+                vybor.append(u); zanyato.append(u['ot'])
+                if len(zanyato) >= n:
+                    break
+    return vybor
+
+
+def camelot_ryadom(a, b):
+    """Сводятся ли по кругу Camelot: тот же, ±1 по кругу, или та же цифра A↔B. Ответ — 0 (то же), 1 (рядом), None."""
+    if not a or not b:
+        return None
+    na, la, nb, lb = int(a[:-1]), a[-1], int(b[:-1]), b[-1]
+    if na == nb and la == lb:
+        return 0
+    if la == lb and (na - nb) % 12 in (1, 11):
+        return 1
+    if na == nb:
+        return 1
+    return None
+
+
+def pohozhie(p0, vse):
+    nashli = []
+    t0 = (p0.get('tonalnost') or {}).get('camelot')
+    for p in vse:
+        if p['fayl'] == p0['fayl'] or not p.get('bpm') or not p0.get('bpm'):
+            continue
+        luch = None
+        for r in (1.0, 2.0, 0.5):
+            t = p0['bpm'] / (p['bpm'] * r) - 1
+            if luch is None or abs(t) < abs(luch):
+                luch = t
+        if abs(luch) > 0.08:
+            continue
+        ry = camelot_ryadom(t0, (p.get('tonalnost') or {}).get('camelot'))
+        if ry is None:
+            continue
+        nashli.append((ry, abs(luch), p, luch))
+    nashli.sort(key=lambda x: (x[0], x[1]))
+    return [(p, t, ry) for ry, _, p, t in nashli]
+
+
+def vse_treki():
+    out = []
+    for d in (IZ, V):
+        try:
+            out += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith(AUDIO)]
+        except OSError:
+            pass
+    vid, res = set(), []
+    for p in out:                                                          # одно имя в двух местах — один раз
+        k = os.path.splitext(os.path.basename(p))[0].lower()
+        if k not in vid:
+            vid.add(k); res.append(p)
+    return res
+
+
+def licenziya_nd(put):
+    """ND («без переделок») по avtory.json рядом с треком — стемы такого трека нельзя."""
+    for d in (os.path.dirname(put), IZ):
+        try:
+            v = json.load(open(os.path.join(d, 'avtory.json'), encoding='utf-8')).get(os.path.splitext(os.path.basename(put))[0], '')
+        except (OSError, ValueError):
+            continue
+        if re.search(r'(^|[^a-z])nd([^a-z]|$)|noderiv|no deriv', str(v).lower().replace('-', ' ')):
+            return str(v)
+    return None
+
+
+def est_demucs(py):
+    # Demucs стоит и запускается; нет sphn - кладём заглушку рядом с demucs
+    if subprocess.run([py, '-c', 'import demucs.api'], capture_output=True).returncode == 0:
+        return True
+    r = subprocess.run([py, '-c', 'import importlib.util as u, os; s = u.find_spec("demucs"); '
+                        'print(os.path.dirname(os.path.dirname(s.origin)) if s and not u.find_spec("sphn") else "")'],
+                       capture_output=True, text=True)
+    mesto = r.stdout.strip()
+    if r.returncode != 0 or not mesto:
+        return False
+    try:
+        with open(os.path.join(mesto, 'sphn.py'), 'w', encoding='utf-8') as f:
+            f.write(ZAGLUSHKA_SPHN)
+    except OSError:
+        return False
+    return subprocess.run([py, '-c', 'import demucs.api'], capture_output=True).returncode == 0
+
+
+def stemy(put, tolko_golos=False):
+    nd = licenziya_nd(put)
+    if nd:
+        return 1, '«%s» — %s: без переделок, раскладывать нельзя.' % (os.path.splitext(os.path.basename(put))[0], nd)
+    py = os.path.join(VENV, 'bin', 'python')
+    py = py if os.path.exists(py) else sys.executable
+    if not est_demucs(py):
+        return 1, 'Нет Demucs (стемы). Поставь (каждую строку — отдельно):\n' + '\n'.join(USTANOVKA)
+    imya = os.path.splitext(os.path.basename(put))[0]
+    if imya.startswith(STEM):
+        return 1, 'Это уже стем.'
+    os.makedirs(KESH, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix='.demucs-', dir=KESH)
+    try:
+        kom = ['nice', '-n', '10', py, '-m', 'demucs', '-n', 'htdemucs', '--mp3', '--mp3-bitrate', '256', '-o', tmp]
+        if tolko_golos:
+            kom += ['--two-stems', 'vocals']
+        r = subprocess.run(kom + [put], capture_output=True, text=True)
+        if r.returncode != 0:
+            return 1, 'Demucs не справился: %s' % (r.stderr.strip().splitlines() or ['?'])[-1][:300]
+        src = os.path.join(tmp, 'htdemucs', imya)
+        if not os.path.isdir(src) or not os.listdir(src):
+            return 1, 'Demucs молча ничего не положил.'
+        os.makedirs(V, exist_ok=True)
+        russ = {'vocals': 'golos', 'drums': 'barabany', 'bass': 'bas', 'other': 'ostalnoe', 'no_vocals': 'minus'}
+        gotovo = []
+        for f in sorted(os.listdir(src)):
+            st = os.path.splitext(f)[0]
+            nov = '%s%s - %s.mp3' % (STEM, imya, russ.get(st, st))
+            shutil.move(os.path.join(src, f), os.path.join(V, nov))         # /root → /sdcard — разные диски
+            gotovo.append(nov)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 0, 'Стемы «%s» — в «Музыка/Plus-treki» (деки: «ТРЕК» → %s):\n%s' % (imya, STEM + imya, '\n'.join(gotovo))
+
+
+def glavnaya(a):
+    if not a or a[0] in ('-h', '--help', 'pomosh'):
+        return 0, __doc__.strip()
+    cmd = a[0].lower()
+    if cmd == 'ustanovka':
+        try:
+            import librosa
+            l = 'librosa %s — есть' % librosa.__version__
+        except ImportError:
+            l = 'librosa — нет'
+        py = os.path.join(VENV, 'bin', 'python')
+        py = py if os.path.exists(py) else sys.executable
+        d = 'Demucs — есть' if est_demucs(py) else 'Demucs — нет'
+        return 0, '%s; %s.\nСтроки установки (каждую — отдельно):\n%s' % (l, d, '\n'.join(USTANOVKA))
+    if cmd == 'vyrezat':
+        if len(a) < 4:
+            return 1, 'razbor vyrezat ТРЕК ОТ ДЛИТ [ВИД] — например: razbor vyrezat "Vice City" 83.46 0.5 bochka'
+        r = subprocess.run(['python3', ZVUKOTEKA, 'vyrezat'] + a[1:],                     # страж лицензий — звукотеки
+                           capture_output=True, text=True)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    if cmd == 'vse':
+        if nuzhen_librosa():
+            return 1, nuzhen_librosa()
+        sdelal, oshibki = 0, []
+        try:
+            os.nice(10)                                                    # в фоне — не мешать эфиру и голосу
+        except OSError:
+            pass
+        for put in vse_treki():
+            try:
+                k = kesh_put(put)
+                bylo = os.path.exists(k)
+                pasport(put)
+                sdelal += 0 if bylo else 1
+            except Exception as e:                                         # noqa: BLE001 — один битый трек не стопорит
+                oshibki.append('%s: %s' % (os.path.basename(put), e))
+        return 0, 'Паспортов новых: %d, всего треков: %d.%s' % (sdelal, len(vse_treki()),
+                                                              ('\nНе вышло: ' + '; '.join(oshibki)) if oshibki else '')
+    if cmd in ('udary', 'pohozhie', 'stemy', 'pasport'):
+        if len(a) < 2:
+            return 1, 'razbor %s ТРЕК' % cmd
+        trek, ost = a[1], a[2:]
+    else:
+        trek, ost, cmd = a[0], a[1:], 'pasport'
+    put, osh = najti(trek)
+    if not put:
+        return 1, osh
+    if cmd == 'stemy':
+        return stemy(put, tolko_golos=bool(ost) and ost[0].lower() in ('golos', 'vocals', 'minus'))
+    if nuzhen_librosa():
+        return 1, nuzhen_librosa()
+    try:
+        if cmd == 'pasport':
+            return 0, pasport_tekst(pasport(put, zanovo='zanovo' in ost))
+        if cmd == 'pohozhie':
+            p0 = pasport(put)
+            vse = []
+            for f in os.listdir(KESH) if os.path.isdir(KESH) else []:
+                try:
+                    vse.append(json.load(open(os.path.join(KESH, f), encoding='utf-8')))
+                except (OSError, ValueError):
+                    pass
+            ph = pohozhie(p0, vse)
+            if not ph:
+                return 0, 'С «%s» (%s, %s BPM) ничего не сводится среди %d паспортов. Мало паспортов — razbor vse.' % (
+                    os.path.splitext(p0['fayl'])[0], (p0.get('tonalnost') or {}).get('camelot', '?'), p0['bpm'], len(vse))
+            return 0, 'С «%s» (%s, %.1f BPM) сводятся:\n%s' % (
+                os.path.splitext(p0['fayl'])[0], (p0.get('tonalnost') or {}).get('camelot', '?'), p0['bpm'],
+                '\n'.join('%s — %s, %.1f BPM, %s, темп для сведения %+.1f %%' % (
+                    os.path.splitext(p['fayl'])[0], p['tonalnost']['camelot'], p['bpm'], 'та же тональность' if ry == 0 else 'рядом',
+                    t * 100) for p, t, ry in ph[:10]))
+        if cmd == 'udary':
+            vid, n = None, 5
+            for x in ost:
+                if x.lower() in VIDY_UDAROV:
+                    vid = x.lower()
+                elif x.isdigit():
+                    n = max(1, min(20, int(x)))
+            u = udary(put, vid, n)
+            if not u:
+                return 0, 'Ударов не нашёл%s.' % (' вида %s' % vid if vid else '')
+            imya = os.path.splitext(os.path.basename(put))[0]
+            return 0, '\n'.join('%s %s (%.2f с), %.2f с, чистота %d %%: razbor vyrezat "%s" %.2f %.2f %s' % (
+                x['vid'], mmss(x['ot']), x['ot'], x['dlit'], x['chistota'] * 100, imya, x['ot'], x['dlit'], x['vid']) for x in u)
+    except OSError as e:
+        return 1, 'Не разобрал: %s' % e
+    return 1, __doc__.strip()
+
+
+if __name__ == '__main__':
+    v_venv()
+    kod, t = glavnaya(sys.argv[1:])
+    print(t)
+    sys.exit(kod)

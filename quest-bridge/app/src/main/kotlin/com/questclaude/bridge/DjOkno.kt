@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.concurrent.thread
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -152,7 +153,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             v.gotovo = if (z.gotov) 1f else if (z.vsego > 0) z.zagruzheno.toFloat() / z.vsego else 0f
             z.obzor.copyInto(v.obzor)
             val s = if (n == 0) "a" else "b"
-            v.bpm = if (z.bpm > 0) (z.bpm * (1 + z.temp)).toFloat() else 0f
+            v.bpm = if (z.bpm > 0) (z.bpm * abs(1 + z.temp)).toFloat() else 0f   // 2.8.31: назад — тот же BPM по модулю
             // 2.8.26 FX: петли, метки, гейн, полосы, эффект
             val fx = dk.fx[dn]
             v.petlyaDoli = z.petlyaDoli; for (i in 0..3) v.metki[i] = z.metki[i] >= 0
@@ -375,7 +376,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
             "uho" -> dk.uho[n] = v > 0.5f
             "storona" -> dk.storona[n] = when (dk.storona[n]) { -1 -> 1; 1 -> 0; else -> -1 }    // 2.8.29: A → B → мимо
             "poz" -> d.perejti(v)
-            "temp" -> d.temp = v * d.diapazon                                  // 2.8.26: диапазон 8/16/50 %
+            "temp" -> d.temp = DekaZvuk.tempV(v * d.diapazon, d.diapazon)                                  // 2.8.26: диапазон 8/16/50 %
             "kanal" -> dk.kanal[n] = v
         }
     }

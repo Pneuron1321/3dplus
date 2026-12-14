@@ -91,7 +91,7 @@ object DjSostoyanie {
         o.bool("klyuch")?.let { d.klyuch = it }
         (o["metki"] as? List<*>)?.forEachIndexed { i, v -> if (i < 4) d.metki[i] = (v as? Number)?.toLong() ?: -1L }
         o.num("gain")?.let { d.gainDb = it.toFloat().coerceIn(-24f, 12f) }
-        o.num("diapazon")?.let { d.diapazon = it.toFloat().coerceIn(0.08f, 1f) }
+        o.num("diapazon")?.let { d.diapazon = it.toFloat().coerceIn(0.08f, DekaZvuk.DIAP_MAX) }
         o.num("filtr")?.let { x.eq.filtr = it.toFloat() }; o.num("nizkie")?.let { x.eq.nizkie = it.toFloat() }
         o.num("srednie")?.let { x.eq.srednie = it.toFloat() }; o.num("vysokie")?.let { x.eq.vysokie = it.toFloat() }
         (o["kill"] as? List<*>)?.forEachIndexed { i, v -> if (i < 3) x.eq.kill[i] = v == true }

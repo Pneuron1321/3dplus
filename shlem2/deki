@@ -21,12 +21,14 @@ ND (без переделок, avtory.json) на деки не кладутся:
   deki stop [a|b|c|d]           — стоп (без буквы — обе)
   deki cue a|b|c|d              — как кнопка CUE
   deki mesto a|b|c|d 1:35|95    — место в треке
-  deki temp a|b|c|d +2          — темп, −8…+8 %
+  deki temp a|b|c|d +2          — темп, % от −200 до +200 (мост 2.8.31; шире диапазона деки — диапазон раздвигается сам);
+                                  −100 % — стоит, ниже — НАЗАД: −150 % — назад вполовину, −200 % — назад как записано
+  deki skorost a|b|c|d 0.7      — то же множителем скорости: −1…3 (0.7 = −30 %, −1 = назад); без KEY LOCK тон как у винила
   deki kanal a|b|c|d 80         — громкость канала, %
   deki uho a|b|c|d vkl|vykl     — деку только в ухо (не в эфир)
   deki storona a|b|c|d a|b|mimo — сторона кроссфейдера деки (мост 2.8.29: A и C — слева, B и D — справа; mimo — не трогает)
   deki kross a|b|c|d|0|-0.5     — кроссфейдер: к A, к B, середина, число −1…1
-  deki svesti a|b|c|d           — СВЕСТИ: темп и доли деки — под другую (мост сам знает BPM трека; ±8 %)
+  deki svesti a|b|c|d           — СВЕСТИ: темп и доли деки — под другую (мост сам знает BPM трека; в диапазоне деки)
   deki dolya a|b|c|d 0.5        — подвинуть деку на полдоли (−0.5 — назад), если после «свести» удары вразнобой
   deki perehod a|b|c|d [СЕК]    — плавный переход на деку (по умолчанию 8 с): сводит, играет её, мост сам ведёт
                               кроссфейдер, потом другую — стоп («--ostavit» — пусть играет)
@@ -40,7 +42,7 @@ ND (без переделок, avtory.json) на деки не кладутся:
   deki niz|seredina|verh a|b|c|d −1…1 — полосы деки; deki ubrat a|b|c|d niz|seredina|verh vkl|vykl
   deki filtr a|b|c|d −0.5       — фильтр деки (− срез верха, + срез низа)
   deki fx a|b|c|d eho|flanger|reverb|gejt|krash|shum|vykl [СИЛА%] [ДОЛЯ] — эффект в такт
-  deki diapazon a|b|c|d 8|16|50 — диапазон темпа, %
+  deki diapazon a|b|c|d 8|16|50|200 — диапазон темпа, % (200 — от 0,1× до 3×)
   deki klyuch a|b|c|d vkl|vykl  — KEY LOCK: темп меняется, высота нет
   deki in a|b|c|d / deki out a|b|c|d — петля руками: начало здесь / конец здесь (петля пошла)
   deki sempl a|b|c|d ПЭД [ДОЛЯ] — сэмпл деки (петля или доля с места) в пэд 1–7
@@ -58,7 +60,7 @@ import urllib.request
 IZ = os.environ.get('DEKI_IZ', '/root/muzyka')
 V = os.environ.get('DEKI_V', '/sdcard/Music/Plus-treki')
 EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
-SVOI = 'plus-studiya-'          # собрала студия моста — не из /root/muzyka, не убирать
+SVOI = ('plus-studiya-', 'plus-stem-')   # собрала студия моста / разложил razbor stemy — не из /root/muzyka, не убирать
 MIKS = 'plus-miks-'             # записи пульта: деки и так видят их папки — сюда не копируем
 MOST = os.environ.get('DEKI_MOST', 'http://localhost:8766')
 # мост 2.8.28: записи пульта — «Загрузки/Plus-miksy» (их видят «Файлы» Quest); до 2.8.28 — «Музыка/Plus»
@@ -218,7 +220,8 @@ def opis_deki(k, d):
         dop.append('загружено %d %%' % z)
     t = float(d.get('temp') or 0) * 100
     if abs(t) >= 0.05:
-        dop.append('темп %+.1f %%' % t)
+        sk = 1 + t / 100
+        dop.append('темп %+.1f %% (%s%.2f×)' % (t, 'назад ' if sk < 0 else '', abs(sk)))
     bpm = float(d.get('bpm') or 0)
     if bpm > 0:
         dop.append('%.1f BPM' % (bpm * (1 + t / 100)))
@@ -345,7 +348,16 @@ def upravlenie(a):
     elif cmd in ('mesto', 'poz'):
         r = most(deka=k, sek=ost)
     elif cmd == 'temp':
-        r = most(deka=k, temp=ost.replace(',', '.').replace('%', '').strip() or '0')
+        r = most(deka=k, temp=ost.replace(',', '.').replace('%', '').replace('−', '-').strip() or '0')
+    elif cmd in ('skorost', 'speed'):                    # 2.8.31: множитель −1…3 («0.7», «0,7x», «×1.5»; меньше 0 — назад)
+        v = ost.replace(',', '.').replace('×', '').replace('x', '').replace('−', '-').strip() or '1'
+        try:
+            sk = float(v)
+        except ValueError:
+            return 1, 'deki skorost %s 0.7 — множитель скорости от −1 (назад) до 3' % k
+        if not -1 <= sk <= 3:
+            return 1, 'Скорость деки — от −1 (назад) до 3 (сейчас %s).' % v
+        r = most(deka=k, skorost='%.3f' % sk)
     elif cmd in ('kanal', 'gromkost'):
         r = most(deka=k, kanal=ost.replace('%', '').strip() or '100')
     elif cmd == 'uho':
@@ -446,7 +458,7 @@ def glavnaya(a):
     if a[0] in ('sinhron', 'zalit'):
         return sinhron()
     if a[0] in ('spisok', 'treki', 'zapisi', 'svezhie', 'status', 'stop', 'kross', 'postav', 'postavit', 'zagruzit', 'igraj',
-                'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'kanal', 'gromkost', 'uho', 'storona', 'perehod', 'svesti',
+                'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'skorost', 'speed', 'kanal', 'gromkost', 'uho', 'storona', 'perehod', 'svesti',
                 'sync', 'dolya', 'krug', 'povtor', 'petlya', 'roll', 'metka', 'tormoz', 'gain', 'niz', 'seredina', 'verh', 'filtr',
                 'ubrat', 'fx', 'diapazon', 'klyuch', 'key', 'in', 'out', 'sempl'):
         return upravlenie(a)

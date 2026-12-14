@@ -28,7 +28,7 @@ class DekaZvuk(val imya: String) {
     @Volatile var igraet = false
     @Volatile var poz = 0.0                             // где играет, кадр (дробный — темп)
     @Volatile var cue = 0L
-    @Volatile var temp = 0f                             // −0,08…0,08
+    @Volatile var temp = 0f                             // скорость − 1: в диапазоне деки, всего −0,9…+2 (0,1×…3×)
     /** Обзор волны: пики 0…1 по [OBZOR] частям трека. */
     val obzor = FloatArray(OBZOR)
     @Volatile var versiya = 0; private set
@@ -59,7 +59,7 @@ class DekaZvuk(val imya: String) {
     val metki = LongArray(4) { -1L }
     /** Гейн деки, дБ (−24…+12). */
     @Volatile var gainDb = 0f
-    /** Диапазон темпа: 0,08 / 0,16 / 0,5. */
+    /** Диапазон темпа: 0,08 / 0,16 / 0,5 / 2 (2.8.31: до ±200 %; вниз — не ниже 0,1×, см. TEMP_MIN). */
     @Volatile var diapazon = 0.08f
     /** «ТОРМОЗ»: скорость падает к нулю за [tormozKadrov], потом стоп (как винил). */
     @Volatile private var tormozK = 1.0
@@ -114,7 +114,7 @@ class DekaZvuk(val imya: String) {
         igraet = false; pcm = null; en = null; zagruzheno = 0; gotov = false
         bpm = bpm0.takeIf { it in Ritm.BPM_MIN..Ritm.BPM_MAKS } ?: 0.0; dolya0 = d0.coerceAtLeast(0.0)
         nazvanie = nazv; id = novyjId; vsego = kadrov.coerceAtLeast(0); poz = poz0.coerceIn(0, vsego).toDouble()
-        cue = cue0.coerceIn(0, vsego); temp = temp0.coerceIn(-0.5f, 1f)     // 2.8.29: музыка до 2×
+        cue = cue0.coerceIn(0, vsego); temp = temp0.coerceIn(TEMP_MIN, TEMP_MAX)     // 2.8.31: 0,1×…3×
         obzor.fill(0f); volna?.let { for (i in 0 until minOf(OBZOR, it.size)) obzor[i] = it[i] }
         vygruzhen = novyjId >= 0
         versiya++
@@ -150,8 +150,8 @@ class DekaZvuk(val imya: String) {
      * [K_HS]; источник идёт на (1 + темп) × [K_HS] за зерно, стык ищется в ±[K_POISK] кадрах по похожести (WSOLA) — без
      * «бурундука» и без щелчков. Петля, по кругу, ролл, сдвиг (СВЕСТИ) — как в обычном пути.
      */
-    private fun vzyatKlyuch(b: ShortBuffer, n: Int, l: FloatArray, r: FloatArray, g0: Float, g1: Float, dp: Float) {
-        val shag = 1.0 + temp.coerceIn(-dp, dp)
+    private fun vzyatKlyuch(b: ShortBuffer, n: Int, l: FloatArray, r: FloatArray, g0: Float, g1: Float, dp: Float, off: Int, vsegoN: Int) {
+        val shag = 1.0 + tempV(temp, dp)
         val sd = java.lang.Double.longBitsToDouble(sdvig.getAndSet(0L))
         if (sd != 0.0) poz = (poz + sd).coerceIn(0.0, maxOf(0.0, zagruzheno - 2.0))
         if (abs(poz - kPoz) > 1.0) { kPred = -1L; kVyh = 0; java.util.Arrays.fill(kAccL, 0f); java.util.Arrays.fill(kAccR, 0f) }
@@ -198,7 +198,7 @@ class DekaZvuk(val imya: String) {
             if (roll) ten += K_HS * shag
         }
         val m = minOf(n, kVyh)
-        for (j in 0 until m) { val g = g0 + (g1 - g0) * j / n; l[j] += kVyhL[j] * g; r[j] += kVyhR[j] * g }
+        for (j in 0 until m) { val g = g0 + (g1 - g0) * (off + j) / vsegoN; l[off + j] += kVyhL[j] * g; r[off + j] += kVyhR[j] * g }
         System.arraycopy(kVyhL, m, kVyhL, 0, kVyh - m); System.arraycopy(kVyhR, m, kVyhR, 0, kVyh - m)
         kVyh -= m
         poz = src; kPoz = src
@@ -317,7 +317,15 @@ class DekaZvuk(val imya: String) {
     val dlitMs: Long get() = vsego * 1000 / RATE
     val cueDolya: Float get() = if (vsego > 0) (cue.toFloat() / vsego).coerceIn(0f, 1f) else 0f
 
-    fun pusk() { if (est) { if (gotov && poz >= vsego - 1) poz = 0.0; igraet = !igraet } }
+    fun pusk() {
+        if (!est) return
+        if (gotov && poz >= vsego - 1) poz = 0.0
+        if (gotov && poz < 1.0 && nazad && vsego > 2) poz = (vsego - 2).toDouble()   // 2.8.31: реверс от начала — играем с конца
+        igraet = !igraet
+    }
+
+    /** 2.8.31: скорость с темпом меньше нуля — играет задом наперёд. */
+    val nazad: Boolean get() = 1.0 + tempV(temp, diapazon.coerceIn(0.08f, DIAP_MAX)) < 0
 
     /** Выгружена — место по доле трека; загружена — не дальше раскодированного. */
 
@@ -337,12 +345,17 @@ class DekaZvuk(val imya: String) {
     fun vzyat(n: Int, l: FloatArray, r: FloatArray, g0: Float, g1: Float) {
         if (!igraet) return
         val b = pcm ?: return
-        val dp = diapazon.coerceIn(0.08f, 1f)   // 2.8.29: музыка на деке A — до 2×
-        if (klyuch && tormozShag == 0.0 && abs(bend) < 1e-3f && abs(temp) > 1e-4f) { vzyatKlyuch(b, n, l, r, g0, g1, dp); return }
+        val dp = diapazon.coerceIn(0.08f, DIAP_MAX)   // 2.8.31: до ±200 % (0,1×…3×)
+        // KEY LOCK — только вперёд (назад — как винил: на −200 % тон свой, медленнее — ниже); кусками не длиннее зерна (буфер 2 зерна)
+        if (klyuch && tormozShag == 0.0 && abs(bend) < 1e-3f && abs(temp) > 1e-4f && 1.0 + tempV(temp, dp) >= 0.099) {
+            var o = 0
+            while (o < n && igraet) { val m = minOf(K_G, n - o); vzyatKlyuch(b, m, l, r, g0, g1, dp, o, n); o += m }
+            return
+        }
         kPred = -1L; kVyh = 0; kPoz = -1.0
         val b0 = bend
         bend = b0 * 0.7f                                                     // джог гаснет сам
-        var shag = (1.0 + temp.coerceIn(-dp, dp) + b0.coerceIn(-0.5f, 0.5f)) * tormozK
+        var shag = (1.0 + tempV(temp, dp) + b0.coerceIn(-0.5f, 0.5f)) * tormozK   // 2.8.31: меньше нуля — назад (реверс)
         val sd = java.lang.Double.longBitsToDouble(sdvig.getAndSet(0L))
         var p = if (sd != 0.0) (poz + sd).coerceIn(0.0, maxOf(0.0, zagruzheno - 2.0)) else poz
         val z = zagruzheno
@@ -350,14 +363,19 @@ class DekaZvuk(val imya: String) {
         for (j in 0 until n) {
             if (tormozShag > 0) {                                            // ТОРМОЗ: скорость к нулю
                 tormozK = maxOf(0.0, tormozK - tormozShag)
-                shag = (1.0 + temp.coerceIn(-dp, dp)) * tormozK
+                shag = (1.0 + tempV(temp, dp)) * tormozK
                 if (tormozK <= 0.0) { tormozShag = 0.0; tormozK = 1.0; igraet = false; break }
             }
             if (pet && p >= petlyaKon) p -= (petlyaKon - petlyaNach)         // петля / РОЛЛ
+            if (pet && p < petlyaNach && shag < 0) p += (petlyaKon - petlyaNach)   // назад — по петле с конца
+            if (p < 0.0) {                                                   // 2.8.31: назад дошли до начала
+                if (gotov && povtor && z > 2) { p = (z - 2).toDouble(); if (roll) ten = 0.0; continue }   // ПО КРУГУ — с конца
+                igraet = false; p = 0.0; tormozShag = 0.0; tormozK = 1.0; if (gotov) konchilsya++; break
+            }
             val i = floor(p).toLong()
             if (i + 1 >= z) {
                 if (gotov && povtor && z > 2) { p = 0.0; if (roll) ten = 0.0; continue }   // ПО КРУГУ
-                if (gotov) { igraet = false; p = 0.0; konchilsya++; break }      // конец трека
+                if (gotov) { igraet = false; p = 0.0; tormozShag = 0.0; tormozK = 1.0; konchilsya++; break }   // конец трека (и ТОРМОЗ — сброшен)
                 break                                             // раскодируется — подождём
             }
             if (roll) ten += shag
@@ -381,6 +399,35 @@ class DekaZvuk(val imya: String) {
         const val K_HS = 1024
         const val K_POISK = 480
         const val K_SRAV = 512
+        /** 2.8.31 (Александр 14.12: «темп −200…+200 %»; «меньше −100 % — пусть играет обратно»): temp = скорость − 1, скорость от
+         *  −1× до 3×. −100 % — стоит, −150 % — назад вполовину, −200 % — назад как записано. Без KEY LOCK — как винил (тон с
+         *  темпом), с ним — тон тот же (только вперёд, от 0,1×). */
+        const val TEMP_MIN = -2f
+        /** СВЕСТИ — только вперёд и не медленнее 0,1×. */
+        const val SVESTI_MIN = -0.9f
+        const val TEMP_MAX = 2f
+        const val DIAP_MAX = 2f
+        /** Кнопка «±%» на ДЕКАХ: 8 → 16 → 50 → 200. */
+        val DIAPAZONY = floatArrayOf(0.08f, 0.16f, 0.5f, 2f)
+        /** Темп в диапазоне [dp] и в пределах −1×…3×. */
+        fun tempV(t: Float, dp: Float): Float = t.coerceIn(maxOf(-dp, TEMP_MIN), minOf(dp, TEMP_MAX))
+        /** Самый узкий диапазон кнопки, в который темп [t] влезает (команда темпа шире диапазона — диапазон раздвигается). */
+        fun diapazonDlya(t: Float, bylo: Float): Float =
+            if (abs(t) <= bylo + 1e-4f) bylo else DIAPAZONY.firstOrNull { abs(t) <= it + 1e-4f } ?: DIAP_MAX
+        /** «−30 % (0,70×)», «−150 % (назад 0,50×)». */
+        fun tempStr(t: Float): String = if (1 + t < 0) "%+.1f %% (назад %.2f×)".format(java.util.Locale.ROOT, t * 100, -(1 + t))
+            else "%+.1f %% (%.2f×)".format(java.util.Locale.ROOT, t * 100, 1 + t).replace("+0.0 %", "0 %")
+
+        /** Команда темпа (/deki): temp=% (−200…+200) или skorost=множитель (−1…3, «0,7x»). Шире диапазона деки — раздвигаем. */
+        fun tempIzZaprosa(d: DekaZvuk, q: Map<String, String>): Boolean {
+            val t0 = q["temp"]?.replace(',', '.')?.replace("%", "")?.trim()?.toFloatOrNull()?.let { it / 100f }
+                ?: q["skorost"]?.replace(',', '.')?.lowercase(java.util.Locale.ROOT)?.removeSuffix("x")?.trim()?.toFloatOrNull()?.let { it - 1f }
+                ?: return false
+            if (!t0.isFinite()) return false
+            val t = t0.coerceIn(TEMP_MIN, TEMP_MAX)
+            d.diapazon = diapazonDlya(t, d.diapazon); d.temp = t
+            return true
+        }
     }
 }
 
@@ -445,14 +492,15 @@ class Deki {
         if (!d.est) return Svedenie(false, "на деке ${d.imya} пусто")
         if (d.bpm <= 0) return Svedenie(false, "у деки ${d.imya} ритм не найден")
         if (m.bpm <= 0) return Svedenie(false, if (m.est) "у деки ${m.imya} ритм не найден" else "на деке ${m.imya} пусто")
+        if (m.nazad) return Svedenie(false, "дека ${m.imya} играет назад — сводить не с чем")
         val cel = m.bpm * (1 + m.temp)                                      // темп другой деки — в её диапазоне
         var luch = 1.0
         var t = cel / d.bpm - 1
         for (r in doubleArrayOf(2.0, 0.5)) { val x = cel * r / d.bpm - 1; if (abs(x) < abs(t)) { t = x; luch = r } }
-        val dp = d.diapazon.coerceIn(0.08f, 0.5f)
-        if (abs(t) > dp + 0.0001) return Svedenie(false, "далеко: ${Ritm.bpmStr(d.bpm)} и ${Ritm.bpmStr(cel)} BPM — темп только " +
+        val dp = d.diapazon.coerceIn(0.08f, DekaZvuk.DIAP_MAX)                // 2.8.31: и на ±200 %
+        if (abs(t) > dp + 0.0001 || t < DekaZvuk.SVESTI_MIN - 0.0001) return Svedenie(false, "далеко: ${Ritm.bpmStr(d.bpm)} и ${Ritm.bpmStr(cel)} BPM — темп только " +
             "±${(dp * 100).toInt()} % (диапазон темпа шире — кнопка ±%)")
-        d.temp = t.toFloat().coerceIn(-dp, dp)
+        d.temp = DekaZvuk.tempV(t.toFloat(), dp)
         var faza = ""
         if (m.igraet && d.igraet) {
             val pm = m.faza() * luch                                         // где мастер в долях этой деки

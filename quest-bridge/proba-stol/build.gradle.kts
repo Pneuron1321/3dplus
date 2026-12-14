@@ -15,6 +15,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // как в CI (Android): тесты видят java.* только из android.jar — ловит JDK-only API (java.net.http…)
     if (project.hasProperty("bezJdk")) testCompileOnly(files(androidJar))
+    // как в CI и Android Studio: заглушки android.jar и при запуске тестов (вызов Android — исключение «Stub!», а не NoClassDefFound)
+    if (project.hasProperty("sAndroid")) testRuntimeOnly(files(androidJar))
 }
 kotlin { jvmToolchain(21) }
 if (project.hasProperty("bezJdk")) tasks.named<KotlinCompile>("compileTestKotlin") { compilerOptions.freeCompilerArgs.add("-no-jdk") }

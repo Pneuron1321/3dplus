@@ -677,6 +677,7 @@ class CaptureService : Service() {
             return oshibka("эфир не запустился: ${ex.message}")
         }
         efir = e
+        Hub.efirZriteli = e.zriteli                      // 2.8.31: эфир по ссылке — те же пакеты
         Hub.klyuchevoyEfira = { e.klyuchevoyKlipa(); klipShlem?.klyuchevoy() }
         Hub.ocenkaEfira = { sek -> OcenkaEfira(e, rz).zamerit(sek) }        // 2.8.15 «свой глаз»
         efirW = opts.w; efirH = opts.h
@@ -749,6 +750,7 @@ class CaptureService : Service() {
         klipShlem?.stop(); klipShlem = null
         Hub.klyuchevoyEfira = null
         Hub.ocenkaEfira = null
+        Hub.efirZriteli = null                           // 2.8.31: зрители по ссылке — отключатся сами
         efir?.stop()
         efir = null
         if (razvilka != null) vernutPryamo()
@@ -914,6 +916,7 @@ class CaptureService : Service() {
         kamera?.stop()
         kamera = null
         klipShlem?.stop(); klipShlem = null
+        Hub.efirZriteli = null                           // 2.8.31: зрители по ссылке — отключатся сами
         efir?.stop()
         efir = null
         Stranica.otklyuchit()                              // 2.8.30: экран страницы — до развилки

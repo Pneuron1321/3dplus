@@ -14,7 +14,7 @@ class Ploshchadki(
     private val nuzhenKlyuchevoy: () -> Unit = {},
     private val pauzaMs: Long = 3000,
     private val limit: Int = 400,
-) {
+) : LiveStranica.Istochnik {
     /** Площадка эфира: имя (twitch | kick | youtube), адреса по порядку (второй — запасной), ключ (null — нет). */
     class Nastroyka(val pl: String, val adresa: List<String>, val key: String?) {
         override fun toString() = "Nastroyka($pl)"                 // ключ — ни в какие тексты
@@ -94,13 +94,26 @@ class Ploshchadki(
 
     /** Заголовки потоков — всем площадкам (и тем, что добавятся на ходу). */
     @Volatile var videoConfig: ByteArray? = null
-        set(v) { field = v; spisok.forEach { it.otpravka?.videoConfig = v } }
+        set(v) { field = v; spisok.forEach { it.otpravka?.videoConfig = v }; zriteli.forEach { it.videoConfig = v } }
     @Volatile var audioConfig: ByteArray? = null
-        set(v) { field = v; spisok.forEach { it.otpravka?.audioConfig = v } }
+        set(v) { field = v; spisok.forEach { it.otpravka?.audioConfig = v }; zriteli.forEach { it.audioConfig = v } }
 
-    /** Кадр — каждой площадке в её очередь (тот же массив). */
-    fun video(payload: ByteArray, ptsUs: Long, key: Boolean) { for (p in spisok) p.otpravka?.video(payload, ptsUs, key) }
-    fun audio(payload: ByteArray, ptsUs: Long) { for (p in spisok) p.otpravka?.audio(payload, ptsUs) }
+    /** 2.8.31: зрители эфира по ссылке (LiveStranica /live.flv) — тот же поток без ключей; в «тесно» площадок не входят. */
+    private val zriteli = java.util.concurrent.CopyOnWriteArrayList<Otpravka>()
+    val zriteley: Int get() = zriteli.size
+    override fun dobavit(o: Otpravka) { o.videoConfig = videoConfig; o.audioConfig = audioConfig; zriteli += o }
+    override fun ubrat(o: Otpravka) { zriteli -= o }
+    override fun klyuchevoy() = prosit()
+
+    /** Кадр — каждой площадке в её очередь (тот же массив); и зрителям по ссылке. */
+    fun video(payload: ByteArray, ptsUs: Long, key: Boolean) {
+        for (p in spisok) p.otpravka?.video(payload, ptsUs, key)
+        for (z in zriteli) z.video(payload, ptsUs, key)
+    }
+    fun audio(payload: ByteArray, ptsUs: Long) {
+        for (p in spisok) p.otpravka?.audio(payload, ptsUs)
+        for (z in zriteli) z.audio(payload, ptsUs)
+    }
 
     /** Ключевой кадр у кодировщика — не чаще раза в секунду (площадки переподключаются каждая сама). */
     private fun prosit() {

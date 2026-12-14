@@ -76,6 +76,22 @@
             </intent-filter>
         </activity>
 
+        <!-- 2.8.31: «Плюс · Гость» — камера гостя отдельным небольшим окном (своя задача, как чат): кнопка в мосте,
+             есть и в библиотеке приложений. Свой аппаратный декодер прямо в окно — только пока окно видно -->
+        <activity
+            android:name=".GostOkno"
+            android:exported="true"
+            android:label="Плюс · Гость"
+            android:taskAffinity="com.questclaude.bridge.gost"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="640dp" android:defaultHeight="400dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- 2.8.21: «Плюс · DJ» — DJ-пульт отдельной панелью (своя задача): кнопка «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА»,
              есть и в библиотеке приложений. Панель пошире — цели крупнее для пальцев -->
         <activity

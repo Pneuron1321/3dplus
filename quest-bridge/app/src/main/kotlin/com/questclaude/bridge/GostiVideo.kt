@@ -1,6 +1,8 @@
 package com.questclaude.bridge
 
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Rect
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
@@ -14,12 +16,14 @@ import kotlin.concurrent.thread
  * без H.264 в WebCodecs) рисует в свою поверхность развилки, как камера айфона; JPEG (браузер без
  * WebCodecs) — картинкой. Пока эфира
  * нет (нет развилки), кадры гостей не раскодируются; эфир начался — просим у гостя ключевой кадр.
+ * 2.8.31 (Александр 14.12: «окно, где я вижу камеру гостя… чтобы не нагружало шлем»): окно «Плюс · Гость» — ещё один
+ * декодер того же гостя прямо в поверхность окна (без GL и без копий кадров), только пока окно видно; и без эфира.
  */
 class GostiVideo(
     /** Попросить у участника ключевой кадр (новый декодер, сбой). */
     private val prositKlyuchevoy: (Int) -> Unit,
 ) {
-    private inner class Dek(val id: Int) {
+    private inner class Dek(val id: Int, val vOkno: Boolean = false) {
         val lock = Any()
         var dec: MediaCodec? = null
         var vyvod: Thread? = null
@@ -37,6 +41,57 @@ class GostiVideo(
     }
 
     private val deki = ConcurrentHashMap<Int, Dek>()
+    /** Окно «Плюс · Гость»: его поверхность, кого показывает, его декодер и размер картинки для окна. */
+    // замки: oknoLock — только для смены окна; декодер останавливаем уже без него (в podat порядок обратный: k.lock → окно)
+    private val oknoLock = Any()
+    @Volatile private var oknoS: Surface? = null
+    @Volatile private var oknoDek: Dek? = null
+    @Volatile private var oknoRazmer: ((Int, Int) -> Unit)? = null
+    val oknoId: Int get() = oknoDek?.id ?: -1
+    val oknoPokazano: Long get() = oknoDek?.pokazano ?: 0L
+
+    /** Окно показало поверхность [s] для гостя [id] (null — окно скрыто/закрыто: декодер прочь). */
+    fun okno(s: Surface?, id: Int, naRazmer: ((Int, Int) -> Unit)? = null) {
+        val bylo: Dek?
+        val nov: Dek?
+        synchronized(oknoLock) {
+            bylo = oknoDek
+            if (s != null && s === oknoS && bylo?.id == id) return
+            nov = if (s != null && id >= 0) Dek(id, vOkno = true) else null
+            oknoRazmer = naRazmer
+            oknoS = s
+            oknoDek = nov
+        }
+        if (bylo != null) synchronized(bylo.lock) { ostanovit(bylo) }
+        if (nov != null) prosit(nov)                                       // новому декодеру — ключевой кадр
+    }
+
+    private fun oknoKadr(id: Int, key: Boolean, d: ByteArray, off: Int, len: Int, kodek: Char) {
+        val k = oknoDek?.takeIf { it.id == id } ?: return
+        if (kodek == 'j') { oknoKartinka(k, d, off, len); return }
+        podat(k, key, d, off, len, kodek)
+    }
+
+    /** JPEG-гость (браузер без WebCodecs, 8 к/с, 240 px) — нарисовать в окно холстом, по центру, с полями. */
+    private fun oknoKartinka(k: Dek, d: ByteArray, off: Int, len: Int) {
+        if (k.jpegZanyat) { k.propushcheno++; return }
+        k.jpegZanyat = true
+        try {
+            val b = BitmapFactory.decodeByteArray(d, off, len) ?: return
+            val s = oknoS.takeIf { oknoDek === k } ?: run { b.recycle(); return }
+            if (k.vw != b.width || k.vh != b.height) { k.vw = b.width; k.vh = b.height; oknoRazmer?.invoke(b.width, b.height) }
+            val c = s.lockCanvas(null)
+            try {
+                c.drawColor(Color.BLACK)
+                val m = minOf(c.width.toFloat() / b.width, c.height.toFloat() / b.height)
+                val w = (b.width * m).toInt(); val h = (b.height * m).toInt()
+                c.drawBitmap(b, null, Rect((c.width - w) / 2, (c.height - h) / 2, (c.width + w) / 2, (c.height + h) / 2), null)
+            } finally { s.unlockCanvasAndPost(c) }
+            b.recycle()
+            k.pokazano++
+        } catch (e: Exception) {
+        } finally { k.jpegZanyat = false }
+    }
     @Volatile private var razvilka: Razvilka? = null
     @Volatile var oshibka: String? = null
         private set
@@ -57,6 +112,8 @@ class GostiVideo(
 
     /** Участник ушёл. */
     fun ubrat(id: Int) {
+        val o = synchronized(oknoLock) { oknoDek?.takeIf { it.id == id }?.also { oknoDek = null } }
+        if (o != null) synchronized(o.lock) { ostanovit(o) }                // окно выберет другого сам
         val d = deki.remove(id) ?: return
         synchronized(d.lock) { ostanovit(d) }
         try { razvilka?.gostUbrat(id) } catch (e: Exception) { }
@@ -64,9 +121,15 @@ class GostiVideo(
 
     /** Кадр от гостя (поток его соединения); kodek: 'h' — H.264, 'v' — VP8, 'j' — JPEG. */
     fun kadr(id: Int, key: Boolean, d: ByteArray, off: Int, len: Int, kodek: Char) {
+        oknoKadr(id, key, d, off, len, kodek)                              // окно — и без эфира
         val rz = razvilka ?: return
         val k = deki.getOrPut(id) { Dek(id) }
         if (kodek == 'j') { kartinka(rz, k, d, off, len); return }
+        podat(k, key, d, off, len, kodek)
+    }
+
+    /** Кадр H.264/VP8 в декодер [k]: новый ключевой с другими SPS/PPS или размером — декодер заново. */
+    private fun podat(k: Dek, key: Boolean, d: ByteArray, off: Int, len: Int, kodek: Char) {
         synchronized(k.lock) {
             val a = d.copyOfRange(off, off + len)
             if (key && kodek == 'h') {
@@ -74,14 +137,14 @@ class GostiVideo(
                 if (sps != null && pps != null && (k.dec == null || k.kodek != 'h' || !sps.contentEquals(k.sps) || !pps.contentEquals(k.pps))) {
                     ostanovit(k)
                     k.kodek = 'h'; k.sps = sps; k.pps = pps
-                    zapustit(rz, k)
+                    zapustit(k)
                 }
             } else if (key && kodek == 'v') {
                 val r = vp8Razmer(a)
                 if (r != null && (k.dec == null || k.kodek != 'v' || r.first != k.vw || r.second != k.vh)) {
                     ostanovit(k)
                     k.kodek = 'v'; k.vw = r.first; k.vh = r.second
-                    zapustit(rz, k)
+                    zapustit(k)
                 }
             }
             val dec = k.dec
@@ -120,12 +183,13 @@ class GostiVideo(
         try { prositKlyuchevoy(k.id) } catch (e: Exception) { }
     }
 
-    private fun zapustit(rz: Razvilka, k: Dek) {
+    private fun zapustit(k: Dek) {
         val vp8 = k.kodek == 'v'
         val sps = k.sps
         val pps = k.pps
         if (!vp8 && (sps == null || pps == null)) return
-        val s: Surface = try { rz.gostPoverhnost(k.id) } catch (e: Exception) { oshibka = "развилка: ${e.message}"; return }
+        val s: Surface = if (k.vOkno) oknoS.takeIf { oknoDek === k } ?: return
+            else try { (razvilka ?: return).gostPoverhnost(k.id) } catch (e: Exception) { oshibka = "развилка: ${e.message}"; return }
         val mime = if (vp8) MediaFormat.MIMETYPE_VIDEO_VP8 else MediaFormat.MIMETYPE_VIDEO_AVC
         val dec = try { MediaCodec.createDecoderByType(mime) } catch (e: Exception) {
             oshibka = "декодер $mime не создан: ${e.message}"; return
@@ -163,7 +227,7 @@ class GostiVideo(
                     fun n(x: String) = if (f.containsKey(x)) f.getInteger(x) else -1
                     val w = if (n("crop-right") >= 0) n("crop-right") - maxOf(0, n("crop-left")) + 1 else n(MediaFormat.KEY_WIDTH)
                     val h = if (n("crop-bottom") >= 0) n("crop-bottom") - maxOf(0, n("crop-top")) + 1 else n(MediaFormat.KEY_HEIGHT)
-                    razvilka?.gostRazmer(k.id, w, h)
+                    if (k.vOkno) oknoRazmer?.invoke(w, h) else razvilka?.gostRazmer(k.id, w, h)
                 }
             }
         }

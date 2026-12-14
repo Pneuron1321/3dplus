@@ -134,6 +134,11 @@ object Hub {
         if (klipy == null) klipy = KlipyStranica(KlipyGalereya(ctx), { Kamera.ip() })   // клипы (2.7.0): порт — только по команде
     }
 
+    /** 2.8.31: эфир по ссылке в Wi-Fi (:8773, /tiktok) — для TikTok LIVE Studio и VLC; живёт, пока жив мост. */
+    @Volatile var live: LiveStranica? = null
+    /** 2.8.31: откуда зрителям ссылки брать эфир — площадки идущего эфира (ставит служба глаз); нет эфира — null. */
+    @Volatile var efirZriteli: LiveStranica.Istochnik? = null
+
     /** Музыка в звук эфира: ставит Efir, пока эфир идёт (Fon кладёт, эфир берёт). */
     @Volatile var fonLenta: Lenta? = null
 
@@ -154,6 +159,9 @@ object Hub {
             s.start()
             server = s
         }
+        if (live == null) live = try {                            // 2.8.31: эфир по ссылке (все сети шлема, :8773)
+            LiveStranica({ plenka.posledniy()?.jpeg }, { efirZriteli }, { imya -> liveFayl(imya) }).also { it.start() }
+        } catch (e: Exception) { null }
         users += who
     }
 
@@ -164,6 +172,12 @@ object Hub {
             server = null
             fon?.stop()                  // мост закрыт — очередь музыки не доигрывать (Александр 17.10)
             klipy?.zakrytVse()           // мост закрыт — и страница клипов
+            live?.stop(); live = null    // и эфир по ссылке
         }
     }
+
+    /** Файлы страницы эфира по ссылке (assets/live: проигрыватель mpegts.js). */
+    private fun liveFayl(imya: String): ByteArray? =
+        if (!imya.startsWith("live/") || imya.contains("..")) null
+        else try { app?.assets?.open(imya)?.use { it.readBytes() } } catch (e: Exception) { null }
 }

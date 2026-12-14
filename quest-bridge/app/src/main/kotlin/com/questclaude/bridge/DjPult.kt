@@ -57,7 +57,7 @@ class DjPult(private val d: Deystviya) {
         fun zapis()
         /** Голос с микрофона — в запись. */
         fun golosVZapis(da: Boolean)
-        /** Дека [n] (0 — A, 1 — B): pusk, cue, uho (v 1|0), poz (доля 0…1), temp (−1…1 → ±8 %), kanal (0…1). */
+        /** Дека [n] (0 — A, 1 — B): pusk, cue, uho (v 1|0), poz (доля 0…1), temp (−1…1 → ± диапазон деки), kanal (0…1). */
         fun deka(n: Int, k: String, v: Float = 0f)
         /** Кроссфейдер −1 (A) … 1 (B). */
         fun kross(v: Float)
@@ -509,7 +509,7 @@ class DjPult(private val d: Deystviya) {
             "skor_p" -> d.komanda("skorost", "+")
             "pusk_a", "pusk_b", "vpusk_a", "vpusk_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "pusk")
             "cue_a", "cue_b", "vcue_a", "vcue_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "cue")
-            "diap_a", "diap_b" -> { val n = if (id.endsWith("b")) 1 else 0; val nov = when (deki[n].diapazon) { 8 -> 16; 16 -> 50; else -> 8 }
+            "diap_a", "diap_b" -> { val n = if (id.endsWith("b")) 1 else 0; val nov = when (deki[n].diapazon) { 8 -> 16; 16 -> 50; 50 -> 200; else -> 8 }   // 2.8.31: и ±200 %
                 d.dekaDop(n, mapOf("diapazon" to nov.toString())) }
             "pmen_a", "pmen_b" -> d.dekaDop(if (id.endsWith("b")) 1 else 0, mapOf("petlya_x" to "0.5"))
             "vhod_a", "vhod_b" -> d.dekaDop(if (id.endsWith("b")) 1 else 0, mapOf("vhod" to "1"))

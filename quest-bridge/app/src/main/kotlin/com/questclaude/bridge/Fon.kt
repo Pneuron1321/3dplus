@@ -512,7 +512,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
             d(q["sek"])?.let { MuzKatalog.sekundy(it) }?.let { s ->
                 if (dd.vsego > 0) { dd.perejti((s * DekaZvuk.RATE / dd.vsego).toFloat()); izm = true }
             }
-            q["temp"]?.toFloatOrNull()?.let { dd.temp = (it / 100f).coerceIn(-0.08f, 0.08f); izm = true }
+            // 2.8.31: темп во всём диапазоне −200…+200 % (меньше −100 % — назад; было — всегда ±8 %); шире диапазона — раздвигается
+            if (DekaZvuk.tempIzZaprosa(dd, q)) izm = true
             q["kanal"]?.toFloatOrNull()?.let { v ->
                 val x = (if (v > 1f) v / 100f else v).coerceIn(0f, 1f)
                 dk.kanal[nomer] = x; izm = true
@@ -554,7 +555,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
     /**
      * 2.8.26 — деке: povtor=1|0 (по кругу), petlya=1/4…16|0, petlya_x=2|0.5, roll=1/4…|0 (держать/отпустить), metka=1–4
      * [&udalit=1], tormoz=1, gain=дБ, filtr|nizkie|srednie|vysokie=−1…1, ubrat=n|s|v &da=1|0, fx=eho|flanger|reverb|gejt|krash|
-     * shum|net, fx_sila=0…1 (или %), fx_dolya=1/4…4, fx_vkl=1|0, diapazon=8|16|50, jog=±1, sdvig=±секунд (2.8.28: перемотка,
+     * shum|net, fx_sila=0…1 (или %), fx_dolya=1/4…4, fx_vkl=1|0, diapazon=8|16|50|200, jog=±1, sdvig=±секунд (2.8.28: перемотка,
      * и на стоящей деке). Ответ — что сделано (или null).
      * То же зовёт окно пульта (вкладка FX) и правый стик.
      */
@@ -580,7 +581,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         q["fx_sila"]?.replace(',', '.')?.toFloatOrNull()?.let { fx.sila = (if (it > 1f) it / 100f else it).coerceIn(0f, 1f); t += "сила ${(fx.sila * 100).toInt()} %" }
         q["fx_dolya"]?.let { v -> dol(v)?.let { fx.dolya = it.coerceIn(1.0 / 16, 8.0); t += "доля ${DekaFx.dolyaStr(fx.dolya)}" } }
         q["fx_vkl"]?.let { fx.vkl = it == "1" && fx.tip != DekaFx.NET; t += if (fx.vkl) "эффект вкл" else "эффект выкл" }
-        q["diapazon"]?.toIntOrNull()?.let { d.diapazon = (it.coerceIn(8, 50) / 100f); d.temp = d.temp.coerceIn(-d.diapazon, d.diapazon); t += "темп ±${it.coerceIn(8, 50)} %" }
+        q["diapazon"]?.toIntOrNull()?.let { val p = it.coerceIn(8, 200)                     // 2.8.31: до ±200 %
+            d.diapazon = p / 100f; d.temp = DekaZvuk.tempV(d.temp, d.diapazon); t += "темп ±$p %" }
         q["jog"]?.replace(',', '.')?.toFloatOrNull()?.let { d.bend = (d.bend + it * 0.04f).coerceIn(-0.5f, 0.5f) }
         q["sdvig"]?.replace(',', '.')?.toFloatOrNull()?.takeIf { it.isFinite() && it != 0f }?.let {   // 2.8.28: перемотка, ± секунд
             d.sdvinut(it.toDouble() * DekaZvuk.RATE)

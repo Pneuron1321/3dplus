@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var efirShtorka: EfirShtorka
     private lateinit var oknoShtorka: OknoShtorka
     private lateinit var klipShtorka: KlipShtorka
+    private val ssylki = mutableListOf<Ssylka>()          // 2.8.31: полные ссылки с кнопкой «КОПИРОВАТЬ»
     private lateinit var status: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
             efirShtorka.obnovit()
             oknoShtorka.narisovat()
             klipShtorka.narisovat()
+            ssylki.forEach { it.obnovit() }
             ui.postDelayed(this, 1000)
         }
     }
@@ -70,10 +72,21 @@ class MainActivity : Activity() {
             addView(button("ВСЁ СРАЗУ: глаза, уши, Плюс") { allInOne = true; noEyes = false; askPermissions() })
             // 2.8.0: шторка эфира — галочки Twitch, Kick, YouTube и «начать / закончить»
             efirShtorka = EfirShtorka(this@MainActivity) { t -> efirStatus = t }.also { it.vstavit(this) }
+            // 2.8.31: ссылка для TikTok LIVE Studio (источник «Ссылка») — полная, по IP, с кнопкой «КОПИРОВАТЬ»
+            ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ TIKTOK LIVE STUDIO (тот же эфир, со звуком):", { Ssylki.tiktok(Kamera.ip()) },
+                { Ssylki.podpisTiktok(Hub.efirZriteli != null, Hub.live?.smotryat ?: 0) }).also { it.vstavit(this) }
             // 2.8.1: отдельное окно чата (Twitch, Kick, YouTube) — поставить в поле зрения рядом с игрой
             addView(button("💬 ОКНО ЧАТА: открыть отдельным окном") {
                 startActivity(Intent(this@MainActivity, ChatOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             })
+            // 2.8.31 (Александр 14.12): камера гостя — отдельным небольшим окном, как чат
+            addView(button("📷 ОКНО ГОСТЯ: камера гостя отдельным окном") {
+                startActivity(Intent(this@MainActivity, GostOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            })
+            // 2.8.31 (Александр 14.12): пригласить гостя прямо отсюда — ссылка с ключом копируется, на экране ключ скрыт
+            ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ ГОСТЯ (пригласить в эфир):", { Ssylki.gost((Hub.gosti as? Gosti)?.ssylkaGostya()) },
+                { Ssylki.podpisGost((Hub.gosti as? Gosti)?.ssylkaGostya() != null, (Hub.gosti as? Gosti)?.vpuskAvto == true) },
+                net = "комната гостей закрыта", pokaz = Ssylki::bezKlyucha).also { it.vstavit(this) }
             addView(button("ИТОГИ ВЕЧЕРА: показать / убрать (тёмный экран в эфире)") { itogiKnopka() })
             Pleer(this@MainActivity).vstavit(this)                // мини-плеер (2.5.7): шторка под кнопкой
             addView(button("КАМЕРА ТЕЛЕФОНА: подключить айфон") { kameraKnopka() }.apply {
@@ -120,6 +133,9 @@ class MainActivity : Activity() {
             addView(button("КЛИПЫ: открыть на айфоне (15 минут)") { klipyKnopka() }.apply {
                 setOnLongClickListener { Hub.klipy?.zakrytVse(); klipyStatus = "Клипы: страница закрыта, ключ больше не работает."; true }
             })
+            // 2.8.31: постоянная ссылка клипов (без ключа) — скопировать и переслать на айфон
+            ssylki += Ssylka(this@MainActivity, "ССЫЛКА НА КЛИПЫ ДЛЯ АЙФОНА:", { Ssylki.klipy(Kamera.ip()) },
+                { Ssylki.podpisKlipy(Hub.klipy?.otkryta == true) }).also { it.vstavit(this) }
             addView(button("Уши и Плюс, без захвата (идёт стрим)") { allInOne = true; noEyes = true; askPermissions() })
             addView(button("Начать захват") { askCapture() })
             addView(button("Остановить захват") { stopService(Intent(this@MainActivity, CaptureService::class.java)) })

@@ -142,6 +142,9 @@ class Efir(
     }, { klyuchevoy() })
     private val nachalnye = nastroyki
 
+    /** 2.8.31: зрители по ссылке (LiveStranica /live.flv) берут те же пакеты, что площадки. */
+    val zriteli: LiveStranica.Istochnik get() = otpravka
+
     /** Адрес Twitch этого эфира (из запроса или обычный) — для смены набора площадок на ходу. */
     val twitchUrl: String get() = o.url
 

@@ -570,8 +570,11 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         val podpis = if (e.id == "kross") e.nadpis
             else if (e.id == "skor") "СКОРОСТЬ ${MuzKatalog.skorostStr(p.skorIz(v).toDouble())}"
             else if (e.id == "st_grom") "${e.nadpis} ${((v + 1f) / 2f * 100f).roundToInt()} %"
-            else "${e.nadpis} ${if (v >= 0) "+" else "−"}${"%.1f".format(java.util.Locale.ROOT, kotlin.math.abs(v) * 8).replace('.', ',')} %" +
-                (p.deki[if (e.id.endsWith("b")) 1 else 0].bpm.takeIf { it > 0 }?.let { " · ${Ritm.bpmStr(it.toDouble())} BPM" } ?: "")
+            else p.deki[if (e.id.endsWith("b")) 1 else 0].let { dk ->                      // 2.8.31: % — от диапазона деки (было — всегда 8)
+                val pr = v * dk.diapazon
+                "${e.nadpis} ${if (pr >= 0) "+" else "−"}${"%.1f".format(java.util.Locale.ROOT, kotlin.math.abs(pr)).replace('.', ',')} %" +
+                    (if (pr < -100f) " · НАЗАД" else "") + (dk.bpm.takeIf { it > 0 }?.let { " · ${Ritm.bpmStr(it.toDouble())} BPM" } ?: "")
+            }
         c.drawText(podpis, e.r.cx, e.r.y + e.r.h - 4 * m, zag)
         if (e.id == "kross") {
             zag.textSize = 20 * m; zag.color = SERYJ
