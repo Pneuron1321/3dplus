@@ -8,6 +8,8 @@
   razbor vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок на полку звукотеки (страж лицензий звукотеки: только CC0 / CC BY / CC BY-SA)
   razbor pohozhie ТРЕК     — что с ним сводится: тональность рядом по кругу Camelot и темп в ±8 % (нужны паспорта — razbor vse)
   razbor vse               — паспорта всех треков (в фоне, долго; готовые не пересчитывает)
+  razbor sravnit МОЙ pleylist:ИМЯ — то же против КОРИДОРА вкуса Александра: медиана и разброс его плейлиста
+  razbor koridor ПЛЕЙЛИСТ  — коридор плейлиста (полосы громких частей, громкость, удары) — числами
   razbor sravnit МОЙ [РЕФ]  — «уши числами»: полосы, ширина, громкость, гармония, удары по 8 тактов — что мало/много
                              и где (с референсом — разница с ним в громких частях; без — правила: бас в моно, саб/бас…)
   razbor kopiya ТРЕК ОТ ДЛИТ [ВИД] — свой такой же звук: разбор удара (высота и её спад, спад громкости, шум, перегруз) →
@@ -808,6 +810,111 @@ def kopiya(put, ot, dl, vid=None, na_polku=True):
     return t
 
 
+def svodka(put):
+    """Коротко для коридора: доли полос громких частей, громкость, удары на такт; кеш — рядом с паспортом."""
+    k = kesh_put(put)[:-5] + '.uho.json'
+    try:
+        z = json.load(open(k, encoding='utf-8'))
+        if z.get('razmer') == os.path.getsize(put) and z.get('mtime') == int(os.path.getmtime(put)):
+            return z
+    except (OSError, ValueError):
+        pass
+    u = uho(put)
+    bl = gromkie(bloki(u))
+    gm = doli_polos(sum(sum(x['pm'] for x in u['takty'][b['takty'][0] - 1:b['takty'][1]]) for b in bl))
+    z = {'razmer': os.path.getsize(put), 'mtime': int(os.path.getmtime(put)), 'gm': gm,
+         'lufs': (u['p'].get('gromkost') or {}).get('lufs'), 'bpm': u['p']['bpm'],
+         'udary': sum(b['udarov'] for b in bl) / max(1, len(bl))}
+    os.makedirs(KESH, exist_ok=True)
+    json.dump(z, open(k, 'w', encoding='utf-8'))
+    return z
+
+
+def pleylist_puti(imya):
+    try:
+        st = [x.strip() for x in open(os.path.join(IZ, '.pleylist-%s.txt' % imya), encoding='utf-8') if x.strip()]
+    except OSError:
+        return None
+    out = []
+    for x in st:
+        p = x if os.path.isabs(x) else os.path.join(IZ, x)
+        if not os.path.exists(p):
+            c = [f for f in os.listdir(IZ) if os.path.splitext(f)[0] == os.path.splitext(x)[0] and f.lower().endswith(AUDIO)] \
+                if os.path.isdir(IZ) else []
+            p = os.path.join(IZ, c[0]) if c else None
+        if p:
+            out.append(p)
+    return out
+
+
+def koridor(imya):
+    """Коридор вкуса: по каждой полосе — медиана, 25-й и 75-й процентили; громкость, удары. None — нет плейлиста."""
+    import numpy as np
+    puti = pleylist_puti(imya)
+    if puti is None:
+        return None
+    sv = []
+    for p in puti:
+        try:
+            sv.append(svodka(p))
+        except Exception:                                                  # noqa: BLE001 — битый трек не стопорит
+            pass
+    if len(sv) < 2:
+        return {'n': len(sv)}
+    gm = np.array([x['gm'] for x in sv])
+    def tri(v):
+        v = [x for x in v if x is not None]
+        return [float(np.percentile(v, 25)), float(np.median(v)), float(np.percentile(v, 75))] if v else None
+    return {'n': len(sv), 'polosy': [tri(gm[:, j]) for j in range(gm.shape[1])], 'lufs': tri([x['lufs'] for x in sv]),
+            'udary': tri([x['udary'] for x in sv]), 'bpm': tri([x['bpm'] for x in sv])}
+
+
+def koridor_tekst(imya, k):
+    if k is None:
+        return 'Плейлиста «%s» нет (есть: %s).' % (imya, ', '.join(sorted(f[10:-4] for f in os.listdir(IZ)
+                                                                         if f.startswith('.pleylist-') and f.endswith('.txt'))) or 'никаких')
+    if k['n'] < 2:
+        return 'В плейлисте «%s» разобрать вышло %d трек(ов) — для коридора нужно хотя бы 2.' % (imya, k['n'])
+    s = ['Коридор «%s» (%d треков; громкие части, доля энергии полос, дБ: 25 %% · медиана · 75 %%):' % (imya, k['n'])]
+    for j, (nm, a, b) in enumerate(POLOSY):
+        lo, md, hi = k['polosy'][j]
+        s.append('  %-8s %3d–%-5d %6.1f  %6.1f  %6.1f' % (nm, a, b, lo, md, hi))
+    if k['lufs']:
+        s.append('Громкость: %.1f … %.1f … %.1f LUFS; удары в громких частях: %.1f … %.1f … %.1f на такт; темп %.0f … %.0f BPM.' % (
+            *k['lufs'], *k['udary'], k['bpm'][0], k['bpm'][2]))
+    return '\n'.join(s)
+
+
+def sravnit_koridor(moy, imya):
+    import statistics
+    k = koridor(imya)
+    if k is None or k['n'] < 2:
+        return koridor_tekst(imya, k)
+    u = svodka(moy)
+    md = [x[1] for x in k['polosy']]
+    d = [a - b for a, b in zip(u['gm'], md)]
+    sdv = statistics.median(d)
+    s = ['«%s» против коридора «%s» (%d треков; громкие части; разница выровнена по медиане полос):' % (
+        os.path.splitext(os.path.basename(moy))[0], imya, k['n'])]
+    vyvody = []
+    for j, (nm, a, b) in enumerate(POLOSY):
+        lo, mdj, hi = k['polosy'][j]
+        x = u['gm'][j] - sdv
+        pom = ''
+        if x < lo - 1.5:
+            pom = '  ← МАЛО'; vyvody.append('%s (%d–%d Гц) ниже его коридора на %.0f дБ' % (nm, a, b, lo - x))
+        elif x > hi + 1.5:
+            pom = '  ← МНОГО'; vyvody.append('%s (%d–%d Гц) выше его коридора на %.0f дБ' % (nm, a, b, x - hi))
+        s.append('  %-8s %3d–%-5d мой %6.1f   его %6.1f … %6.1f%s' % (nm, a, b, x, lo, hi, pom))
+    if u.get('lufs') is not None and k['lufs']:
+        s.append('Громкость: мой %.1f LUFS, его %.1f … %.1f.' % (u['lufs'], k['lufs'][0], k['lufs'][2]))
+    if k['udary'] and u['udary'] < k['udary'][0] * 0.85:
+        vyvody.append('ударов реже его коридора (%.1f против %.1f…%.1f на такт)' % (u['udary'], k['udary'][0], k['udary'][2]))
+    s.append('ВЫВОДЫ: ' + ('; '.join(vyvody) + '.' if vyvody else 'в коридоре его вкуса по всем полосам.'))
+    s.append('Коридор — его плейлист, не закон: решает его ухо (vkus ab — слепое сравнение версий).')
+    return '\n'.join(s)
+
+
 def glavnaya(a):
     if not a or a[0] in ('-h', '--help', 'pomosh'):
         return 0, __doc__.strip()
@@ -857,6 +964,18 @@ def glavnaya(a):
             return 1, 'razbor sravnit МОЙ [РЕФЕРЕНС] — например: razbor sravnit plus-trek-01 goosebumps'
         if nuzhen_librosa():
             return 1, nuzhen_librosa()
+        if len(a) > 2 and a[2].lower().startswith(('pleylist:', 'плейлист:')):
+            put, osh = najti(a[1])
+            if not put:
+                return 1, osh
+            try:
+                os.nice(10)
+            except OSError:
+                pass
+            try:
+                return 0, sravnit_koridor(put, a[2].split(':', 1)[1])
+            except Exception as e:                                         # noqa: BLE001
+                return 1, 'Не вышло: %s' % e
         puti = []
         for t in a[1:3]:
             put, osh = najti(t)
@@ -889,6 +1008,17 @@ def glavnaya(a):
             return 0, kopiya(put, ot, dl, a[4] if len(a) > 4 else None, na_polku='bez_polki' not in a)
         except Exception as e:                                             # noqa: BLE001
             return 1, 'Не вышло: %s' % e
+    if cmd == 'koridor':
+        if len(a) < 2:
+            return 1, 'razbor koridor ПЛЕЙЛИСТ'
+        if nuzhen_librosa():
+            return 1, nuzhen_librosa()
+        try:
+            os.nice(10)
+        except OSError:
+            pass
+        k = koridor(a[1])
+        return (0 if k and k.get('n', 0) >= 2 else 1), koridor_tekst(a[1], k)
     if cmd == 'bpm':                                                       # для treki: только число (паспорт — в кеш)
         if len(a) < 2 or nuzhen_librosa():
             return 1, '0'
@@ -919,10 +1049,14 @@ def glavnaya(a):
             p0 = pasport(put)
             vse = []
             for f in os.listdir(KESH) if os.path.isdir(KESH) else []:
+                if not f.endswith('.json') or f.endswith('.uho.json'):       # 15.12: рядом — кеш коридора, не паспорта
+                    continue
                 try:
-                    vse.append(json.load(open(os.path.join(KESH, f), encoding='utf-8')))
+                    x = json.load(open(os.path.join(KESH, f), encoding='utf-8'))
                 except (OSError, ValueError):
-                    pass
+                    continue
+                if isinstance(x, dict) and x.get('fayl') and (not x.get('put') or os.path.exists(x['put'])):   # трек ещё есть
+                    vse.append(x)
             ph = pohozhie(p0, vse)
             if not ph:
                 return 0, 'С «%s» (%s, %s BPM) ничего не сводится среди %d паспортов. Мало паспортов — razbor vse.' % (
