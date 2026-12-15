@@ -5,9 +5,12 @@
 при доходе меньше 1 млн $ в год), паспорт пишет, чем сделан. Описание — по-английски (модель понимает только английский):
 переведи сам, добавь условия — «slowly», «in a large empty hall», «close-up, dry», «with echo».
 
-  zvukogen ОПИСАНИЕ [sek 4] [variantov 1] [vid fx] [imya ИМЯ] [pad N] — сделать звук(и): на полку звукотеки («своё»),
-                           с pad N — сразу в пэд N пульта (только первый вариант). Ждать — секунды или минуты (процессор).
-                           Пример: zvukogen "sticker slowly peeling off a glass window, close-up" sek 3 pad 4
+  zvukogen ОПИСАНИЕ [sek 4] [variantov 3] [vid fx] [imya ИМЯ] [pad N] [fon] — сделать звук(и): на полку звукотеки
+                           («своё»); pad N — варианты по пэдам подряд (N, N+1, …): Александр жмёт и выбирает ухом.
+                           fon — в фоне (не ждать): готово — zvukogen gotovo. Считается НИЗШИМ приоритетом (как предохранитель
+                           nagruzka: игра и эфир всегда впереди), поэтому медленно — Александру важнее качество, не быстрота.
+                           Пример: zvukogen "sticker slowly peeling off a glass window, close-up" sek 3 variantov 3 pad 5 fon
+  zvukogen gotovo          — что сделано в фоне (последняя работа)
   zvukogen ustanovka       — что стоит, чего нет, строки установки (ставит Александр: «!»)
 Модель закрыта: Александр один раз открывает её на huggingface.co/stabilityai/stable-audio-open-small («Agree and access
 repository») и даёт ключ чтения — ! kluch hf. Первый запуск скачивает ~2,5 ГБ (модель и T5), потом — без сети.
@@ -36,6 +39,17 @@ ZAGLUSHKA_K = ('# zvukogen: заглушка k_diffusion - stable-audio-open-sma
                'class _Net:\n    def __getattr__(self, k):\n        raise RuntimeError("k_diffusion: заглушка zvukogen")\n\n\n'
                'utils = external = sampling = _Net()\n')
 MAKS_SEK = 11.0
+POTOKI = int(os.environ.get('ZVUKOGEN_POTOKI', '3'))                  # ядер не больше — игре и эфиру остаётся
+GOTOVO = os.path.join(KUDA, '.gotovo.txt')
+
+
+def nizshij_prioritet():
+    """Как nagruzka: SCHED_IDLE и nice 19 — процессор берём, только когда он свободен (игра, эфир, голос — впереди)."""
+    for f in (lambda: os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0)), lambda: os.nice(19)):
+        try:
+            f()
+        except (OSError, AttributeError, ValueError):
+            pass
 
 
 def v_venv():
@@ -125,7 +139,7 @@ def zagruzit():
         zaglushka_k()
         if tokin():
             os.environ.setdefault('HF_TOKEN', tokin())
-        torch.set_num_threads(max(1, (os.cpu_count() or 4) - 1))
+        torch.set_num_threads(max(1, min(POTOKI, (os.cpu_count() or 4) - 2)))
         from stable_audio_tools import get_pretrained_model
         m, cfg = get_pretrained_model(MODEL)
         _model = (m.to('cpu').eval(), cfg)
@@ -166,11 +180,18 @@ def glavnaya(a):
         return 0, __doc__.strip()
     if a[0] == 'ustanovka':
         return ustanovka()
-    opc = {'sek': '4', 'variantov': '1', 'vid': 'fx', 'imya': '', 'pad': '', 'seed': ''}
-    slova, i = [], 0
+    if a[0] == 'gotovo':
+        try:
+            return 0, open(GOTOVO, encoding='utf-8').read().strip()
+        except OSError:
+            return 0, 'В фоне ничего не делал.'
+    opc = {'sek': '4', 'variantov': '3', 'vid': 'fx', 'imya': '', 'pad': '', 'seed': ''}
+    slova, i, fon = [], 0, False
     while i < len(a):
         if a[i] in opc and i + 1 < len(a):
             opc[a[i]] = a[i + 1]; i += 2
+        elif a[i] == 'fon':
+            fon = True; i += 1
         else:
             slova.append(a[i]); i += 1
     opisanie = ' '.join(slova).strip()
@@ -189,6 +210,17 @@ def glavnaya(a):
         return 1, ustanovka()[1]
     if not tokin():
         return 1, 'Нет ключа Hugging Face: ! kluch hf. И модель открыть раз: huggingface.co/%s.' % MODEL
+    if fon:                                                                # в фоне: сам себя без «fon», ответ — в GOTOVO
+        os.makedirs(KUDA, exist_ok=True)
+        open(GOTOVO, 'w', encoding='utf-8').write('Делаю «%s» (%s)… ещё не готово.' % (opisanie, time.strftime('%H:%M')))
+        arg = [x for x in a if x != 'fon']
+        kod = ('import subprocess, sys; r = subprocess.run(sys.argv[1:], capture_output=True, text=True); '
+               'open(%r, "w", encoding="utf-8").write((r.stdout + r.stderr).strip() or "пусто")' % GOTOVO)
+        subprocess.Popen([sys.executable, '-c', kod, sys.executable, os.path.abspath(__file__)] + arg, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0, ('Делаю в фоне, низшим приоритетом (%d вариант%s «%s»): игре и эфиру не мешаю. Готово — zvukogen gotovo.' % (
+            n, '' if n == 1 else 'а', opisanie))
+    nizshij_prioritet()
     import soundfile
     t0 = time.time()
     try:
@@ -211,9 +243,10 @@ def glavnaya(a):
         imya = (opc['imya'] or 'Плюс ген %s' % opisanie[:24]) + (' %d' % (k + 1) if n > 1 else '')
         r = subprocess.run([sys.executable, ZVUKOTEKA, 'polozhit', put, opc['vid'], 'imya', imya], capture_output=True, text=True)
         otchet.append('%d) %s — %s' % (k + 1, os.path.basename(put), (r.stdout.strip() or r.stderr.strip()[-150:])))
-        if k == 0 and opc['pad']:
-            r = subprocess.run(['sh', DJ, 'pad', opc['pad'], 'fayl', put], capture_output=True, text=True)
-            otchet.append('Пэд %s: %s' % (opc['pad'], (r.stdout.strip() or r.stderr.strip())[-200:]))
+        if opc['pad'].isdigit() and int(opc['pad']) + k <= 7:               # варианты — по пэдам подряд: выбирает его ухо
+            pd = str(int(opc['pad']) + k)
+            r = subprocess.run(['sh', DJ, 'pad', pd, 'fayl', put], capture_output=True, text=True)
+            otchet.append('Пэд %s: %s' % (pd, (r.stdout.strip() or r.stderr.strip())[-200:]))
     return 0, 'Сделал «%s» (%d вариант%s, %.1f с, за %.0f с):\n%s' % (opisanie, n, '' if n == 1 else 'а', sek, time.time() - t0,
                                                                      '\n'.join(otchet))
 
