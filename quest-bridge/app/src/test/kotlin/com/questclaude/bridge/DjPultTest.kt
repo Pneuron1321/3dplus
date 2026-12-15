@@ -522,4 +522,41 @@ class DjPultTest {
         p.kasanie(3, DjPult.VNIZ, f.cx, f.cy, 5000); p.kasanie(3, DjPult.DVIG, f.x + f.w * 0.1f, f.cy, 5010); p.kasanie(3, DjPult.VVERH, f.x + f.w * 0.1f, f.cy, 5020)
         assertTrue(log.any { it.startsWith("dirizher filtr=S3&v=-") })
     }
+
+    /** 2.8.33: окна «Микшер A|B» — шторка деки во всё окно (любой размер), без крестика; кнопки — те же действия. */
+    @Test fun oknoMikshera() {
+        for (n in 0..1) for ((w, h) in listOf(1040f to 1040f, 800f to 600f, 600f to 900f)) {
+            val m = DjPult(d, n).apply { raskladka(w, h) }
+            val e = m.elementy.filter { m.vidno(it) }
+            assertTrue(e.size >= 15)
+            assertTrue(e.all { it.shN == n }); assertTrue(e.none { it.id.startsWith("zakr_") })
+            for (i in e.indices) {
+                val a = e[i].r
+                assertTrue("${e[i].id} в окне ${w}×$h", a.x >= -0.5f && a.y >= -0.5f && a.x + a.w <= w + 0.5f && a.y + a.h <= h + 0.5f)
+                for (j in i + 1 until e.size) {
+                    val b = e[j].r
+                    assertFalse("${e[i].id} и ${e[j].id}", a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+                }
+            }
+        }
+        val m = DjPult(d, 1).apply { raskladka(800f, 800f) }
+        log.clear()
+        val k = m.el("storona_b").r
+        m.kasanie(1, DjPult.VNIZ, k.cx, k.cy, 0); m.kasanie(1, DjPult.VVERH, k.cx, k.cy, 10)
+        assertTrue(log.toString(), log.contains("deka 1 storona 0.00"))
+        val z = m.el("zakr_b").r
+        assertTrue(m.pod(z.cx, z.cy)?.id != "zakr_b")                               // крестика в окне нет — не нажать
+    }
+
+    @Test fun knopkaMiksheraOtkryvaetOkno() {
+        var prosili = -1
+        val dOkno = object : DjPult.Deystviya by d { override fun mikserOkno(n: Int): Boolean { prosili = n; return true } }
+        val p2 = DjPult(dOkno).apply { raskladka(1600f, 900f); stranica = DjPult.DEKI }
+        val b = p2.el("mikser_b").r
+        p2.kasanie(1, DjPult.VNIZ, b.cx, b.cy, 0); p2.kasanie(1, DjPult.VVERH, b.cx, b.cy, 10)
+        assertEquals(1, prosili); assertFalse(p2.shtorka[1])                       // окно открыто — шторка не нужна
+        p.stranica = DjPult.DEKI                                                    // окно не вышло (по умолчанию) — шторка
+        tron(1, DjPult.VNIZ, "mikser_a"); tron(1, DjPult.VVERH, "mikser_a")
+        assertTrue(p.shtorka[0])
+    }
 }

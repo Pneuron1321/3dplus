@@ -33,6 +33,14 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         gradient(LinearGradient(0f, 0f, 0f, h, FON_VERH, FON_NIZ, Shader.TileMode.CLAMP))
         c.drawRect(0f, 0f, w, h, zalivka)
         zalivka.shader = null
+        if (p.mikser >= 0) {                                                  // 2.8.33: окно «Микшер A|B» — только шторка
+            shtorka(c, p, p.mikser, m)
+            if (p.soobshchenieSeychas().isNotEmpty()) {
+                txt.textAlign = Paint.Align.LEFT; txt.textSize = 16 * m; txt.color = Vizor.ZOLOTO
+                c.drawText(obrezat(p.soobshchenieSeychas(), txt, w - 20 * m), p.x(DjPult.shtorkaX(p.mikser) + 16f), p.y(806f), txt)
+            }
+            return
+        }
         // карточки групп
         val studiya = p.stranica == DjPult.STUDIYA
         for (k in when (p.stranica) { DjPult.DEKI -> KARTOCHKI_DEKI; DjPult.FX -> KARTOCHKI_FX; DjPult.STUDIYA -> KARTOCHKI_STUDIYA; DjPult.DIRIZHER -> KARTOCHKI_DIR; else -> KARTOCHKI }) {
@@ -123,7 +131,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
      * (замедляясь к концу). Рисуется только в пределах карточки.
      */
     private fun shtorka(c: Canvas, p: DjPult, n: Int, m: Float) {
-        val f = p.shtorkaDolya[n]
+        val f = if (p.mikser >= 0) 1f else p.shtorkaDolya[n]                 // 2.8.33: окно микшера — шторка всегда вся
         if (f <= 0f) return
         val k = 1f - (1f - f) * (1f - f) * (1f - f)
         val x0 = if (n == 0) 24f else 960f
@@ -146,7 +154,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         val d = p.deki[n]
         val tr = d.nazvanie.ifEmpty { "пусто" } + (if (d.bpm > 0) " · ${Ritm.bpmStr(d.bpm.toDouble())} BPM" else "")
         c.drawText(obrezat(tr, txt, 400 * m), p.x(hx + 70f), p.y(270f), txt)
-        for (e in p.elementy) if (e.shN == n) element(c, p, e, m)
+        for (e in p.elementy) if (e.shN == n && (p.mikser < 0 || !e.id.startsWith("zakr_"))) element(c, p, e, m)
         c.restore()
     }
 

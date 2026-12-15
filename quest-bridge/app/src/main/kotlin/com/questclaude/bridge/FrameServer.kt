@@ -400,7 +400,7 @@ class FrameServer(
                 val now = System.currentTimeMillis()
                 val n = query["n"]?.toIntOrNull()?.takeIf { it in Plenka.KADROV } ?: 13
                 val pol = Plenka.polovina(n)
-                val t = query["t"]?.toLongOrNull() ?: lastWake().takeIf { it > 0 } ?: (now - pol)
+                val t = Plenka.moment(query["t"]?.toLongOrNull(), lastWake(), now, n)   // 2.8.33: старый зов — последние секунды
                 val zhdat = t + pol + 300 - now                  // кадры «после» ещё снимаются
                 if (zhdat > 0) Thread.sleep(zhdat.coerceAtMost(4000))
                 val jpeg = plenka(t, n)

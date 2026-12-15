@@ -83,6 +83,10 @@ class MainActivity : Activity() {
             addView(button("📷 ОКНО ГОСТЯ: камера гостя отдельным окном") {
                 startActivity(Intent(this@MainActivity, GostOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             })
+            // 2.8.33 (Александр 16.12): Плюс вживую отдельным окном — стик листает (в Termux не листал)
+            addView(button("🖥 ТЕРМИНАЛ ПЛЮСА: отдельным окном, стик листает") {
+                startActivity(Intent(this@MainActivity, TerminalOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            })
             // 2.8.31 (Александр 14.12): пригласить гостя прямо отсюда — ссылка с ключом копируется, на экране ключ скрыт
             ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ ГОСТЯ (пригласить в эфир):", { Ssylki.gost((Hub.gosti as? Gosti)?.ssylkaGostya()) },
                 { Ssylki.podpisGost((Hub.gosti as? Gosti)?.ssylkaGostya() != null, (Hub.gosti as? Gosti)?.vpuskAvto == true) },

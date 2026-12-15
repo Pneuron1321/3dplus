@@ -53,6 +53,16 @@ class Plenka(private val keepMs: Long = 30_000) {
         /** Сколько мс до момента (и столько же после) у плёнки из n кадров. */
         fun polovina(n: Int): Long = (n - 1) / 2 * STEP_MS
 
+        /**
+         * Вокруг чего плёнка (2.8.33, предложено 30.11): [t] из запроса — он; иначе — последний зов, если его кадры ещё живы
+         * (кадры живут [hranit]); зов старый или его нет — последние секунды (раньше по таймеру выходил один кадр).
+         */
+        fun moment(t: Long?, zov: Long, now: Long, n: Int, hranit: Long = 30_000): Long {
+            if (t != null) return t
+            val pol = polovina(n)
+            return if (zov > 0 && now - zov <= hranit - pol) zov else now - pol
+        }
+
         /** Подпись клетки i: «−3,0 с» … «0 с» … «+3,0 с». */
         fun podpis(i: Int, before: Long = BEFORE_MS, step: Long = STEP_MS): String {
             val ms = i * step - before

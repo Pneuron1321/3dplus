@@ -49,6 +49,7 @@
     <application
         android:allowBackup="false"
         android:label="Quest Claude Bridge 2"
+        android:networkSecurityConfig="@xml/set"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <activity
@@ -90,6 +91,42 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- 2.8.33: «Плюс · Терминал» — Плюс вживую (tmux «plus» через ttyd на 127.0.0.1), стик листает; есть в библиотеке -->
+        <activity
+            android:name=".TerminalOkno"
+            android:exported="true"
+            android:label="Плюс · Терминал"
+            android:taskAffinity="com.questclaude.bridge.terminal"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="960dp" android:defaultHeight="640dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 2.8.33: «Микшер A» и «Микшер B» — шторки дек отдельными окнами рядом с пультом (Александр 16.12) -->
+        <activity
+            android:name=".MikserOknoA"
+            android:exported="false"
+            android:label="Плюс · Микшер A"
+            android:taskAffinity="com.questclaude.bridge.mikser.a"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="520dp" android:defaultHeight="520dp" />
+        </activity>
+        <activity
+            android:name=".MikserOknoB"
+            android:exported="false"
+            android:label="Плюс · Микшер B"
+            android:taskAffinity="com.questclaude.bridge.mikser.b"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="520dp" android:defaultHeight="520dp" />
         </activity>
 
         <!-- 2.8.21: «Плюс · DJ» — DJ-пульт отдельной панелью (своя задача): кнопка «🎛 DJ-ПУЛЬТ» в шторке «🎵 МУЗЫКА»,

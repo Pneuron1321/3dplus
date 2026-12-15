@@ -26,7 +26,7 @@ import kotlin.math.min
  * список звуков) и «ТИХО», справа — ▶/■, темп −/+ (держишь — бежит), узоры A–D, ЦЕПЬ, аккорд узора, громкость,
  * «СОБРАТЬ ПЕТЛЮ»; сверху — лад, свинг, очистить, копия в следующий узор.
  */
-class DjPult(private val d: Deystviya) {
+class DjPult(private val d: Deystviya, val mikser: Int = -1) {   // 2.8.33: mikser 0|1 — окно «Микшер A|B» (шторка деки во всё окно)
 
     /** Что пульт делает — окно (DjOkno) или подделка в тестах. */
     interface Deystviya {
@@ -76,6 +76,8 @@ class DjPult(private val d: Deystviya) {
         fun studiya(k: String, a: Int = 0, b: Int = 0, v: Int = 0)
         /** Открыть список звуков для строки [r] (окно положит [treki] — звуки). */
         fun spisokZvukov(r: Int)
+        /** 2.8.33: открыть окно «Микшер A|B» рядом с пультом; false — не вышло (тогда — шторка в пульте, как раньше). */
+        fun mikserOkno(n: Int): Boolean = false
         /** 2.8.32 дирижёр: те же ключи, что /dirizher (igraj, list, perehod, vid, taktov, kvant, scena, stop, filtr, v, otmena). */
         fun dirizher(q: Map<String, String>) {}
     }
@@ -302,8 +304,13 @@ class DjPult(private val d: Deystviya) {
 
     /** Разложить по окну w×h. */
     fun raskladka(w: Float, h: Float) {
-        masshtab = min(w / SHIR, h / VYS)
-        sdvigX = (w - SHIR * masshtab) / 2; sdvigY = (h - VYS * masshtab) / 2
+        if (mikser >= 0) {                                                  // 2.8.33: окно микшера — шторка деки во всё окно
+            masshtab = min(w / SHT_W, h / SHT_H)
+            sdvigX = (w - SHT_W * masshtab) / 2 - shtorkaX(mikser) * masshtab; sdvigY = (h - SHT_H * masshtab) / 2 - SHT_Y * masshtab
+        } else {
+            masshtab = min(w / SHIR, h / VYS)
+            sdvigX = (w - SHIR * masshtab) / 2; sdvigY = (h - VYS * masshtab) / 2
+        }
         for (e in elementy) { e.r.x = sdvigX + e.sx * masshtab; e.r.y = sdvigY + e.sy * masshtab; e.r.w = e.sw * masshtab; e.r.h = e.sh * masshtab }
     }
 
@@ -334,6 +341,7 @@ class DjPult(private val d: Deystviya) {
     fun naStranice(e: El) = e.str.isEmpty() || e.str == stranica || ('+' in e.str && stranica in e.str.split('+'))
 
     fun vidno(e: El): Boolean {
+        if (mikser >= 0) return e.shN == mikser && !e.id.startsWith("zakr_")  // 2.8.33: окно микшера — только его шторка
         if (!naStranice(e)) return false
         if (e.id == "na_deku" && zapisZhdyot.isEmpty()) return false          // 2.8.29: только когда запись ждёт
         if (e.shN >= 0) return shtorkaDolya[e.shN] > 0f
@@ -344,6 +352,7 @@ class DjPult(private val d: Deystviya) {
     /** Можно ли тронуть: шторка — только выехавшая до конца, карточка под шторкой (и едущей) — нет. */
     fun aktivno(e: El): Boolean {
         if (!vidno(e)) return false
+        if (mikser >= 0) return true
         if (e.shN >= 0) return shtorkaDolya[e.shN] >= 1f
         val n = podShtorkoj(e)
         return n < 0 || (shtorkaDolya[n] <= 0f && !shtorka[n])
@@ -596,7 +605,8 @@ class DjPult(private val d: Deystviya) {
                 d.dekaDop(n, mapOf("fx_dolya" to DekaFx.dolyaStr(DekaFx.DOLI[j]), "petlya" to if (deki[n].petlyaDoli > 0 && (znach["petlya_" + (if (n == 0) "a" else "b")] ?: 0f) > 0.5f) DekaFx.dolyaStr(DekaFx.DOLI[j]) else "").filterValues { it.isNotEmpty() })
                 deki[n].petlyaDoli = DekaFx.DOLI[j]
             }
-            "mikser_a", "mikser_b" -> shtorkaOtkryt(if (id.endsWith("b")) 1 else 0, true)
+            "mikser_a", "mikser_b" -> { val n = if (id.endsWith("b")) 1 else 0          // 2.8.33: окно рядом; не вышло — шторка
+                if (!d.mikserOkno(n)) shtorkaOtkryt(n, true) }
             "zakr_a", "zakr_b" -> shtorkaOtkryt(if (id.endsWith("b")) 1 else 0, false)
             "svesti_a", "svesti_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "svesti")
             "perehod_a", "perehod_b" -> d.deka(if (id.endsWith("b")) 1 else 0, "perehod")
@@ -1020,6 +1030,11 @@ class DjPult(private val d: Deystviya) {
 
     companion object {
         const val SHIR = 1600f
+        /** 2.8.33: шторка деки в сетке пульта — ширина, высота, верх; лево — [shtorkaX]. */
+        const val SHT_W = 616f
+        const val SHT_H = 612f
+        const val SHT_Y = 204f
+        fun shtorkaX(n: Int) = if (n == 0) 24f else 960f
         const val VYS = 900f
         const val VNIZ = 0
         const val DVIG = 1

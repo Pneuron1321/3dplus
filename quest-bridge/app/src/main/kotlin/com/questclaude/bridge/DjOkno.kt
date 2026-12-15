@@ -49,8 +49,22 @@ class DjOkno : Activity() {
     override fun onDestroy() { panel?.osvobodit(); super.onDestroy() }
 }
 
-class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
-    private val pult = DjPult(this)
+/** 2.8.33 (Александр 16.12: «окна Микшер A и Микшер B по бокам пульта — утверждаем»): шторка деки отдельным окном. */
+open class MikserOkno(private val n: Int) : Activity() {
+    private var panel: DjPanel? = null
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        panel = DjPanel(this, n).also { setContentView(it) }
+    }
+    override fun onStart() { super.onStart(); panel?.zhit(true) }
+    override fun onStop() { panel?.zhit(false); super.onStop() }
+    override fun onDestroy() { panel?.osvobodit(); super.onDestroy() }
+}
+class MikserOknoA : MikserOkno(0)
+class MikserOknoB : MikserOkno(1)
+
+class DjPanel(ctx: Context, private val mikser: Int = -1) : View(ctx), DjPult.Deystviya {
+    private val pult = DjPult(this, mikser)
     private val ris = DjRisunok(VizorKist.shrift(ctx, Vizor.SHRIFT_ZAGOLOVKOV, 700, Typeface.DEFAULT_BOLD),
         VizorKist.shrift(ctx, Vizor.SHRIFT_TEKSTA, 600, Typeface.DEFAULT))
     private val zvuki = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(AudioAttributes.Builder()
@@ -69,18 +83,20 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
 
     init {
         isFocusable = true
-        Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f; pult.para = o.para   // 2.8.23: как закрыли
+        if (mikser >= 0) { pult.stranica = DjPult.DEKI; pult.shtorka[mikser] = true; pult.shtorkaDolya[mikser] = 1f }
+        else Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f; pult.para = o.para   // 2.8.23: как закрыли
             for ((n, da) in listOf(o.shtorkaA, o.shtorkaB).withIndex()) { pult.shtorka[n] = da; pult.shtorkaDolya[n] = if (da) 1f else 0f } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
     }
 
     fun zhit(da: Boolean) {
+        if (zhivo != da) VIDNO.addAndGet(if (da) 1 else -1)                 // 2.8.33: пульт и окна микшеров — видно хоть одно
         zhivo = da
-        Hub.djOknoVidno = da
+        Hub.djOknoVidno = VIDNO.get() > 0
         if (da) { bylOtpechatok = 0L; sverit(true); postOnAnimation(kadr) } else {
             if (pult.otpustitVse()) invalidate()
-            Hub.fon?.let { f ->
+            if (mikser < 0) Hub.fon?.let { f ->                                     // 2.8.33: окно микшера не пишет состояние пульта
                 if (f.studiyaIzmenenMs > 0) f.studiyaSohranit()                     // 2.8.22: проект студии — в файл
                 f.okno = DjSostoyanie.Okno(pult.stranica, (pult.znach["tik"] ?: 1f) > 0.5f, pult.shtorka[0], pult.shtorka[1], pult.para)
                 f.djSohranit()                                                      // 2.8.23: ручки, деки, вкладка
@@ -90,7 +106,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         }
     }
 
-    fun osvobodit() { zhivo = false; try { zvuki.release() } catch (e: Exception) { } }
+    fun osvobodit() { if (zhivo) VIDNO.decrementAndGet(); zhivo = false; try { zvuki.release() } catch (e: Exception) { } }
 
     /**
      * Пока окно видно: состояние моста → пульт. 2.8.23: что-то идёт (музыка, деки, студия, запись, палец) — 30 раз в
@@ -432,6 +448,13 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         for (n in v.sceny.indices) v.sceny[n] = sc.containsKey(n)
     }
 
+    /** 2.8.33: окно «Микшер A|B» — своей задачей, рядом с пультом (Quest ставит новое окно сбоку). */
+    override fun mikserOkno(n: Int): Boolean = try {
+        context.startActivity(android.content.Intent(context, if (n == 0) MikserOknoA::class.java else MikserOknoB::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+        true
+    } catch (e: Exception) { false }
+
     override fun dirizher(q: Map<String, String>) {
         val f = Hub.fon ?: return
         val o = try { JSONObject(f.dirizher("/dirizher", q, null)) } catch (e: Exception) { return }
@@ -544,6 +567,8 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         private val VYGRUZIT = Runnable { Hub.fon?.dekiVygruzitEsliProstoj() }
 
         /** 2.8.24: деки тронул Плюс (/deki) при закрытом окне — та же отложенная выгрузка: постоят минуту — звук из памяти. */
+        /** Сколько окон пульта (пульт, «Микшер A», «Микшер B») сейчас видно. */
+        val VIDNO = java.util.concurrent.atomic.AtomicInteger()
         fun vygruzitPozzhe() { OTLOZHENO.removeCallbacks(VYGRUZIT); OTLOZHENO.postDelayed(VYGRUZIT, VYGRUZIT_CHEREZ_MS) }
 
         /** Щелчок клавиши: 12 мс, 2,4 кГц с быстрым спадом (WAV 48 кГц моно, раз на установку). */

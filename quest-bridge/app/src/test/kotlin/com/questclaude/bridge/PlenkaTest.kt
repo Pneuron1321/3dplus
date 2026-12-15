@@ -66,4 +66,16 @@ class PlenkaTest {
         assertEquals(2000L, p.blizhayshiy(2900)?.ms)
         assertEquals(null, p.blizhayshiy(3100))                           // дальше секунды — кадра нет
     }
+
+    /** 2.8.33: без t — последний зов, пока его кадры живы; зов старше — последние секунды; t из запроса — как есть. */
+    @Test fun momentBezT() {
+        val now = 100_000L
+        assertEquals(now - 5_000, Plenka.moment(null, now - 5_000, now, 13))           // свежий зов — вокруг него
+        assertEquals(now - 3_000, Plenka.moment(null, now - 40_000, now, 13))          // старый — последние 3 с до «сейчас»
+        assertEquals(now - 1_500, Plenka.moment(null, now - 40_000, now, 7))
+        assertEquals(now - 3_000, Plenka.moment(null, 0, now, 13))                     // зова не было
+        assertEquals(now - 27_000, Plenka.moment(null, now - 27_000, now, 13))         // на границе: 27 + 3 = 30 с ещё живы
+        assertEquals(now - 3_000, Plenka.moment(null, now - 27_001, now, 13))
+        assertEquals(42L, Plenka.moment(42L, now - 5_000, now, 13))
+    }
 }

@@ -35,8 +35,9 @@ fun kadryDj(out: File) {
             Triple("dj-studiya-zvuki", 1600, 900), Triple("dj-deki-shtorka", 1600, 900), Triple("dj-deki-shtorki", 1600, 900),
             Triple("dj-deki-shtorki-1280", 1280, 720), Triple("dj-deki-obshchij", 1600, 900), Triple("dj-miks-polosy-a", 1600, 900),
             Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720), Triple("dj-deki-shtorki-cd", 1600, 900), Triple("dj-deki-zapis", 1600, 900), Triple("dj-deki-zapis-1280", 1280, 720),
-            Triple("dj-dirizher", 1600, 900), Triple("dj-dirizher-1280", 1280, 720))) {
-        val p = DjPult(nichego)
+            Triple("dj-dirizher", 1600, 900), Triple("dj-dirizher-1280", 1280, 720), Triple("dj-mikser-a", 1040, 1040),
+            Triple("dj-mikser-b", 800, 600))) {
+        val p = DjPult(nichego, when (imya) { "dj-mikser-a" -> 0; "dj-mikser-b" -> 1; else -> -1 })   // 2.8.33: окна микшеров
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
         p.trek = "Vice City Nights"; p.avtor = "Kevin MacLeod (CC BY 4.0)"; p.pleylist = "vice"
