@@ -8,6 +8,8 @@
   razbor vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок на полку звукотеки (страж лицензий звукотеки: только CC0 / CC BY / CC BY-SA)
   razbor pohozhie ТРЕК     — что с ним сводится: тональность рядом по кругу Camelot и темп в ±8 % (нужны паспорта — razbor vse)
   razbor vse               — паспорта всех треков (в фоне, долго; готовые не пересчитывает)
+  razbor sravnit МОЙ [РЕФ]  — «уши числами»: полосы, ширина, громкость, гармония, удары по 8 тактов — что мало/много
+                             и где (с референсом — разница с ним в громких частях; без — правила: бас в моно, саб/бас…)
   razbor stemy ТРЕК [golos] — разложить: голос / барабаны / бас / остальное (Demucs htdemucs; golos — голос и минус);
                              мп3 — в «Музыка/Plus-treki» как «plus-stem-ТРЕК - barabany.mp3» (деки их видят); ND — нельзя
   razbor ustanovka         — что стоит, чего нет, и строки установки
@@ -453,6 +455,191 @@ def stemy(put, tolko_golos=False):
     return 0, 'Стемы «%s» — в «Музыка/Plus-treki» (деки: «ТРЕК» → %s):\n%s' % (imya, STEM + imya, '\n'.join(gotovo))
 
 
+# ---------- 15.12: «уши числами» (Плюс: «я не слышу — меряю»; razbor sravnit МОЙ [РЕФЕРЕНС]) ----------
+
+POLOSY = [('саб', 20, 60), ('бас', 60, 120), ('низ-сер', 120, 500), ('сер', 500, 2000), ('верх', 2000, 6000),
+          ('воздух', 6000, 16000)]
+NOTY_AKK = ['A', 'A#', 'B', 'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#']
+
+
+def zagruzit_stereo(put, sr=44100, sek=MAKS_SEK):
+    """Стерео 44,1 кГц (полосы до 16 кГц и ширина): массив 2×N."""
+    import numpy as np
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', put, '-t', str(sek), '-ac', '2', '-ar', str(sr),
+                        '-f', 'f32le', 'pipe:1'], capture_output=True, timeout=600)
+    if r.returncode != 0 or not r.stdout:
+        raise OSError('ffmpeg не прочитал: %s' % r.stderr.decode('utf-8', 'ignore').strip()[-200:])
+    return np.frombuffer(r.stdout, dtype=np.float32).reshape(-1, 2).T.copy(), sr
+
+
+def uho(put):
+    """Числа трека по тактам: энергия полос (середина и бока), громкость, удары, аккорд такта."""
+    import numpy as np
+    import librosa
+    p = pasport(put)
+    x, sr = zagruzit_stereo(put)
+    m, s = (x[0] + x[1]) / 2, (x[0] - x[1]) / 2
+    n_fft, hop = 8192, 4096
+    f = np.fft.rfftfreq(n_fft, 1.0 / sr)
+    okno = np.hanning(n_fft).astype(np.float32)
+
+    def polosy(sig):
+        kadrov = max(1, (len(sig) - n_fft) // hop + 1)
+        out = np.zeros((len(POLOSY), kadrov))
+        maski = [(f >= a) & (f < b) for _, a, b in POLOSY]
+        for i in range(kadrov):
+            X = np.abs(np.fft.rfft(sig[i * hop:i * hop + n_fft] * okno)) ** 2
+            for j, mk in enumerate(maski):
+                out[j, i] = X[mk].sum()
+        return out
+    pm, ps = polosy(m), polosy(s)
+    tk = (np.arange(pm.shape[1]) * hop + n_fft / 2) / sr
+    bpm = float(p['bpm']) or 120.0
+    takt = 240.0 / bpm
+    t0 = float(p.get('pervaya_dolya') or 0.0) % takt
+    nt = max(1, int((len(m) / sr - t0) // takt))
+    y = zagruzit(put)                                                     # 22 050 моно — удары и аккорды
+    on = librosa.onset.onset_detect(y=y, sr=SR, units='time')
+    hr = librosa.feature.chroma_stft(y=y, sr=SR, hop_length=2048)
+    th = np.arange(hr.shape[1]) * 2048 / SR
+    takty = []
+    for i in range(nt):
+        a, b = t0 + i * takt, t0 + (i + 1) * takt
+        k = (tk >= a) & (tk < b)
+        seg = m[int(a * sr):int(b * sr)]
+        c = hr[:, (th >= a) & (th < b)].mean(1) if ((th >= a) & (th < b)).any() else np.zeros(12)
+        luch, akk = -1.0, '—'
+        for r in range(12):                                               # трезвучие такта: лучшее из 24
+            for q, iv in (('', (0, 4, 7)), ('m', (0, 3, 7))):
+                v = sum(c[(r + d) % 12] for d in iv)
+                if v > luch:
+                    luch, akk = v, librosa.midi_to_note(60 + r, octave=False).replace('♯', '#') + q
+        takty.append({'ot': a, 'rms': float(20 * np.log10(np.sqrt(np.mean(seg ** 2)) + 1e-9)) if len(seg) else -120.0,
+                      'pm': pm[:, k].sum(1) if k.any() else np.zeros(len(POLOSY)),
+                      'ps': ps[:, k].sum(1) if k.any() else np.zeros(len(POLOSY)),
+                      'udarov': int(((on >= a) & (on < b)).sum()), 'akk': akk})
+    return {'p': p, 'takty': takty, 'pm': pm.sum(1), 'ps': ps.sum(1), 'takt': takt}
+
+
+def db(a, b):
+    import math
+    return 10 * math.log10((a + 1e-12) / (b + 1e-12))
+
+
+def doli_polos(pm):
+    t = float(sum(pm)) or 1e-12
+    return [db(v, t) for v in pm]
+
+
+def bloki(u, n=8):
+    """По n тактов: громкость и доли полос."""
+    tk = u['takty']
+    out = []
+    for i in range(0, len(tk), n):
+        g = tk[i:i + n]
+        pm = sum(x['pm'] for x in g)
+        out.append({'ot': g[0]['ot'], 'takty': (i + 1, i + len(g)), 'rms': max(x['rms'] for x in g),
+                    'doli': doli_polos(pm), 'udarov': sum(x['udarov'] for x in g) / len(g),
+                    'akk': [x['akk'] for x in g]})
+    return out
+
+
+def garmoniya(tk):
+    """Ходы аккордов по 4 такта: сколько разных и самый частый."""
+    from collections import Counter
+    hody = Counter(' '.join(x['akk'] for x in tk[i:i + 4]) for i in range(0, len(tk) - 3, 4))
+    return hody
+
+
+def gromkie(bl):
+    """Громкие блоки (дроп/припев): верхние 40 % по громкости."""
+    if not bl:
+        return []
+    por = sorted(x['rms'] for x in bl)
+    gr = por[int(len(por) * 0.6)] if len(por) > 2 else por[-1]
+    return [x for x in bl if x['rms'] >= gr]
+
+
+def sravnit_tekst(moy, ref=None):
+    """Текст для Плюса: что мало / много / ровно — и где (такты и секунды)."""
+    u = uho(moy)
+    r = uho(ref) if ref else None
+    imya = os.path.splitext(u['p']['fayl'])[0]
+    g = u['p'].get('gromkost') or {}
+    s = ['«%s»%s — %.1f BPM, %s, %s LUFS, пик %s dBTP, разброс %s LU.' % (
+        imya, (' против «%s»' % os.path.splitext(r['p']['fayl'])[0]) if r else '', u['p']['bpm'],
+        (u['p'].get('tonalnost') or {}).get('ru', '?'), g.get('lufs'), g.get('pik_dbtp'), g.get('lra'))]
+    if r:
+        gr = r['p'].get('gromkost') or {}
+        s.append('Референс: %.1f BPM, %s, %s LUFS, пик %s dBTP, разброс %s LU.' % (
+            r['p']['bpm'], (r['p'].get('tonalnost') or {}).get('ru', '?'), gr.get('lufs'), gr.get('pik_dbtp'), gr.get('lra')))
+    d0 = doli_polos(u['pm'])
+    s.append('Полосы (доля энергии, дБ; громкие части%s):' % (' — мой / референс / разница, выровненная по медиане полос' if r else ''))
+    bm, br = bloki(u), (bloki(r) if r else None)
+    def summa(uu, bb):
+        return sum(sum(x['pm'] for x in uu['takty'][b['takty'][0] - 1:b['takty'][1]]) for b in gromkie(bb))
+    gm = doli_polos(summa(u, bm))
+    gref = doli_polos(summa(r, br)) if r else None
+    if r:                                                                 # разница полос, выровненная по медиане: громкость
+        import statistics                                                 # треков и одна сильная полоса не сдвигают остальные
+        d = [a - b for a, b in zip(gm, gref)]
+        md = statistics.median(d)
+        razn = [x - md for x in d]
+    vyvody = []
+    for j, (nm, a, b) in enumerate(POLOSY):
+        sh = db(u['ps'][j], u['pm'][j])
+        if r:
+            raz = razn[j]
+            s.append('  %-8s %3d–%-5d %6.1f  %6.1f  %+5.1f%s' % (nm, a, b, gm[j], gref[j], raz,
+                     '  ← МАЛО' if raz <= -3 else ('  ← МНОГО' if raz >= 3 else '')))
+            if raz <= -3:
+                vyvody.append('%s (%d–%d Гц) тише референса на %.0f дБ' % (nm, a, b, -raz))
+            elif raz >= 3:
+                vyvody.append('%s (%d–%d Гц) громче референса на %.0f дБ' % (nm, a, b, raz))
+        else:
+            s.append('  %-8s %3d–%-5d %6.1f   ширина (бока/центр) %6.1f дБ' % (nm, a, b, gm[j], sh))
+    sab_bas = db(u['pm'][0], u['pm'][1])                                  # без референса — правила, а не вкус
+    if sab_bas > 6:
+        vyvody.append('бас живёт ниже 60 Гц (саб громче 60–120 на %.0f дБ): на телефоне и в шлеме его почти не слышно — '
+                      'дать 808 гармоники (сатурация) или поднять 80–120 Гц' % sab_bas)
+    for j in (0, 1):
+        sh = db(u['ps'][j], u['pm'][j])
+        if sh > -15:
+            vyvody.append('низ (%s) не в моно: бока −%.0f дБ — ниже 120 Гц держать моно' % (POLOSY[j][0], -sh))
+    if g.get('lufs') is not None and g['lufs'] > -9:
+        vyvody.append('громко (%.1f LUFS): площадки убавят — для эфира/YouTube хватит −14…−10' % g['lufs'])
+    if g.get('pik_dbtp') is not None and g['pik_dbtp'] > -1:
+        vyvody.append('пик %.1f dBTP — выше −1: после сжатия mp3/AAC возможен клиппинг' % g['pik_dbtp'])
+    hody = garmoniya(u['takty'])
+    if hody:
+        (h, k), = hody.most_common(1)
+        dolya = k / sum(hody.values())
+        s.append('Гармония: разных ходов по 4 такта — %d, самый частый «%s» — %d %% трека.' % (len(hody), h, round(dolya * 100)))
+        if dolya >= 0.5:
+            vyvody.append('гармония однообразна: «%s» — %d %% трека; дать второй ход (припев/бридж на IV или VI)' % (h, round(dolya * 100)))
+    s.append('По 8 тактов (с, громкость RMS дБ, доли полос саб/бас/н-с/сер/верх/возд, ударов на такт, аккорды):')
+    for b in bm:
+        s.append('  т.%3d–%-3d %s %6.1f | %s | %4.1f | %s' % (b['takty'][0], b['takty'][1], mmss(b['ot']), b['rms'],
+                 ' '.join('%5.1f' % v for v in b['doli']), b['udarov'], ' '.join(b['akk'])))
+    pust = [x for x in u['takty'] if x['udarov'] == 0 and x['rms'] > -40]
+    if pust:
+        vyvody.append('тактов без нового удара (звук есть, событий нет): %d — %s' % (
+            len(pust), ', '.join(mmss(x['ot']) for x in pust[:6])))
+    sr_bl = [b for b in bm if b['doli'][3] < d0[3] - 4]
+    if sr_bl:
+        vyvody.append('пусто в середине (500–2000 Гц ниже среднего на 4+ дБ): ' + ', '.join(
+            'т.%d–%d' % b['takty'] for b in sr_bl[:6]))
+    if r:
+        um = sum(b['udarov'] for b in gromkie(bm)) / max(1, len(gromkie(bm)))
+        ur = sum(b['udarov'] for b in gromkie(br)) / max(1, len(gromkie(br)))
+        s.append('Плотность ударов в громких частях: мой %.1f на такт, референс %.1f.' % (um, ur))
+        if ur > 0 and um < ur * 0.7:
+            vyvody.append('барабаны реже референса (%.1f против %.1f ударов на такт) — роллы хэтов, перкуссия' % (um, ur))
+    s.append('ВЫВОДЫ: ' + ('; '.join(vyvody) + '.' if vyvody else 'явных провалов по числам нет — решает его ухо.'))
+    s.append('Числа — не вкус: что лучше, решает Александр на слух.')
+    return '\n'.join(s)
+
+
 def glavnaya(a):
     if not a or a[0] in ('-h', '--help', 'pomosh'):
         return 0, __doc__.strip()
@@ -497,6 +684,35 @@ def glavnaya(a):
                 oshibki.append('%s: %s' % (os.path.basename(put), e))
         return 0, 'Паспортов новых: %d, всего треков: %d.%s' % (sdelal, len(vse_treki()),
                                                               ('\nНе вышло: ' + '; '.join(oshibki)) if oshibki else '')
+    if cmd == 'sravnit':
+        if len(a) < 2:
+            return 1, 'razbor sravnit МОЙ [РЕФЕРЕНС] — например: razbor sravnit plus-trek-01 goosebumps'
+        if nuzhen_librosa():
+            return 1, nuzhen_librosa()
+        puti = []
+        for t in a[1:3]:
+            put, osh = najti(t)
+            if not put:
+                return 1, osh
+            puti.append(put)
+        try:
+            os.nice(10)
+        except OSError:
+            pass
+        try:
+            return 0, sravnit_tekst(*puti)
+        except Exception as e:                                             # noqa: BLE001
+            return 1, 'Не вышло: %s' % e
+    if cmd == 'bpm':                                                       # для treki: только число (паспорт — в кеш)
+        if len(a) < 2 or nuzhen_librosa():
+            return 1, '0'
+        put, osh = najti(a[1])
+        if not put:
+            return 1, '0'
+        try:
+            return 0, '%.1f' % pasport(put)['bpm']
+        except Exception:                                                  # noqa: BLE001
+            return 1, '0'
     if cmd in ('udary', 'pohozhie', 'stemy', 'pasport'):
         if len(a) < 2:
             return 1, 'razbor %s ТРЕК' % cmd

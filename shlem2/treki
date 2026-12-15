@@ -393,6 +393,21 @@ def skachat_pryamo(url, imya):
 
 
 def izmerit_temp(put, s=30, dlit=60):
+    """Темп: сначала razbor (librosa по долям — Goosebumps 130, а не 86; Плюс 15.12), нет его — по огибающей."""
+    rz = os.environ.get('TREKI_RAZBOR', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'razbor'))
+    if rz != '0' and os.path.exists(rz):
+        try:
+            r = subprocess.run([sys.executable, rz, 'bpm', put], capture_output=True, text=True, timeout=600,
+                               env=dict(os.environ, RAZBOR_IZ=os.environ.get('RAZBOR_IZ', DIR)))   # паспорт — в DIR/.razbor
+            b = float((r.stdout.strip().splitlines() or ['0'])[-1])
+            if r.returncode == 0 and 40 <= b <= 250:
+                return int(round(b))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return izmerit_temp_ogib(put, s, dlit)
+
+
+def izmerit_temp_ogib(put, s=30, dlit=60):
     """Темп по огибающей громкости (ffmpeg → 11025 Гц, автокорреляция всплесков), BPM 70–180; 0 — не вышло."""
     try:
         pcm = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(s), '-t', str(dlit), '-i', put, '-ac', '1', '-ar', '11025',
@@ -400,7 +415,7 @@ def izmerit_temp(put, s=30, dlit=60):
     except Exception:
         return 0
     if len(pcm) < 11025 * 2 * 8 and s:
-        return izmerit_temp(put, 0, dlit)                             # короткий трек — с начала
+        return izmerit_temp_ogib(put, 0, dlit)                        # короткий трек — с начала
     a = array.array('h')
     a.frombytes(pcm[:len(pcm) // 2 * 2])
     if sys.byteorder == 'big':

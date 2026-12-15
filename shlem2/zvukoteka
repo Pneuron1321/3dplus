@@ -143,7 +143,7 @@ def ugadat_vid(t):
 
 def ishchi_openverse(slova, s_by, vid):
     """Openverse — без ключа: звуки Freesound, Wikimedia, Jamendo… Длинные (> MAKS_SEK) и чужие лицензии — мимо."""
-    q = {'q': slova, 'license': 'cc0,pdm,by,by-sa' if s_by else 'cc0,pdm', 'page_size': '30'}
+    q = {'q': slova, 'license': 'cc0,pdm,by,by-sa' if s_by else 'cc0,pdm', 'page_size': '20'}   # аноним Openverse: больше 20 — 401 (Плюс 15.12)
     o = zapros(OV + '/v1/audio/?' + urllib.parse.urlencode(q), zagolovki=UA)
     var = []
     for r in o.get('results', []):
