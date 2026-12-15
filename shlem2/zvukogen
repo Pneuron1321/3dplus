@@ -30,7 +30,9 @@ TUT = os.path.dirname(os.path.abspath(__file__))
 ZVUKOTEKA = os.environ.get('ZVUKOGEN_ZVUKOTEKA', os.path.join(TUT, 'zvukoteka'))
 DJ = os.environ.get('ZVUKOGEN_DJ', os.path.join(TUT, 'dj'))
 UV = 'UV_LINK_MODE=copy uv pip install --python %s/bin/python ' % VENV
-USTANOVKA = ['! ' + UV + '--index-url https://download.pytorch.org/whl/cpu torch torchaudio',
+# torch и torchaudio — одной версии: для процессора Arm torchaudio выложен только до 2.11 (шлем 16.12: torch 2.15 + torchaudio
+# 2.11 не загружался); 2.11 проверен с stable-audio-tools и Demucs
+USTANOVKA = ['! ' + UV + '--index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchaudio==2.11.0',
              '! ' + UV + 'einops einops-exts alias-free-torch safetensors transformers sentencepiece huggingface-hub soundfile',
              '! ' + UV + '--no-deps stable-audio-tools==0.0.19']
 # k_diffusion в полном виде тянет десятки пакетов (clean-fid, clip, kornia…); маленькой модели он не нужен — у неё свой

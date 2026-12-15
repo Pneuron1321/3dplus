@@ -44,7 +44,8 @@ MAKS_SEK = 720
 USTANOVKA = ['! uv venv --python 3.12 /opt/razbor',
              '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python librosa',
              # torch — только для процессора: с PyPI на ARM-Linux он тянет весь CUDA (гигабайты; в шлеме NVIDIA нет)
-             '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python --index-url https://download.pytorch.org/whl/cpu torch',
+             # одной версии с torchaudio (для Arm он есть только до 2.11) — иначе zvukogen не загрузит torchaudio
+             '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchaudio==2.11.0',
              '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python einops julius lameenc pyyaml safetensors tqdm huggingface-hub',
              '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python --no-deps --upgrade demucs']
 # у sphn (чтение звука Demucs) нет сборки под ARM-Linux: demucs — без зависимостей, а sphn — заглушка (Demucs сам падает на ffmpeg)
