@@ -34,7 +34,8 @@ fun kadryDj(out: File) {
             Triple("dj-deki-spisok", 1600, 900), Triple("dj-fx", 1600, 900), Triple("dj-studiya", 1600, 900), Triple("dj-studiya-1280", 1280, 720),
             Triple("dj-studiya-zvuki", 1600, 900), Triple("dj-deki-shtorka", 1600, 900), Triple("dj-deki-shtorki", 1600, 900),
             Triple("dj-deki-shtorki-1280", 1280, 720), Triple("dj-deki-obshchij", 1600, 900), Triple("dj-miks-polosy-a", 1600, 900),
-            Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720), Triple("dj-deki-shtorki-cd", 1600, 900), Triple("dj-deki-zapis", 1600, 900), Triple("dj-deki-zapis-1280", 1280, 720))) {
+            Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720), Triple("dj-deki-shtorki-cd", 1600, 900), Triple("dj-deki-zapis", 1600, 900), Triple("dj-deki-zapis-1280", 1280, 720),
+            Triple("dj-dirizher", 1600, 900), Triple("dj-dirizher-1280", 1280, 720))) {
         val p = DjPult(nichego)
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
@@ -100,6 +101,17 @@ fun kadryDj(out: File) {
             p.znach["fx_vkl_a"] = 1f; p.znach["fx_sila_a"] = 0.65f; p.znach["fx_sila_b"] = 0.3f; p.znach["vysokie_b"] = 0.5f
             p.deki[1].vhod = true
             if (imya == "dj-fx") p.soobshchit("A: петля 4, эффект ЭХО")
+        }
+        if (imya.startsWith("dj-dirizher")) {                                   // 2.8.32: дирижёр — трек 01 частями, переход ждёт
+            p.stranica = DjPult.DIRIZHER
+            val z = p.dz
+            z.bpm = 130.0; z.takt = 23; z.plan = "plus-trek-01"; z.ozhidaet = "такт 25 — переход на S2 (filtr, 4 т.)"
+            val im = arrayOf(arrayOf("вступление", "куплет", "дроп", "спад"), arrayOf("дроп 2 · 808 с глайдом", "бридж", "", ""), arrayOf("пэд", "хор", "райзер", ""))
+            for (s in 0..2) for (l in 0..3) { z.imena[s][l] = im[s][l]; z.taktov[s][l] = if (im[s][l].isEmpty()) 0 else listOf(8, 16, 4, 2)[l] }
+            z.igraet[0] = 2; z.igraet[2] = 0
+            for (n in listOf(1, 2, 3, 5)) z.sceny[n] = true
+            z.kvant = 4; z.vid = 1; z.taktovP = 4
+            p.znach["dz_f0"] = -0.35f
         }
         if (imya.startsWith("dj-studiya")) {                                    // 2.8.22: студия — демо-бит, играет узор B
             p.stranica = DjPult.STUDIYA

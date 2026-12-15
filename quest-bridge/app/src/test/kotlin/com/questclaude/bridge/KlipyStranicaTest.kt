@@ -225,6 +225,25 @@ class KlipyStranicaTest {
         assertEquals("attachment; filename=\"miks.m4a\"", KlipyStranica.vlozhenie("Микс", audio = true))
     }
 
+    /** 2.8.32 (Александр 15.12): треки Плюса (mp3, wav…) — на той же странице: плеер, имя, «Скачать» с верным типом; фильтр. */
+    @Test fun trekiPlyusaVSpiske() {
+        galereya.klipy += KlipyStranica.Klip(21, "plus-trek-01.mp3", t - 30_000, 193_000, 6_178_361, audio = true)
+        galereya.klipy += KlipyStranica.Klip(22, "plus-studiya-20261215-010203.wav", t - 90_000, 64_000, 12_000_000, audio = true)
+        s.otkrytNa(soket = false)
+        val h = tekst(s.obrabotat("GET", "/k/kl1abcdefg/"))
+        assertTrue(h.contains("<b class=\"tr\">Трек Плюса</b>"))
+        assertTrue(h.contains("<div class=\"im\">plus-trek-01</div>"))
+        assertTrue(h.contains("src=\"v/21.mp3\"") && h.contains("href=\"d/21.mp3\" download>Скачать</a>"))
+        assertTrue(h.contains("Треки Плюса · 2"))
+        val d = s.obrabotat("GET", "/k/kl1abcdefg/d/21.mp3")
+        assertEquals(200, d.kod); assertEquals("audio/mpeg", d.tip)
+        assertEquals("attachment; filename=\"plus-trek-01.mp3\"", zag(d, "Content-Disposition"))
+        assertEquals("audio/wav", s.obrabotat("GET", "/k/kl1abcdefg/v/22.wav").tip)
+        assertEquals("Микс" to "zp", KlipyStranica.kto("plus-miks-20261202-201500.m4a"))
+        assertEquals("Клип" to "dr", KlipyStranica.kto("plus-trek-01.txt"))
+        assertEquals("mp4", KlipyStranica.Klip(1, "plus-trek.mp3", 0, 0, 0).ras)                      // не звук — видео
+    }
+
     /** 2.8.20: значок айфона plus.local:8770/klipy — тот же список, ссылки уже с ключом; закрыто — как открыть. */
     @Test fun dverDlyaZnachka() {
         val z = s.dverHtml()

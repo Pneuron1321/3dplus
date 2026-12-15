@@ -76,6 +76,8 @@ class DjPult(private val d: Deystviya) {
         fun studiya(k: String, a: Int = 0, b: Int = 0, v: Int = 0)
         /** Открыть список звуков для строки [r] (окно положит [treki] — звуки). */
         fun spisokZvukov(r: Int)
+        /** 2.8.32 дирижёр: те же ключи, что /dirizher (igraj, list, perehod, vid, taktov, kvant, scena, stop, filtr, v, otmena). */
+        fun dirizher(q: Map<String, String>) {}
     }
 
     /** Трек для деки: номер в MediaStore, название, папка («Plus-treki», «Plus» — записи), длительность. */
@@ -112,10 +114,11 @@ class DjPult(private val d: Deystviya) {
         El("vpusk_b", Tip.KNOPKA, "▶", 1226f, 28f, 88f, 88f, VERH_DEKI),
         El("vcue_b", Tip.KNOPKA, "CUE", 1324f, 36f, 92f, 72f, VERH_DEKI),
         El("vtrek_b", Tip.KNOPKA, "ТРЕК", 1426f, 36f, 112f, 72f, VERH_DEKI),
-        El("tab_miks", Tip.VKLADKA, "МИКШЕР", 240f, 36f, 144f, 72f, ""),
-        El("tab_deki", Tip.VKLADKA, "ДЕКИ", 392f, 36f, 104f, 72f, ""),
-        El("tab_fx", Tip.VKLADKA, "FX", 504f, 36f, 80f, 72f, ""),          // 2.8.26: петли, метки, гейн, полосы, эффекты дек
-        El("tab_studiya", Tip.VKLADKA, "СТУДИЯ", 592f, 36f, 144f, 72f, ""),
+        El("tab_miks", Tip.VKLADKA, "МИКШЕР", 228f, 36f, 112f, 72f, ""),
+        El("tab_deki", Tip.VKLADKA, "ДЕКИ", 344f, 36f, 80f, 72f, ""),
+        El("tab_fx", Tip.VKLADKA, "FX", 428f, 36f, 72f, 72f, ""),          // 2.8.26: петли, метки, гейн, полосы, эффекты дек
+        El("tab_studiya", Tip.VKLADKA, "СТУДИЯ", 504f, 36f, 104f, 72f, ""),
+        El("tab_dir", Tip.VKLADKA, "ДИРИЖЁР", 612f, 36f, 136f, 72f, ""),     // 2.8.32: три студии из клипов и сцены
         // 2.8.28 (Александр 08–09.12): «РЕЖИМ» — все эффекты выкл/вкл (ручки на местах) и схемы эффектов 1–6 — ряд под
         // вкладками на МИКШЕРЕ и FX (там, где раньше был спектр; на ДЕКАХ спектр остался)
         El("rezhim", Tip.KNOPKA, "ЭФФЕКТЫ", 40f, 124f, 250f, 72f, RYAD_FX),
@@ -237,6 +240,21 @@ class DjPult(private val d: Deystviya) {
         l += El("tsep", Tip.PEREKL, "ЦЕПЬ A→D", 1328f, 568f, 248f, 72f, STUDIYA)
         l += El("st_grom", Tip.GORIZ, "ГРОМКОСТЬ", 1328f, 652f, 248f, 72f, STUDIYA)
         l += El("sobrat", Tip.KNOPKA, "СОБРАТЬ ПЕТЛЮ", 1328f, 736f, 248f, 72f, STUDIYA)
+        // 2.8.32 ДИРИЖЁР: ряд на студию — её имя (касание — стоп), 4 листа (касание — играть с кванта), «переход сюда»,
+        // фильтр студии; справа — квант, вид и длина перехода, отмена, стоп всё; внизу — сцены 1–8 (их задаёт план)
+        for (st in 0 until Dirizher.STUDIJ) {
+            val y0 = DZ_Y0 + st * DZ_SHAG
+            l += El("dz_s$st", Tip.KNOPKA, "S${st + 1}", 24f, y0, 150f, 184f, DIRIZHER)
+            for (li in 0 until Dirizher.LISTOV) l += El("dz_l$st$li", Tip.KNOPKA, "", 186f + li * 246f, y0, 236f, 104f, DIRIZHER)
+            l += El("dz_p$st", Tip.KNOPKA, "ПЕРЕХОД → S${st + 1}", 1176f, y0, 200f, 184f, DIRIZHER)
+            l += El("dz_f$st", Tip.GORIZ, "ФИЛЬТР S${st + 1}", 186f, y0 + 112f, 978f, 72f, DIRIZHER)
+        }
+        l += El("dz_kvant", Tip.KNOPKA, "", 1392f, 132f, 184f, 80f, DIRIZHER)
+        l += El("dz_vid", Tip.KNOPKA, "", 1392f, 222f, 184f, 80f, DIRIZHER)
+        l += El("dz_taktov", Tip.KNOPKA, "", 1392f, 312f, 184f, 80f, DIRIZHER)
+        l += El("dz_otmena", Tip.KNOPKA, "ОТМЕНА", 1392f, 402f, 184f, 80f, DIRIZHER)
+        l += El("dz_stop", Tip.KNOPKA, "СТОП ВСЁ", 1392f, 492f, 184f, 96f, DIRIZHER)
+        for (n in 1..8) l += El("dz_sc$n", Tip.KNOPKA, "СЦЕНА $n", 24f + (n - 1) * 170f, 724f, 160f, 80f, DIRIZHER)
         return l
     }
 
@@ -480,6 +498,7 @@ class DjPult(private val d: Deystviya) {
         znach[e.id] = v1
         when {
             e.id == "st_grom" -> d.studiya("grom", v = ((v1 + 1f) / 2f * 100f).toInt())
+            e.id.startsWith("dz_f") -> d.dirizher(mapOf("filtr" to "S${e.id.last() - '0' + 1}", "v" to "%.2f".format(java.util.Locale.ROOT, v1)))
             e.id == "kross" -> d.kross(v1)
             e.id.startsWith("temp_") -> d.deka(nomer(e), "temp", v1)
             e.id == "skor" -> { muzSkorost = skorIz(v1); skorTyanu = true }               // 2.8.26: отпустил — скорость
@@ -492,9 +511,48 @@ class DjPult(private val d: Deystviya) {
     }
 
     private fun nomer(e: El) = if (e.id.endsWith("_b")) 1 else 0
-    private fun El.str2() = when (id) { "tab_deki" -> DEKI; "tab_fx" -> FX; "tab_studiya" -> STUDIYA; else -> MIKS }
+    private fun El.str2() = when (id) { "tab_deki" -> DEKI; "tab_fx" -> FX; "tab_studiya" -> STUDIYA; "tab_dir" -> DIRIZHER; else -> MIKS }
+
+    // ---- 2.8.32 дирижёр ----
+    private fun dzKv() = when (dz.kvant) { 0 -> "srazu"; 4 -> "fraza"; 8 -> "8"; else -> "takt" }
+    private fun dzNazhat(id: String): Boolean {
+        if (!id.startsWith("dz_")) return false
+        val st = id.getOrNull(4)?.let { it - '0' } ?: -1
+        when {
+            id.startsWith("dz_sc") -> { val n = id.removePrefix("dz_sc").toIntOrNull() ?: return true
+                if (dz.sceny.getOrElse(n) { false }) d.dirizher(mapOf("scena" to "$n", "kvant" to dzKv())) else soobshchit("Сцены $n нет — сцены задаёт план Плюса («dirizher plan»).") }
+            id.length == 5 && id.startsWith("dz_s") -> if (dz.igraet[st] >= 0) d.dirizher(mapOf("stop" to "S${st + 1}", "kvant" to dzKv()))
+            id.length == 6 && id.startsWith("dz_l") -> { val li = id[5] - '0'
+                if (dz.imena[st][li].isEmpty()) soobshchit("Лист ${li + 1} студии S${st + 1} пуст — листы кладёт Плюс («dirizher polozhi»).")
+                else d.dirizher(mapOf("igraj" to "S${st + 1}", "list" to "${li + 1}", "kvant" to dzKv())) }
+            id.length == 5 && id.startsWith("dz_p") -> d.dirizher(mapOf("perehod" to "S${st + 1}", "vid" to Dirizher.VIDY[dz.vid], "taktov" to "${dz.taktovP}", "kvant" to dzKv()))
+            id == "dz_kvant" -> dz.kvant = when (dz.kvant) { 1 -> 4; 4 -> 8; 8 -> 0; else -> 1 }
+            id == "dz_vid" -> dz.vid = (dz.vid + 1) % Dirizher.VIDY.size
+            id == "dz_taktov" -> dz.taktovP = when (dz.taktovP) { 1 -> 2; 2 -> 4; 4 -> 8; else -> 1 }
+            id == "dz_otmena" -> d.dirizher(mapOf("otmena" to "1"))
+            id == "dz_stop" -> d.dirizher(mapOf("stop" to "vse", "kvant" to dzKv()))
+        }
+        return true
+    }
+
+    /** Дирижёр — что прислал мост (окно обновляет); квант, вид и длина перехода — выбор пальцем, живут в окне. */
+    class DirizherVid {
+        @Volatile var bpm = 120.0
+        @Volatile var takt = 0L
+        val igraet = IntArray(Dirizher.STUDIJ) { -1 }
+        val imena = Array(Dirizher.STUDIJ) { Array(Dirizher.LISTOV) { "" } }
+        val taktov = Array(Dirizher.STUDIJ) { IntArray(Dirizher.LISTOV) }
+        val sceny = BooleanArray(9)
+        @Volatile var ozhidaet = ""
+        @Volatile var plan = ""
+        @Volatile var kvant = 1
+        @Volatile var vid = 0
+        @Volatile var taktovP = 4
+    }
+    val dz = DirizherVid()
 
     private fun nazhat(id: String) {
+        if (dzNazhat(id)) return
         when (id) {
             "pusk" -> d.muzykaPusk(igraet)
             "pred", "sled" -> d.komanda(id)
@@ -947,6 +1005,11 @@ class DjPult(private val d: Deystviya) {
             for (x in s.vykl) db(x)
             for (x in s.pustye) db(x)
         }
+        if (stranica == DIRIZHER) {
+            val z = dz
+            df(z.bpm.toFloat(), 10f); di(z.takt.toInt()); ds(z.ozhidaet); ds(z.plan); di(z.kvant); di(z.vid); di(z.taktovP)
+            for (x in z.igraet) di(x); for (r in z.imena) for (x in r) ds(x); for (x in z.sceny) db(x)
+        }
         ds(st.soobshchenie); ds(soobshchenieSeychas())
         df(muzPoz, 1f); df(muzDlit, 1f); df(muzSkorost, 100f); df(muzPozTyanu ?: -1f, 400f); di(spisokPleylisty.hashCode())
         return h
@@ -967,9 +1030,13 @@ class DjPult(private val d: Deystviya) {
         const val MIKS = "miks"
         const val DEKI = "deki"
         const val STUDIYA = "studiya"
+        const val DIRIZHER = "dirizher"
+        /** Ряды дирижёра: верх первого и шаг. */
+        const val DZ_Y0 = 132f
+        const val DZ_SHAG = 196f
         const val FX = "fx"
         /** 2.8.28: элемент на нескольких вкладках — через «+». */
-        const val VERH_PLEER = "$MIKS+$STUDIYA"
+        const val VERH_PLEER = "$MIKS+$STUDIYA+$DIRIZHER"
         const val VERH_DEKI = "$DEKI+$FX"
         /** 2.8.28: ряд «РЕЖИМ» и схем — на МИКШЕРЕ и FX. */
         const val RYAD_FX = "$MIKS+$FX"

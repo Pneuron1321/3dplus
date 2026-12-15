@@ -8,7 +8,12 @@
                                 «dark kick», «lofi snare»). Без ключа Freesound — Openverse (Freesound, Wikimedia, Jamendo…)
   zvukoteka skachat ССЫЛКА ЛИЦЕНЗИЯ [avtor ИМЯ] [ВИД] [ot СЕК] [dlit СЕК] — любой звук из интернета (прямой файл или
                                 через yt-dlp): лицензию проверь на странице сам; CC BY — с автором
-  zvukoteka vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок свободного трека из /root/muzyka (не ND) — в сэмпл
+  zvukoteka vyrezat ТРЕК ОТ ДЛИТ [ВИД] — кусок свободного трека из /root/muzyka (не ND) — в сэмпл; ТРЕК — и путь к файлу.
+                                Чужой (не свободный) трек — только «кирпичик» (Александр 15.12): ОДИН удар или нота
+                                ≤ 2 с (bochka malyj het otkr hlopok perk bas fx), в высоком качестве (без потерь или
+                                mp3/aac от 192 кбит/с, 44,1 кГц+); петли, фразы, мелодии, голос чужого трека — нет.
+                                Качество ниже — razbor kopiya: свой такой же звук синтезом
+  zvukoteka polozhit ФАЙЛ [ВИД] [imya ИМЯ] — свой звук (синт, свой микрофон, razbor kopiya) — на полку, лицензия «своё»
   zvukoteka slushat N           — превью варианта N в ухо
   zvukoteka beri N [N…] [ВИД]   — на полку (оригинал, если вошёл; иначе превью 128 кбит/с), обрезать тишину, −1 dB
   zvukoteka polki               — что на полках
@@ -46,6 +51,8 @@ UGADAT = [('bochka', r'\b(kick|bd|bass ?drum|бочк)'), ('malyj', r'(snare|rim
           ('petlya', r'(loop|петл)'), ('golos', r'(vocal|voice|голос)'), ('atmo', r'(ambien|atmos|drone|атмосф)'),
           ('fx', r'(fx|riser|whoosh|impact|sweep)')]
 MAKS_SEK = 20
+KIRPICH_SEK = 2.0                                                     # «кирпичик» чужого трека — не длиннее
+KIRPICH_VIDY = ('bochka', 'malyj', 'het', 'otkr', 'hlopok', 'perk', 'bas', 'fx')
 
 
 def licenziya(s):
@@ -68,6 +75,8 @@ def licenziya(s):
         return 'MIT'
     if t in ('своё', 'свое', 'svoe', 'own'):
         return 'своё'
+    if t in ('кирпичик', 'kirpich'):                                  # 15.12: удар/нота ≤ 2 с из разбора трека (паспорт — откуда)
+        return 'кирпичик'
     return None
 
 
@@ -379,6 +388,20 @@ def skachat(a):
     return 0, 'На полку: %s. В студию — zvukoteka sinhron.' % otv
 
 
+def kachestvo(put):
+    """(без потерь?, кбит/с, Гц) по ffprobe; None — не прочитал."""
+    try:
+        r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name,bit_rate,sample_rate',
+                            '-show_entries', 'format=bit_rate', '-of', 'json', put], capture_output=True, text=True, timeout=30)
+        j = json.loads(r.stdout or '{}')
+        st = (j.get('streams') or [{}])[0]
+        kodek = st.get('codec_name', '')
+        br = int(st.get('bit_rate') or (j.get('format') or {}).get('bit_rate') or 0) // 1000
+        return kodek.startswith(('pcm', 'flac', 'alac', 'wavpack')), br, int(st.get('sample_rate') or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def vyrezat(a):
     if len(a) < 3:
         return 1, 'zvukoteka vyrezat ТРЕК ОТ ДЛИТ [ВИД] — например: zvukoteka vyrezat "Vice City" 32 4 petlya'
@@ -386,34 +409,67 @@ def vyrezat(a):
         ot, dl = float(a[1].replace(',', '.')), float(a[2].replace(',', '.'))
     except ValueError:
         return 1, 'ОТ и ДЛИТ — секунды.'
-    klyuch = a[0].lower()
+    if os.path.isfile(a[0]):                                          # путь к файлу (личные, стемы, чужое — только кирпичик)
+        papka, f = os.path.dirname(os.path.abspath(a[0])), os.path.basename(a[0])
+    else:
+        klyuch = a[0].lower()
+        papka = MUZYKA
+        try:
+            fajly = [x for x in os.listdir(MUZYKA) if x.lower().endswith(AUDIO) and klyuch in x.lower()]
+        except OSError:
+            fajly = []
+        if not fajly:
+            return 1, 'В %s нет трека «%s».' % (MUZYKA, a[0])
+        f = sorted(fajly, key=len)[0]
     try:
-        fajly = [f for f in os.listdir(MUZYKA) if f.lower().endswith(AUDIO) and klyuch in f.lower()]
-    except OSError:
-        fajly = []
-    if not fajly:
-        return 1, 'В %s нет трека «%s».' % (MUZYKA, a[0])
-    f = sorted(fajly, key=len)[0]
-    try:
-        av = json.load(open(os.path.join(MUZYKA, 'avtory.json'), encoding='utf-8')).get(os.path.splitext(f)[0], '')
+        av = json.load(open(os.path.join(papka, 'avtory.json'), encoding='utf-8')).get(os.path.splitext(f)[0], '')
     except (OSError, ValueError):
         av = ''
     m = re.match(r'(.*)\(([^()]*)\)\s*$', av)
     avtor, lic0 = (m.group(1).strip(), m.group(2)) if m else ('', '')
-    if re.search(r'(^|[^a-z])nd([^a-z]|$)|noderiv', lic0.lower().replace('-', ' ')):
-        return 1, '«%s» — %s: без переделок, резать нельзя.' % (f, lic0)
-    lic = licenziya(lic0)
-    if lic is None:
-        return 1, 'У «%s» лицензия «%s» — резать нельзя (нужна CC0 / CC BY / CC BY-SA).' % (f, lic0 or 'неизвестна')
     d = razbor_dop(a[3:])
-    v = {'id': 'mz-%08x' % (abs(hash((f, ot, dl))) % 0xFFFFFFFF), 'imya': '%s %d с' % (os.path.splitext(f)[0][:30], int(ot)),
-         'avtor': avtor, 'licenziya': lic, 'ssylka': 'трек «%s» (/root/muzyka)' % os.path.splitext(f)[0], 'vid': d['vid'] or 'petlya',
-         'istochnik': 'muzyka', 'kachestvo': 'из трека', 'teg': []}
+    nd = bool(re.search(r'(^|[^a-z])nd([^a-z]|$)|noderiv', lic0.lower().replace('-', ' ')))
+    lic = None if nd else licenziya(lic0)
+    ssylka = 'трек «%s» (%s)' % (os.path.splitext(f)[0], papka)
+    if lic is None:
+        # 15.12, правило Александра: чужой трек охраняется как произведение — фразы, петли, мелодии, голос не берём;
+        # отдельный звук-удар или нота («кирпичик») — можно, если он в высоком качестве
+        pochemu = 'без переделок (%s)' % lic0 if nd else ('лицензия «%s»' % (lic0 or 'неизвестна'))
+        if d['vid'] not in KIRPICH_VIDY or dl > KIRPICH_SEK:
+            return 1, ('«%s» — %s: резать нельзя кусками. Можно только «кирпичик» — один удар или нота не длиннее %.0f с '
+                       '(вид: %s), например: zvukoteka vyrezat "%s" %.2f 0.5 bochka. Или razbor kopiya — свой такой же звук.') % (
+                f, pochemu, KIRPICH_SEK, ' '.join(KIRPICH_VIDY), a[0], ot)
+        k = kachestvo(os.path.join(papka, f))
+        if k is None or not (k[0] or k[1] >= 192) or k[2] < 44100:
+            return 1, ('«%s»: качество %s — для кирпичика мало (нужно без потерь или от 192 кбит/с, 44,1 кГц). Сделай свой '
+                       'такой же: razbor kopiya "%s" %.2f %.2f %s') % (
+                f, 'не прочитал' if k is None else ('%d кбит/с, %d Гц' % (k[1], k[2])), a[0], ot, dl, d['vid'])
+        lic = 'кирпичик'
+        ssylka = 'кирпичик из разбора: %s, с %.2f с, %.2f с' % (ssylka, ot, dl)
+    v = {'id': 'mz-%08x' % (abs(hash((f, ot, dl))) % 0xFFFFFFFF), 'imya': '%s %s' % (os.path.splitext(f)[0][:30], ('%.2f с' % ot) if lic == 'кирпичик' else '%d с' % int(ot)),
+         'avtor': avtor, 'licenziya': lic, 'ssylka': ssylka, 'vid': d['vid'] or 'petlya',
+         'istochnik': 'razbor' if lic == 'кирпичик' else 'muzyka', 'kachestvo': 'из трека', 'teg': []}
     try:
-        otv = na_polku(v, os.path.join(MUZYKA, f), ot, dl)
+        otv = na_polku(v, os.path.join(papka, f), ot, dl)
     except OSError as e:
         return 1, 'Не вырезал: %s' % e
     return 0, 'На полку: %s — %s, %.1f с с %.1f с. В студию — zvukoteka sinhron.' % (otv, avtor or 'автор?', min(dl, MAKS_SEK), ot)
+
+
+def polozhit(a):
+    """Свой звук (синтез, свой микрофон, razbor kopiya) — на полку, лицензия «своё»."""
+    if not a or not os.path.isfile(a[0]):
+        return 1, 'zvukoteka polozhit ФАЙЛ [ВИД] [imya ИМЯ] — файла нет.'
+    d = razbor_dop(a[1:])
+    imya = d['imya'] or os.path.splitext(os.path.basename(a[0]))[0]
+    v = {'id': 'svoe-%08x' % (abs(hash((os.path.abspath(a[0]), os.path.getsize(a[0])))) % 0xFFFFFFFF), 'imya': imya[:40],
+         'avtor': 'Плюс', 'licenziya': 'своё', 'ssylka': 'своё: %s' % os.path.basename(a[0]), 'vid': d['vid'] or ugadat_vid(imya),
+         'istochnik': 'svoe', 'kachestvo': 'своё', 'teg': []}
+    try:
+        otv = na_polku(v, a[0], 0.0, d['dlit'])
+    except OSError as e:
+        return 1, 'Не положил: %s' % e
+    return 0, 'На полку: %s. В студию — zvukoteka sinhron.' % otv
 
 
 def polki():
@@ -481,7 +537,7 @@ def glavnaya(a):
         return polki()
     k, r = a[0], a[1:]
     deystviya = {'ishchi': ishchi, 'slushat': slushat, 'beri': beri, 'vhod': vhod, 'nota': nota, 'ubrat': ubrat,
-                 'skachat': skachat, 'vyrezat': vyrezat}
+                 'skachat': skachat, 'vyrezat': vyrezat, 'polozhit': polozhit}
     if k in deystviya:
         return deystviya[k](r)
     if k == 'polki':

@@ -47,7 +47,10 @@ class KlipyStranica(
 
     /** Клип галереи: id — номер в MediaStore; ms — когда сохранён; dlitMs 0 — не знаем; foto — снимок (JPEG, 2.8.20). */
     class Klip(val id: Long, val imya: String, val ms: Long, val dlitMs: Long, val bait: Long, val foto: Boolean = false,
-               val audio: Boolean = false)
+               val audio: Boolean = false) {
+        /** 2.8.32: расширение звука (треки Плюса бывают mp3, wav, ogg…); запись пульта — m4a. */
+        val ras: String get() = if (!audio) (if (foto) "jpg" else "mp4") else imya.substringAfterLast('.', "m4a").lowercase().takeIf { it in ZVUK } ?: "m4a"
+    }
 
     /** Открытый файл клипа: длина и чтение с места (Range). */
     interface Fayl : Closeable {
@@ -244,9 +247,9 @@ class KlipyStranica(
     private fun fayl(k: Klip, range: String?, skachat: Boolean): Otvet {
         val f = try { galereya.otkryt(k) } catch (e: Exception) { null } ?: return net()
         val n = f.dlina
-        val tip = when { k.foto -> "image/jpeg"; k.audio -> "audio/mp4"; else -> "video/mp4" }
+        val tip = when { k.foto -> "image/jpeg"; k.audio -> ZVUK[k.ras] ?: "audio/mp4"; else -> "video/mp4" }
         val dop = mutableListOf("Accept-Ranges: bytes", "Cache-Control: no-store")
-        if (skachat) dop += "Content-Disposition: " + vlozhenie(k.imya, k.foto, k.audio)
+        if (skachat) dop += "Content-Disposition: " + vlozhenie(k.imya, k.foto, k.audio, k.ras)
         val d = diapazon(range, n)
         return when {
             d == null -> Otvet(200, tip, zagolovki = dop, fayl = f, ot = 0, dlina = n)
@@ -315,9 +318,9 @@ class KlipyStranica(
         val b = baza
         val karty = klipy.joinToString("\n") { k ->
             val (kto, cls) = kto(k.imya)
-            if (k.audio) """<div class="k"><div class="zv"><span class="nota">♪</span><audio controls preload="none" src="${b}v/${k.id}.m4a"></audio></div>
-<div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div><div class="m">${listOfNotNull(if (k.dlitMs > 0) dlitelnost(k.dlitMs) else null, razmer(k.bait)).joinToString(" · ")}</div></div>
-<a class="s" href="${b}d/${k.id}.m4a" download>Скачать</a></div></div>"""
+            if (k.audio) """<div class="k${if (cls == "tr") " trek" else ""}"><div class="zv"><span class="nota">♪</span><audio controls preload="none" src="${b}v/${k.id}.${k.ras}"></audio></div>
+<div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div>${if (cls == "tr") "<div class=\"im\">${esc(k.imya.substringBeforeLast('.'))}</div>" else ""}<div class="m">${listOfNotNull(if (k.dlitMs > 0) dlitelnost(k.dlitMs) else null, razmer(k.bait)).joinToString(" · ")}</div></div>
+<a class="s" href="${b}d/${k.id}.${k.ras}" download>Скачать</a></div></div>"""
             else if (k.foto) """<div class="k"><a class="kadr" href="${b}v/${k.id}.jpg"><img src="${b}p/${k.id}.jpg" alt="" loading="lazy" onerror="this.remove()"></a>
 <div class="niz"><div class="o"><div class="z"><b class="$cls">$kto</b> · ${data(k.ms)}</div><div class="m">${razmer(k.bait)}</div></div>
 <a class="s" href="${b}d/${k.id}.jpg" download>Скачать</a></div></div>"""
@@ -328,6 +331,8 @@ class KlipyStranica(
 <a class="s" href="${b}d/${k.id}.mp4" download>Скачать</a></div></div>"""
             }
         }
+        val trekov = klipy.count { kto(it.imya).second == "tr" }
+        val filtr = if (trekov == 0) "" else """<p class="f"><a href="#" onclick="return pokaz('')" id="f0" class="on">Всё</a><a href="#" onclick="return pokaz('trek')" id="f1">Треки Плюса · $trekov</a></p>"""
         val pusto = if (klipy.isEmpty()) "<p class=\"pusto\">Пока пусто. Скажи «снимок снимок» (кадр эфира) или «кс-кс-кс» (клип) — появится здесь.</p>" else ""
         val igra = if (galereya.vidnoVse) "" else "<p class=\"vn\">Клипы игры (Мост 3) не видны: мосту 2 нужен доступ к видео. В приложении 2 нажми «КЛИПЫ» и «Разрешить».</p>"
         return """<!doctype html>
@@ -351,12 +356,15 @@ background:rgba(14,16,20,.72);border:2px solid var(--z);color:var(--z);font-size
 b.igra{color:var(--z)}b.kam{color:var(--a)}b.dr{color:var(--l)}b.sn{color:#7FD3FF}b.zp{color:#7BE0A0}a.kadr{display:block}
 .zv{display:flex;align-items:center;gap:14px;padding:16px 16px 0}.nota{font-size:34px;color:#7BE0A0}.zv audio{flex:1;min-width:0}
 a.s{flex:none;background:var(--z);color:var(--g);text-decoration:none;font-weight:700;font-size:18px;padding:14px 18px;border-radius:14px}
+b.tr{color:#C9A2FF}.im{font-size:16px;color:var(--l);overflow-wrap:anywhere}
+.f{margin:0 0 14px;display:flex;gap:10px}.f a{color:var(--l);text-decoration:none;background:var(--g2);border:1px solid #232733;border-radius:12px;padding:8px 14px;font-size:16px}
+.f a.on{background:var(--z);color:var(--g);font-weight:700}
 .pusto,.vn{background:var(--g2);border-radius:14px;padding:16px}.vn{border-left:4px solid var(--a)}
 small{color:var(--t);font-size:15px;display:block;margin-top:18px}
 </style></head><body>
 <h1>Клипы <span>Плюса</span></h1>
 <p class="pod">Новые сверху · ${klipy.size} шт. · страница открыта до $doCh (<span id="ost"></span>)</p>
-$igra$pusto
+$igra$pusto$filtr
 $karty
 <small>«Скачать» кладёт файл в «Загрузки» (приложение «Файлы»); в «Фото» — открой его там и «Поделиться → Сохранить видео».
 Снимок — в «Фото»: нажми на картинку, подержи на ней палец → «Сохранить в Фото».
@@ -368,6 +376,8 @@ e.textContent=s>0?('ещё '+Math.floor(s/60)+':'+('0'+s%60).slice(-2)):'зак�
 function igrat(el,id){if(el.querySelector('video'))return;var v=document.createElement('video');
 v.src='${b}v/'+id+'.mp4';v.controls=true;v.playsInline=true;v.setAttribute('playsinline','');v.autoplay=true;v.preload='metadata';
 el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
+function pokaz(c){var k=document.querySelectorAll('.k');for(var i=0;i<k.length;i++)k[i].style.display=(!c||k[i].classList.contains(c))?'':'none';
+document.getElementById('f0').className=c?'':'on';document.getElementById('f1').className=c?'on':'';return false}
 </script></body></html>"""
     }
 
@@ -385,7 +395,11 @@ el.innerHTML='';el.appendChild(v);el.onclick=null;try{v.play()}catch(e){}}
         const val MAKS_CHUZHIH = 20
         private const val PREVYU_KESH = 60
         private const val SPISOK_MS = 3000L
-        private val MARSHRUT = Regex("([pvd])/(\\d{1,18})\\.(jpg|mp4|m4a)")
+        private val MARSHRUT = Regex("([pvd])/(\\d{1,18})\\.(jpg|mp4|m4a|mp3|wav|ogg|opus|flac)")
+        /** 2.8.32: звук на странице — расширение → тип. */
+        val ZVUK = mapOf("m4a" to "audio/mp4", "mp3" to "audio/mpeg", "wav" to "audio/wav", "ogg" to "audio/ogg", "opus" to "audio/ogg",
+            "flac" to "audio/flac")
+        private fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
         /** Значок айфона, а страница клипов закрыта (2.8.20). */
         val DVER_ZAKRYTA = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -410,6 +424,7 @@ h1{font-size:30px;margin:0 0 12px}h1 span{color:#F2C230}p{background:#171A20;bor
             imya.startsWith("most3-") -> "Игра" to "igra"
             imya.startsWith("plus-snimok-") -> "Снимок" to "sn"
             imya.startsWith("plus-miks-") -> "Микс" to "zp"
+            imya.startsWith("plus-") && imya.substringAfterLast('.', "").lowercase() in ZVUK && !imya.startsWith("plus-klip") -> "Трек Плюса" to "tr"   // 2.8.32
             imya.startsWith("plus-klip-shlem-") -> "Шлем" to "dr"
             imya.startsWith("plus-klip-") -> "Камера" to "kam"
             else -> "Клип" to "dr"
@@ -461,11 +476,11 @@ h1{font-size:30px;margin:0 0 12px}h1 span{color:#F2C230}p{background:#171A20;bor
         }
 
         /** Content-Disposition для «Скачать»: имя — только латиница, цифры, «.-_» и .mp4 (снимок — .jpg). */
-        fun vlozhenie(imya: String, foto: Boolean = false, audio: Boolean = false): String {
+        fun vlozhenie(imya: String, foto: Boolean = false, audio: Boolean = false, ras: String = "m4a"): String {
             var s = imya.map { if (it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in ".-_") it else '_' }
                 .joinToString("").trimStart('.').take(120)
             if (s.isEmpty() || s.all { it == '_' }) s = when { foto -> "snimok"; audio -> "miks"; else -> "klip" }
-            val r = when { foto -> ".jpg"; audio -> ".m4a"; else -> ".mp4" }
+            val r = when { foto -> ".jpg"; audio -> ".$ras"; else -> ".mp4" }
             if (!s.endsWith(r, ignoreCase = true)) s += r
             return "attachment; filename=\"$s\""
         }

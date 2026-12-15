@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.math.sqrt
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -166,22 +167,30 @@ class DekaZvuk(val imya: String) {
                 break                                                         // раскодируется — подождём
             }
             if (kPred >= 0) {                                                 // стык: где источник похож на продолжение прошлого
+                // 2.8.32 (жалоба «на 97 % рвётся»): похожесть — нормированная (громкий кусок больше не «перетягивает»),
+                // грубо через 4 кадра по всему окну, потом точно ±4 кадра — аккорд не «плавает» на стыках
                 val nat = kPred + K_HS
+                fun pohozh(c: Long, sh: Int): Double {
+                    var sum = 0.0; var ee = 1e-9
+                    var i = 0
+                    while (i < K_SRAV) {
+                        val a = (b.get(((nat + i) * 2).toInt()) + b.get(((nat + i) * 2 + 1).toInt())).toDouble()
+                        val x = (b.get(((c + i) * 2).toInt()) + b.get(((c + i) * 2 + 1).toInt())).toDouble()
+                        sum += a * x; ee += x * x; i += sh
+                    }
+                    return sum / sqrt(ee)
+                }
                 var luch = start; var luchS = Double.NEGATIVE_INFINITY
                 var d = -K_POISK
                 while (d <= K_POISK) {
                     val c = start + d
-                    if (c >= 0 && c + K_SRAV < z) {
-                        var sum = 0.0
-                        var i = 0
-                        while (i < K_SRAV) {
-                            val a = (b.get(((nat + i) * 2).toInt()) + b.get(((nat + i) * 2 + 1).toInt())).toDouble()
-                            val x = (b.get(((c + i) * 2).toInt()) + b.get(((c + i) * 2 + 1).toInt())).toDouble()
-                            sum += a * x; i += 4
-                        }
-                        if (sum > luchS) { luchS = sum; luch = c }
-                    }
-                    d += 8
+                    if (c >= 0 && c + K_SRAV < z) { val s = pohozh(c, 2); if (s > luchS) { luchS = s; luch = c } }
+                    d += 4
+                }
+                val grubo = luch; luchS = Double.NEGATIVE_INFINITY
+                for (dd in -3..3) {
+                    val c = grubo + dd
+                    if (c >= 0 && c + K_SRAV < z) { val s = pohozh(c, 1); if (s > luchS) { luchS = s; luch = c } }
                 }
                 start = luch
             }
@@ -398,7 +407,7 @@ class DekaZvuk(val imya: String) {
         const val K_G = 2048
         const val K_HS = 1024
         const val K_POISK = 480
-        const val K_SRAV = 512
+        const val K_SRAV = 1024
         /** 2.8.31 (Александр 14.12: «темп −200…+200 %»; «меньше −100 % — пусть играет обратно»): temp = скорость − 1, скорость от
          *  −1× до 3×. −100 % — стоит, −150 % — назад вполовину, −200 % — назад как записано. Без KEY LOCK — как винил (тон с
          *  темпом), с ним — тон тот же (только вперёд, от 0,1×). */

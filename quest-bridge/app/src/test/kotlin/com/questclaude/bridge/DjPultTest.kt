@@ -26,6 +26,7 @@ class DjPultTest {
         override fun zagruzit(n: Int, t: DjPult.Trek) { log += "zagruzit $n ${t.nazvanie}" }
         override fun studiya(k: String, a: Int, b: Int, v: Int) { log += "studiya $k $a $b $v" }
         override fun spisokZvukov(r: Int) { log += "zvuki $r"; p.treki = treki.take(3) }
+        override fun dirizher(q: Map<String, String>) { log += "dirizher " + q.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" } }
     }
     private val treki = (1..20).map { DjPult.Trek(it.toLong(), "Трек $it", if (it <= 15) "Треки Плюса" else "Записи пульта", 200_000) }
     private val p: DjPult = DjPult(d).apply { raskladka(1600f, 900f) }
@@ -33,7 +34,7 @@ class DjPultTest {
     private fun tron(palec: Int, chto: Int, id: String, dy: Float = 0f, t: Long = 0) = p.kasanie(palec, chto, el(id).cx, el(id).cy + dy, t)
 
     @Test fun raskladkaBezNalozheniyICeliKrupnye() {
-        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA))
+        for (w in listOf(1600f to 900f, 1280f to 720f, 1920f to 1080f, 1200f to 900f)) for (str in listOf(DjPult.MIKS, DjPult.DEKI, DjPult.FX, DjPult.STUDIYA, DjPult.DIRIZHER))
                 for (sh in 0..3) {                                              // 2.8.27: шторки — закрыты, A, B, обе
             p.raskladka(w.first, w.second)
             p.stranica = str
@@ -496,5 +497,29 @@ class DjPultTest {
         assertFalse(q.sohranyayu)
         val a = q.otpechatok(); q.obhod = true
         assertTrue(a != q.otpechatok())
+    }
+
+    /** 2.8.32: вкладка ДИРИЖЁР — лист играет с кванта, переход с выбранным видом и длиной, сцены, фильтр студии. */
+    @Test fun dirizherVkladka() {
+        tron(1, DjPult.VNIZ, "tab_dir"); tron(1, DjPult.VVERH, "tab_dir")
+        assertEquals(DjPult.DIRIZHER, p.stranica)
+        fun tap(id: String) { tron(2, DjPult.VNIZ, id); tron(2, DjPult.VVERH, id) }
+        log.clear()
+        tap("dz_l12")                                                          // пустой лист — подсказка, без команды
+        assertTrue(log.none { it.startsWith("dirizher") })
+        assertTrue(p.soobshchenieSeychas().contains("пуст"))
+        p.dz.imena[1][2] = "дроп"; p.dz.taktov[1][2] = 8
+        tap("dz_l12"); assertEquals("dirizher igraj=S2&kvant=takt&list=3", log.last { it.startsWith("dirizher") })
+        tap("dz_kvant"); tap("dz_vid"); tap("dz_taktov")                       // фраза 4, фильтр, за 8 тактов
+        tap("dz_p0"); assertEquals("dirizher kvant=fraza&perehod=S1&taktov=8&vid=filtr", log.last { it.startsWith("dirizher") })
+        tap("dz_sc3"); assertTrue(p.soobshchenieSeychas().contains("Сцены 3 нет"))
+        p.dz.sceny[3] = true; tap("dz_sc3"); assertEquals("dirizher kvant=fraza&scena=3", log.last { it.startsWith("dirizher") })
+        tap("dz_s0"); assertEquals("dirizher kvant=fraza&scena=3", log.last { it.startsWith("dirizher") })  // S1 молчит — стоп не шлём
+        p.dz.igraet[0] = 1; tap("dz_s0"); assertEquals("dirizher kvant=fraza&stop=S1", log.last { it.startsWith("dirizher") })
+        tap("dz_stop"); assertEquals("dirizher kvant=fraza&stop=vse", log.last { it.startsWith("dirizher") })
+        tap("dz_otmena"); assertEquals("dirizher otmena=1", log.last { it.startsWith("dirizher") })
+        val f = el("dz_f2")
+        p.kasanie(3, DjPult.VNIZ, f.cx, f.cy, 5000); p.kasanie(3, DjPult.DVIG, f.x + f.w * 0.1f, f.cy, 5010); p.kasanie(3, DjPult.VVERH, f.x + f.w * 0.1f, f.cy, 5020)
+        assertTrue(log.any { it.startsWith("dirizher filtr=S3&v=-") })
     }
 }

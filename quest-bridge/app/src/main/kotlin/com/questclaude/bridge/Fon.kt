@@ -426,6 +426,48 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         return r
     }
 
+    /**
+     * 2.8.32: дирижёр по HTTP (`dirizher` в шлеме). /dirizher — команды (Dirizher.upr) и состояние; /dirizher/plan — POST
+     * план JSON; /dirizher/zagruzit?studiya=S1&list=1&doroga=1&imya=…&bpm=… — POST дорожка: сырой звук 48 кГц стерео 16 бит
+     * (шлем готовит ffmpeg — без MediaStore, без ожидания «увидит ли Android файл»).
+     */
+    override fun dirizher(put: String, q: Map<String, String>, telo: ByteArray?): String {
+        val d = miks.dirizher
+        fun dek(v: String?) = v?.let { try { URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it } }.orEmpty()
+        fun otvet(z: List<String>, dop: String = "") = d.json().dropLast(1) + ",\"ok\":${z.isEmpty()},\"zamechaniya\":${StudiyaZvuki.spisokJson(z)}$dop}"
+        val r = when (put) {
+            "/dirizher" -> otvet(d.upr(q.mapValues { dek(it.value) }))
+            "/dirizher/plan" -> if (telo == null) otvet(listOf("план — телом POST (JSON)"))
+                else otvet(d.plan(String(telo, Charsets.UTF_8), d.kvantIz(q["kvant"])))
+            "/dirizher/zagruzit" -> {
+                val s = d.studiyaIz(q["studiya"]); val l = q["list"]?.toIntOrNull()?.minus(1); val k = (q["doroga"]?.toIntOrNull() ?: 1) - 1
+                val z = ArrayList<String>()
+                when {
+                    s == null -> z += "studiya=S1…S3"
+                    l == null || l !in 0 until Dirizher.LISTOV -> z += "list=1…${Dirizher.LISTOV}"
+                    k !in 0 until 8 -> z += "doroga=1…8"
+                    telo == null || telo.size < 4 * 4800 -> z += "тело — сырой звук 48 кГц стерео s16le, не короче 0,1 с"
+                    telo.size > Dirizher.MAKS_SEK * 48000L * 4 -> z += "дорожка длиннее ${Dirizher.MAKS_SEK / 60} мин"
+                    d.bajt() + telo.size > Dirizher.MAKS_BAJT -> z += "память листов полна (${d.bajt() / 1048576} МБ) — убери лишние: ubrat=S1&list=N"
+                }
+                if (z.isEmpty()) {
+                    val st = ShortArray(telo!!.size / 4 * 2)
+                    java.nio.ByteBuffer.wrap(telo).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(st)
+                    val doroga = Dirizher.Doroga.iz(dek(q["imya_dorogi"]).ifEmpty { "дорожка ${k + 1}" }, st)
+                    val bylo = d.studii[s!!].listy[l!!]
+                    val dorogi = ArrayList(if (q["novyj"] == "1" || bylo == null) emptyList() else bylo.dorogi)
+                    if (k < dorogi.size) dorogi[k] = doroga else dorogi += doroga
+                    val bpm = q["bpm"]?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it in Dirizher.BPM_MIN..Dirizher.BPM_MAKS } ?: bylo?.bpm
+                    d.polozhit(s, l, Dirizher.List(dek(q["imya"]).ifEmpty { bylo?.imya ?: "лист ${l + 1}" }, dorogi, bpm))
+                }
+                otvet(z)
+            }
+            else -> "{\"oshibka\":\"нет такого\"}"
+        }
+        if (d.zvuchit()) budit()
+        return r
+    }
+
     override fun stop(): String {
         miks.stop()
         Hub.fonLenta?.ochistit()
@@ -673,7 +715,7 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 else {
                     tishina += FonMiks.BLOK * 1000L / Vstavka.RATE
                     if (tishina > TISHINA_MS) {                         // очередь пуста давно — поток прочь (новый кусок поднимет)
-                        val konec = synchronized(this) { if (miks.ochered == 0 && !miks.deki.igrayut() && !miks.studiya.zvuchit() && !miks.pady.zvuchat()) { potok = null; true } else false }
+                        val konec = synchronized(this) { if (miks.ochered == 0 && !miks.deki.igrayut() && !miks.studiya.zvuchit() && !miks.pady.zvuchat() && !miks.dirizher.zvuchit()) { potok = null; true } else false }
                         if (konec) { djSohranit(); dekiVygruzitEsliProstoj(); break }   // 2.8.23: затихло — сохранить, память дек
                         tishina = 0
                     }

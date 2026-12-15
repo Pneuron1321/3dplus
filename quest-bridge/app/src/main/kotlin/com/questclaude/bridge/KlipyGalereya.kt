@@ -65,6 +65,18 @@ class KlipyGalereya(ctx: Context) : KlipyStranica.Galereya {
                     c.getString(1) ?: "miks.m4a", c.getLong(2) * 1000L, c.getLong(4), c.getLong(3), audio = true)
             }
         } catch (e: Exception) { }
+        // 2.8.32 (Александр 15.12: «чтобы треки тоже были в клипах — быстро скачать на телефон»): свои треки Плюса из
+        // «Музыка/Plus-treki» — plus-… (собрал сам, студия, дирижёр); чужие стемы (plus-stem-…) и свободные треки — нет
+        try {
+            ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.SIZE,
+                MediaStore.Audio.AudioColumns.DURATION), "$gde AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE 'plus-%' AND " +
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} NOT LIKE 'plus-stem-%'",
+                arrayOf(DekaTreki.PAPKA + "/", DekaTreki.PAPKA), "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext()) out += KlipyStranica.Klip(c.getLong(0), c.getString(1) ?: "plus-trek.mp3",
+                    c.getLong(2) * 1000L, c.getLong(4), c.getLong(3), audio = true)
+            }
+        } catch (e: Exception) { }
         return out
     }
 

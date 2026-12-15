@@ -173,6 +173,7 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         pult.izMosta("igra", IgraMiks.gromkost); pult.izMosta("igra_avto", if (IgraMiks.avto) 1f else 0f)
         pult.igraMuz = IgraMiks.muzG()
         studiyaSverit(fon)                                               // 2.8.22: студия
+        dirizherSverit(fon)                                              // 2.8.32: дирижёр
         val mp = fon.muzPoz()                                            // 2.8.24: полоска трека, скорость
         pult.muzPoz = mp?.first?.toFloat() ?: -1f; pult.muzDlit = mp?.second?.toFloat() ?: 0f
         if (!pult.skorTyanu) { pult.muzSkorost = fon.muzSk.toFloat(); pult.izMosta("skor", pult.skorV(pult.muzSkorost)) }   // 2.8.26
@@ -415,6 +416,28 @@ class DjPanel(ctx: Context) : View(ctx), DjPult.Deystviya {
         pult.izMosta("tsep", if (p.tsep) 1f else 0f)
         pult.izMosta("sving", if (p.sving > 50) 1f else 0f)
         pult.izMosta("st_grom", p.grom * 2f - 1f)
+    }
+
+    private fun dirizherSverit(fon: Fon) {
+        val d = fon.miks.dirizher
+        val v = pult.dz
+        v.bpm = d.bpm; v.takt = if (d.studii.any { it.igraet >= 0 }) d.taktSeychas() else 0L
+        v.ozhidaet = d.ozhidaet.firstOrNull().orEmpty(); v.plan = d.planImya
+        for ((i, s) in d.studii.withIndex()) {
+            v.igraet[i] = s.igraet
+            for (l in 0 until Dirizher.LISTOV) { val x = s.listy[l]; v.imena[i][l] = x?.imya.orEmpty(); v.taktov[i][l] = x?.taktov() ?: 0 }
+            pult.izMosta("dz_f$i", s.filtr)
+        }
+        val sc = d.sceny
+        for (n in v.sceny.indices) v.sceny[n] = sc.containsKey(n)
+    }
+
+    override fun dirizher(q: Map<String, String>) {
+        val f = Hub.fon ?: return
+        val o = try { JSONObject(f.dirizher("/dirizher", q, null)) } catch (e: Exception) { return }
+        val z = o.optJSONArray("zamechaniya")
+        if (z != null && z.length() > 0) pult.soobshchit(z.optString(0).replaceFirstChar { it.uppercase() })
+        sverit(true); invalidate()
     }
 
     @Volatile private var sobirayu = false

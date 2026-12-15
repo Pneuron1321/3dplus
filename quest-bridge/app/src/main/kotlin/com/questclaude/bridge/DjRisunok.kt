@@ -35,7 +35,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         zalivka.shader = null
         // карточки групп
         val studiya = p.stranica == DjPult.STUDIYA
-        for (k in when (p.stranica) { DjPult.DEKI -> KARTOCHKI_DEKI; DjPult.FX -> KARTOCHKI_FX; DjPult.STUDIYA -> KARTOCHKI_STUDIYA; else -> KARTOCHKI }) {
+        for (k in when (p.stranica) { DjPult.DEKI -> KARTOCHKI_DEKI; DjPult.FX -> KARTOCHKI_FX; DjPult.STUDIYA -> KARTOCHKI_STUDIYA; DjPult.DIRIZHER -> KARTOCHKI_DIR; else -> KARTOCHKI }) {
             rect.set(p.x(k[0]), p.y(k[1]), p.x(k[2]), p.y(k[3]))
             zalivka.color = KARTA; c.drawRoundRect(rect, 26 * m, 26 * m, zalivka)
             linia.color = KANT; linia.strokeWidth = 2 * m; c.drawRoundRect(rect, 26 * m, 26 * m, linia)
@@ -65,6 +65,14 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         if (studiya) { if (sv.isNotEmpty()) txt.color = Vizor.ZOLOTO; c.drawText(sv.ifEmpty { "Клетка — коснись, проведи по строке — закрасишь подряд. " +
             "Название строки — выбрать звук. ЦЕПЬ — узоры A→D подряд. СОБРАТЬ — трек на деки." }, p.x(40f), p.y(856f), txt) }
         else if (p.soobshchenieSeychas().isNotEmpty()) { txt.color = Vizor.ZOLOTO; c.drawText(p.soobshchenieSeychas(), p.x(40f), p.y(856f), txt) }
+        else if (p.stranica == DjPult.DIRIZHER) {                                                    // 2.8.32: такт, план, что ждёт
+            val z = p.dz
+            val t = if (z.igraet.any { it >= 0 } || z.ozhidaet.isNotEmpty()) "${Ritm.bpmStr(z.bpm)} BPM · такт ${z.takt}" +
+                (if (z.plan.isNotEmpty()) " · план «${z.plan}»" else "") + (if (z.ozhidaet.isNotEmpty()) " · ждёт: ${z.ozhidaet}" else "")
+                else "Листы кладёт Плюс (части трека — дорожками). Касание листа — играть с ближайшего такта или фразы; ПЕРЕХОД → — туда, остальные уходят."
+            if (z.ozhidaet.isNotEmpty()) txt.color = Vizor.ZOLOTO
+            c.drawText(obrezat(t, txt, shirStroki), p.x(40f), p.y(856f), txt)
+        }
         else if (p.sohranyayu && (p.stranica == DjPult.MIKS || p.stranica == DjPult.FX)) {
             txt.color = Vizor.ZOLOTO
             c.drawText("Нажми номер 1–6 — сохраню туда все ручки эффектов (общие и обеих дек). Передумал — «КУДА? ЖМИ 1–6» ещё раз.",
@@ -394,6 +402,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             e.id == "st_pusk" && p.st.igraet -> ZOLOTO_GLUBOKO
             e.id.startsWith("uz") && p.st.uzor == e.id.last() - '0' -> TELO_AKT
             e.id == "sobrat" && p.st.sobiraet -> TELO_AKT
+            e.id.length == 6 && e.id.startsWith("dz_l") && p.dz.igraet[e.id[4] - '0'] == e.id[5] - '0' -> TELO_AKT          // 2.8.32: лист играет
+            e.id.length == 5 && e.id.startsWith("dz_s") && p.dz.igraet[e.id[4] - '0'] >= 0 -> ZOLOTO_GLUBOKO
             else -> KNOPKA
         }
         val krug = e.id.startsWith("pusk") || e.id.startsWith("vpusk")
@@ -426,6 +436,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
                 if (e.id.startsWith("uz") && p.st.pustye[e.id.last() - '0'] && p.st.uzor != e.id.last() - '0') zag.color = SERYJ
                 if (e.id.length == 3 && e.id.startsWith("sh") && !p.sohranyayu && !p.shemyZanyaty[e.id.last() - '1']) zag.color = SERYJ   // пустая
                 if (e.id == "sh_vernut" && !p.shemaIzmeneno) zag.color = SERYJ                              // возвращать нечего
+                if (e.id.length == 6 && e.id.startsWith("dz_l") && p.dz.imena[e.id[4] - '0'][e.id[5] - '0'].isEmpty()) zag.color = SERYJ   // пустой лист
+                if (e.id.startsWith("dz_sc") && !p.dz.sceny.getOrElse(e.id.removePrefix("dz_sc").toIntOrNull() ?: 0) { false }) zag.color = SERYJ
                 val t = when {
                     e.id == "tik" -> if (vkl) "ЩЕЛЧОК ВКЛ" else "ЩЕЛЧОК ВЫКЛ"
                     e.id == "rezhim" -> if (p.obhod) "ЭФФЕКТЫ ВЫКЛ" else "ЭФФЕКТЫ ВКЛ"
@@ -452,6 +464,15 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
                     e.id == "sobrat" -> if (p.st.sobiraet) "СОБИРАЮ…" else e.nadpis
                     e.id.startsWith("mt") -> if (vkl) "ТИХО" else "ЗВУК"
                     e.id == "igra_avto" -> if (vkl) "АВТО ВКЛ" else "АВТО: УСТУПАТЬ ИГРЕ"
+                    e.id.length == 6 && e.id.startsWith("dz_l") -> {                                 // 2.8.32: имя листа и длина
+                        val st = e.id[4] - '0'; val li = e.id[5] - '0'; val im = p.dz.imena[st][li]
+                        if (im.isEmpty()) "${li + 1} · пусто" else obrezat("${li + 1} · $im · ${p.dz.taktov[st][li]} т.", zag, e.r.w - 16 * m)
+                    }
+                    e.id.startsWith("dz_sc") -> e.nadpis
+                    e.id.length == 5 && e.id.startsWith("dz_s") -> { val st = e.id[4] - '0'; val l = p.dz.igraet[st]; if (l >= 0) "S${st + 1} · ЛИСТ ${l + 1}" else "S${st + 1} · ТИХО" }
+                    e.id == "dz_kvant" -> when (p.dz.kvant) { 0 -> "КВАНТ: СРАЗУ"; 4 -> "КВАНТ: ФРАЗА 4"; 8 -> "КВАНТ: ФРАЗА 8"; else -> "КВАНТ: ТАКТ" }
+                    e.id == "dz_vid" -> "ВИД: ${Dirizher.VIDY_RU[Dirizher.VIDY[p.dz.vid]]}"
+                    e.id == "dz_taktov" -> "ЗА ${p.dz.taktovP} ${if (p.dz.taktovP == 1) "ТАКТ" else if (p.dz.taktovP < 5) "ТАКТА" else "ТАКТОВ"}"
                     e.tip == DjPult.Tip.PEREKL && vkl -> "УБРАНО"
                     else -> e.nadpis
                 }
@@ -462,12 +483,12 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
 
     // ---- деки ----
     private fun vkladka(c: Canvas, p: DjPult, e: DjPult.El, m: Float) {
-        val akt = when (e.id) { "tab_deki" -> DjPult.DEKI; "tab_fx" -> DjPult.FX; "tab_studiya" -> DjPult.STUDIYA; else -> DjPult.MIKS } == p.stranica
+        val akt = when (e.id) { "tab_deki" -> DjPult.DEKI; "tab_fx" -> DjPult.FX; "tab_studiya" -> DjPult.STUDIYA; "tab_dir" -> DjPult.DIRIZHER; else -> DjPult.MIKS } == p.stranica
         rect.set(e.r.x, e.r.y, e.r.x + e.r.w, e.r.y + e.r.h)
         zalivka.color = if (akt) KNOPKA else 0x00000000
         c.drawRoundRect(rect, 16 * m, 16 * m, zalivka)
         if (p.navedeno == e.id && !akt) { linia.strokeWidth = 2 * m; linia.color = Vizor.ZOLOTO; c.drawRoundRect(rect, 16 * m, 16 * m, linia) }
-        zag.textAlign = Paint.Align.CENTER; zag.textSize = 18 * m; zag.color = if (akt) Vizor.ZOLOTO else SERYJ
+        zag.textAlign = Paint.Align.CENTER; zag.textSize = 16 * m; zag.color = if (akt) Vizor.ZOLOTO else SERYJ
         c.drawText(e.nadpis, e.r.cx, e.r.cy + 7 * m, zag)
         if (akt) { zalivka.color = Vizor.ZOLOTO; rect.set(e.r.x + 24 * m, e.r.y + e.r.h - 6 * m, e.r.x + e.r.w - 24 * m, e.r.y + e.r.h - 2 * m); c.drawRoundRect(rect, 2 * m, 2 * m, zalivka) }
     }
@@ -570,6 +591,11 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         val podpis = if (e.id == "kross") e.nadpis
             else if (e.id == "skor") "СКОРОСТЬ ${MuzKatalog.skorostStr(p.skorIz(v).toDouble())}"
             else if (e.id == "st_grom") "${e.nadpis} ${((v + 1f) / 2f * 100f).roundToInt()} %"
+            else if (e.id.startsWith("dz_f")) when {                                               // 2.8.32: фильтр студии дирижёра
+                v < -0.02f -> "${e.nadpis}: СРЕЗ ВЕРХА ${(-v * 100).roundToInt()} %"
+                v > 0.02f -> "${e.nadpis}: СРЕЗ НИЗА ${(v * 100).roundToInt()} %"
+                else -> "${e.nadpis}: ВЫКЛ"
+            }
             else p.deki[if (e.id.endsWith("b")) 1 else 0].let { dk ->                      // 2.8.31: % — от диапазона деки (было — всегда 8)
                 val pr = v * dk.diapazon
                 "${e.nadpis} ${if (pr >= 0) "+" else "−"}${"%.1f".format(java.util.Locale.ROOT, kotlin.math.abs(pr)).replace('.', ',')} %" +
@@ -833,6 +859,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         /** Студия: бас и аккорд — фиолетовые (ноты лада), ударные — золото; карточки: строки+сетка, управление. */
         const val MELOD = 0xFF7A5CE0.toInt()
         const val MELOD_AKCENT = 0xFFB9A6FF.toInt()
+        /** 2.8.32 дирижёр: студии, правая колонка, сцены. */
+        val KARTOCHKI_DIR = listOf(floatArrayOf(16f, 124f, 1384f, 712f), floatArrayOf(1388f, 124f, 1584f, 596f), floatArrayOf(16f, 716f, 1384f, 812f))
         val KARTOCHKI_STUDIYA = listOf(floatArrayOf(16f, 196f, 1316f, 828f), floatArrayOf(1320f, 196f, 1584f, 828f))
         const val STROKA_2 = 0xFF171A21.toInt()
         val KARTOCHKI = listOf(floatArrayOf(24f, 204f, 456f, 816f), floatArrayOf(464f, 204f, 988f, 816f),

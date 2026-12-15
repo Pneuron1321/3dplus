@@ -93,6 +93,10 @@ import kotlin.concurrent.thread
  *   GET /ear/klip?proba=10   -> 2.8.20: проба клипа на 10 минут — уши дают сигнал «услышал бы», клип не сохраняют; proba=0 — кончить
  *   GET /dj[?filtr=-0.5&nizkie=&srednie=&vysokie=&eho=&eho_ms=&kill_n=1&tishe=1&sbros=1] -> DJ-пульт (2.8.21): ручки звука
  *                              музыки — {"dj":{…},"gromkost":{"shlem","efir"},"duck"}; окно «Плюс · DJ» — то же пальцами
+ *   GET /dirizher[?igraj=S1&list=2&kvant=takt|fraza|srazu, perehod=S2&taktov=4&vid=kross|filtr|obryv|eho|udarnye|sloy,
+ *                 scena=N, stop=S1|vse, bpm=, grom=S1&v=, filtr=S1&v=, doroga=S1&list=&n=&vykl=, ubrat=S1&list=, otmena=1]
+ *                              -> дирижёр S1–S3 (2.8.32): POST /dirizher/plan (JSON: сцены и шаги по тактам),
+ *                              POST /dirizher/zagruzit?studiya=S1&list=1&doroga=1&imya=&bpm=&novyj=1 (сырой 48 кГц стерео s16le)
  *   GET /studiya[?pusk=1&bpm=…] -> студия (2.8.22): сетка 8×16, узоры A–D, звуки — команды Studiya.upr, ответ — состояние
  *                              и проект; GET|POST /studiya/proekt (JSON проекта: слить; ?novyj=1 — с чистого), /studiya/zvuki —
  *                              все звуки, POST /studiya/pak?imya=ПАК (pack.json, страж лицензий), POST /studiya/pak/fayl?pak=&imya=
@@ -244,6 +248,8 @@ class FrameServer(
         /** 2.8.22 студия: put — /studiya, /studiya/proekt, /studiya/zvuki, /studiya/pak, /studiya/pak/fayl, /studiya/paki,
          *  /studiya/sobrat; telo — тело POST (JSON проекта или пака, WAV), null — GET. */
         fun studiya(put: String, q: Map<String, String>, telo: ByteArray?): String = "{\"oshibka\":\"студии нет\"}"
+        /** 2.8.32 дирижёр S1–S3: put — /dirizher, /dirizher/plan, /dirizher/zagruzit; telo — тело POST (план, сырой звук). */
+        fun dirizher(put: String, q: Map<String, String>, telo: ByteArray?): String = "{\"oshibka\":\"дирижёра нет\"}"
         /** 2.8.24: каталог треков от muzyka (POST — сохранить, null — отдать): список «как файлы» с метками плейлистов. */
         fun katalog(json: String?): String = "{}"
         /** 2.8.26: свои пэды (Fon.pad): n=1–7, zapis=1|0, sbros=1, deka=a|b — сэмпл, тело — звук 48 кГц моно 16 бит. */
@@ -530,10 +536,13 @@ class FrameServer(
                     "\"zhdyot\":${f.zapisZhdyot?.let { (im, _, n) -> json("${"ABCD"[n]} · $im") } ?: "null"}," +
                     "\"ne_vlezla\":${json(f.zapisNeVlezla)}}" } ?: t }.toByteArray(Charsets.UTF_8))
             }
-            "/studiya", "/studiya/proekt", "/studiya/zvuki", "/studiya/pak", "/studiya/pak/fayl", "/studiya/paki", "/studiya/sobrat" -> {
-                val f = fon()                             // 2.8.22: студия — сетка, звуки, паки, «собрать»
+            "/studiya", "/studiya/proekt", "/studiya/zvuki", "/studiya/pak", "/studiya/pak/fayl", "/studiya/paki", "/studiya/sobrat",
+            "/dirizher", "/dirizher/plan", "/dirizher/zagruzit" -> {
+                val f = fon()                             // 2.8.22: студия — сетка, звуки, паки, «собрать»; 2.8.32: дирижёр
+                val dir = path.startsWith("/dirizher")
+                val predel = if (dir) Dirizher.MAKS_SEK * 48000 * 4 + 1024 else 12_000_000   // дорожка дирижёра — до 3 мин сырого звука
                 if (f == null) reply(out, 503, "application/json", "{\"oshibka\":\"мост не запущен\"}".toByteArray())
-                else if (length > 12_000_000) reply(out, 413, "application/json", "{\"ok\":false,\"oshibka\":\"больше 12 МБ\"}".toByteArray())
+                else if (length > predel) reply(out, 413, "application/json", "{\"ok\":false,\"oshibka\":\"больше ${predel / 1_000_000} МБ\"}".toByteArray())
                 else {
                     val telo = if (length > 0) {
                         val chars = CharArray(length)
@@ -543,7 +552,7 @@ class FrameServer(
                         ByteArray(got) { chars[it].code.toByte() }                      // ISO-8859-1: символ = байт
                     } else null
                     c.soTimeout = 0                                                      // «собрать» — до минуты
-                    reply(out, 200, "application/json; charset=utf-8", f.studiya(path, query, telo).toByteArray(Charsets.UTF_8))
+                    reply(out, 200, "application/json; charset=utf-8", (if (dir) f.dirizher(path, query, telo) else f.studiya(path, query, telo)).toByteArray(Charsets.UTF_8))
                 }
             }
             "/dj/pad" -> {                                // 2.8.26: свои пэды — микрофон, сэмпл деки, файл со шлема

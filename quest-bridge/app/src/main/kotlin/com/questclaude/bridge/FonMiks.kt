@@ -52,6 +52,8 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
     val pady = Pady()
     /** 2.8.22: студия (сетка, синтез, паки) — тоже поверх музыки, через пульт. */
     val studiya = Studiya(StudiyaZvuki())
+    /** 2.8.32: дирижёр — три студии из клипов (S1–S3), точно по тактам; тоже через пульт. */
+    val dirizher = Dirizher()
     private val ul = FloatArray(BLOK)
     private val ur = FloatArray(BLOK)
     /** 2.8.28 «РЕЖИМ»: все эффекты (общие и обеих дек) — в обход, ручки на местах; громкости, гейн, темп — как были. */
@@ -141,13 +143,15 @@ class FonMiks(private val zapasKadrov: Int = ZAPAS_MS * Vstavka.RATE / 1000) {
         val dekiIgrayut = deki.igrayut()                                  // 2.8.21: деки — весь шаг
         val studiyaZvuchit = studiya.zvuchit()                            // 2.8.22: студия — тоже
         val padyZvuchat = pady.zvuchat()                                  // 2.8.24: пэды — тоже
-        if (dekiIgrayut || studiyaZvuchit || padyZvuchat) {
+        val dirizherZvuchit = dirizher.zvuchit()                          // 2.8.32: дирижёр S1–S3
+        if (dekiIgrayut || studiyaZvuchit || padyZvuchat || dirizherZvuchit) {
             for (j in got until n) { sl0[j] = 0f; sr0[j] = 0f }
             if (dekiIgrayut) {
                 java.util.Arrays.fill(ul, 0, n, 0f); java.util.Arrays.fill(ur, 0, n, 0f)
                 deki.smeshat(n, sl0, sr0, ul, ur)
             }
             if (studiyaZvuchit) studiya.dat(sl0, sr0, n, 32768f)
+            if (dirizherZvuchit) dirizher.dat(sl0, sr0, n)
             got = n
         }
         if (got > 0 && !dj.neytralno()) dj.obrabotat(sl0, sr0, got)     // 2.8.21: DJ-пульт — до громкостей
