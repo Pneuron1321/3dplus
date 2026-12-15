@@ -75,10 +75,26 @@ def chego_net():
 
 
 def tokin():
-    try:
-        return open(KLUCH).read().strip()
-    except OSError:
-        return ''
+    """Ключ Hugging Face: свой файл (! kluch hf), иначе — уже настроенный раньше (HF_TOKEN или вход huggingface-cli)."""
+    for f in (KLUCH,):
+        try:
+            t = open(f).read().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    t = os.environ.get('HF_TOKEN') or os.environ.get('HUGGING_FACE_HUB_TOKEN') or ''
+    if t:
+        return t
+    for f in (os.path.join(os.environ.get('HF_HOME', os.path.expanduser('~/.cache/huggingface')), 'token'),
+              os.path.expanduser('~/.huggingface/token')):
+        try:
+            t = open(f).read().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    return ''
 
 
 def ustanovka():
