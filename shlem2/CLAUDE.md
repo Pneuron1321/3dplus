@@ -919,6 +919,20 @@ CC BY-SA; NC/ND/«скачал где-то» — нет); какой путь л
   лицензию которого ты проверил на странице, — `zvukoteka skachat ССЫЛКА cc0` (CC BY — `… cc-by avtor ИМЯ`). Кусок
   свободного трека из /root/muzyka (не ND) — `zvukoteka vyrezat ТРЕК ОТ ДЛИТ` (петля, вступление, удар).
   Бас/аккорд с полки — нота записи: `zvukoteka nota ID 45`.
+- **ЛЮБОЙ ЗВУК ПО ПРОСЬБЕ В ЭФИРЕ** (15.12, Александр: «найди необычный звук — например, наклейка отлепляется от стекла»).
+  Четыре пути, пробуй по порядку, отвечай в ухо коротко:
+  1) НАЙТИ — `zvukoteka ishchi sticker peel glass` (слова — по-английски, переведи сам): сразу везде — свой склад паков
+     (мгновенно), Freesound (ключ есть — его аккаунт FiercyJoy) или Openverse, Wikimedia Commons, Internet Archive; до 10
+     вариантов с источником. `zvukoteka slushat N` — ему в ухо; «бери второй на пэд 4» — `zvukoteka beri 2 pad 4` (на полку и
+     сразу в пэд — он жмёт, звук в эфире). CC BY — с автором (cc-by в запросе). NC/ND — никогда: такой звук — уже и есть
+     «деталь», его лицензия запрещает; хочется такой же — п. 2 или razbor kopiya (удар).
+  2) СДЕЛАТЬ ПО ОПИСАНИЮ — `zvukogen "sticker slowly peeling off a glass window, close-up" sek 3 [variantov 2] [pad 4]`:
+     нейросеть Stable Audio Open Small в шлеме, звука нет нигде — будет. Только английский; условия — словами (slowly,
+     in a large empty hall, muffled, with echo). Ждать — до минуты: скажи «делаю». Не стоит — `zvukogen ustanovka`.
+  3) ЗАПИСАТЬ — `zvukoteka zapis 4 fx imya Наклейка`: его настоящий звук микрофоном шлема (фоли) — скажи «пишу через
+     секунду». Не вышло (микрофон занят) — пэд пульта: держать дольше секунды — запись.
+  4) СКЛАД — `zvukoteka sklad dobavit kenney` (сотни CC0), Sonniss GDC (`… sklad dobavit ССЫЛКА-ZIP royalty-free sonniss-2026`;
+     ссылку найди на sonniss.com/gameaudiogdc, лицензию прочитай; гигабайты — сначала спроси место). `zvukoteka sklad` — что есть.
 - **РАЗБОР ТРЕКОВ** (14.12, `razbor`; слух — librosa, стемы — Demucs): твой музыкальный слух. «Что за трек / какой темп,
   тональность» — `razbor ТРЕК` (BPM, тональность и Camelot, громкость LUFS, части, дроп; паспорт — /root/muzyka/.razbor).
   «Что сведётся с этим» — `razbor pohozhie ТРЕК` (тональность рядом по Camelot, темп ±8 %, сколько темпа дать деке); паспорта

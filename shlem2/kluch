@@ -20,6 +20,8 @@
 #                      голос Плюса — клон голоса Александра; ID голоса — golos moy ID, не секрет)
 #   ! kluch freesound    — ключ API Freesound (freesound.org/apiv2/apply → «Client secret/Api key») → /root/.freesound-key
 #   ! kluch freesound-id — «Client id» того же ключа → /root/.freesound-id (Звукотека студии, 2.8.22: поиск и вход)
+#   ! kluch hf       — ключ чтения Hugging Face (huggingface.co/settings/tokens → New token → Read) → /root/.hf-token
+#                      (15.12: zvukogen — звук по описанию, модель Stable Audio Open Small)
 # Ключ — секрет: не печатать, не читать вслух, не заливать, не в кадр.
 T=${KLUCH_TERMUX:-/data/data/com.termux/files/usr/bin}
 D=${KLUCH_DIR:-/root}                 # куда класть ключи Kick и YouTube (проверка — во временную папку)
@@ -115,6 +117,26 @@ if [ "$1" = youtube ]; then
   printf '%s\n' "$k" > "$D/.youtube-key"
   timeout 10 $T/termux-clipboard-set ' ' 2> /dev/null
   echo "Ключ YouTube сохранён (${#k} знаков). Буфер очищен. Эфир на YouTube: efir na twitch,youtube."
+  exit 0
+fi
+if [ "$1" = hf ]; then
+  case "$k" in hf_?*) ;; *) echo "В буфере не ключ Hugging Face: он начинается с hf_."; exit 1 ;; esac
+  printf '%s\n' "$k" > "$D/.hf-token"
+  timeout 10 $T/termux-clipboard-set ' ' 2> /dev/null
+  h=$(mktemp)
+  printf 'Authorization: Bearer %s\n' "$k" > "$h"
+  c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H @"$h" https://huggingface.co/api/whoami-v2)
+  m=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H @"$h" -I \
+      https://huggingface.co/stabilityai/stable-audio-open-small/resolve/main/model_config.json)
+  rm -f "$h"
+  case "$c" in
+    200) case "$m" in
+           200|302|307) echo "Ключ Hugging Face сохранён и работает (${#k} знаков), модель звуков открыта. Буфер очищен. Дальше: zvukogen ustanovka." ;;
+           *) echo "Ключ Hugging Face сохранён и работает, но модель закрыта (код $m): открой huggingface.co/stabilityai/stable-audio-open-small → «Agree and access repository» тем же аккаунтом." ;;
+         esac ;;
+    401) echo "Ключ сохранён, но Hugging Face его не принял (401). Скопируй ключ заново." ;;
+    *) echo "Ключ Hugging Face сохранён; сайт не ответил (код $c) — проверь интернет." ;;
+  esac
   exit 0
 fi
 if [ "$1" = freesound ] || [ "$1" = freesound-id ]; then
