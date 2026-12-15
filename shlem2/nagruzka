@@ -154,7 +154,8 @@ if not p:
 for x in p:
     print('Уступает %d мин: %s%s — было ~%d%% ядра; %s.' % ((time.time() - x['t']) / 60, x['imya'],
           ' (%s)' % x['sostav'] if x.get('sostav') else '', x['sr'],
-          'эфиру было тесно — на одном ядре %s' % d.get('yadro') if x.get('yadro') else 'низший приоритет, скорость обычная'))
+          'эфиру было тесно — на одном ядре %s' % d.get('yadro') if x.get('yadro') else
+          'на двух слабых ядрах %s' % ', '.join(str(c) for c in d.get('dva') or [])))
 PY
   exit 0
 fi
@@ -221,10 +222,10 @@ def kamera():
 
 # ---------- предохранитель (17.10, Александр: «нужно сделать предохранитель… чтобы он кусками это делал») ----------
 # В эфире помощник Плюса качал треки и искал файлы по всей системе — Termux съел 4,5 ядра, игра проседала. Тяжёлую
-# работу не убиваем и не запрещаем: пока идёт эфир, дерево помощника, которое долго ест больше POROG % ядра, получает
-# низший приоритет (SCHED_IDLE, nice 19) — скорость обычная, просто не в ущерб (Александр 18.10: «по умолчанию
-# нормальная скорость, просто не критична для процессора»); если бридж говорит «тесно», а оно всё ещё тяжёлое —
-# на одно самое слабое ядро, и Александру один раз в ухо. Остановка сигналами (0,5 с работает / 1,5 с стоит) под proot не
+# работу не убиваем и не запрещаем: пока идёт эфир, дерево помощника, которое долго ест больше POROG % ядра, садится на
+# ДВА самых слабых ядра (16.12, вариант А: раньше — низший приоритет SCHED_IDLE/nice 19, но под proot без root его не
+# вернуть — прижатые помощники оставались тихими до перезапуска Плюса; ядра возвращаются всегда); если бридж говорит
+# «тесно», а оно всё ещё тяжёлое — на одно самое слабое ядро, и Александру один раз в ухо. Остановка сигналами (0,5 с работает / 1,5 с стоит) под proot не
 # держится: proot отпускает остановленный процесс (проверено 17.10 и изнутри, и снаружи), а привязка к ядру — да
 # (3 загруженных процесса: 296 % → 98 %).
 # Кандидаты — потомки Claude Плюса (окно tmux «plus»: его инструменты, помощники, поиск) и осиротевшие (родитель — 1);
@@ -318,15 +319,20 @@ def verh_pomoshchnika(pid, kor):
     return None
 
 
-def yadro_slaboe():
-    """Самое слабое из доступных ядер (меньше всех частота), иначе первое доступное."""
+def yadra_slabye(k):
+    """[k] самых слабых из доступных ядер (меньше всех частота; равные — по номеру)."""
     dostupno = sorted(os.sched_getaffinity(0))
     def chastota(c):
         try:
             return int(open('/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq' % c).read())
         except (OSError, ValueError):
             return 1 << 40
-    return min(dostupno, key=lambda c: (chastota(c), c))
+    return set(sorted(dostupno, key=lambda c: (chastota(c), c))[:k])
+
+
+def yadro_slaboe():
+    """Самое слабое из доступных ядер."""
+    return min(yadra_slabye(1))
 
 
 def potoki(pid):
@@ -351,17 +357,14 @@ def poderevo(verh, kor=()):
     return res
 
 
-def prizhat(pid, yadro=None):
-    """Низший приоритет (SCHED_IDLE, nice 19) — скорость обычная, но любое своё дело и игра впереди; yadro — ещё и
-    на одно ядро (когда эфиру тесно)."""
+def prizhat(pid, yadra):
+    """На [yadra] (два слабых; эфиру тесно — одно). Только привязка к ядрам: её снимает и не root (приоритет под proot
+    назад не вернуть — 16.12, вариант А)."""
     for t in potoki(pid):
-        for f in ((lambda: os.sched_setaffinity(t, {yadro})) if yadro is not None else (lambda: None),
-                  lambda: os.sched_setscheduler(t, os.SCHED_IDLE, os.sched_param(0)),
-                  lambda: os.setpriority(os.PRIO_PROCESS, t, 19)):
-            try:
-                f()
-            except (OSError, AttributeError):
-                pass
+        try:
+            os.sched_setaffinity(t, yadra)
+        except OSError:
+            pass
 
 
 def otpustit_pid(pid):
@@ -394,11 +397,12 @@ class Povodok:
         self.otpushcheno = False  # Александр сказал «в полную» — до конца эфира не трогаем
         self.tesno = 0            # шагов подряд, когда бридж говорит «тесно»
         self.yadro = yadro_slaboe()
+        self.dva = yadra_slabye(2)
         self.zapisat()
 
     def zapisat(self):
         try:
-            json.dump({'yadro': self.yadro, 'otpushcheno': self.otpushcheno,
+            json.dump({'yadro': self.yadro, 'dva': sorted(self.dva), 'otpushcheno': self.otpushcheno,
                        'prizhaty': [dict(v, pid=k) for k, v in self.prizhaty.items()]},
                       open(POVODOK + '.tmp', 'w'), ensure_ascii=False)
             os.replace(POVODOK + '.tmp', POVODOK)
@@ -446,7 +450,7 @@ class Povodok:
         if self.otpushcheno:
             self.zapisat()
             return
-        for v, okno in self.okna.items():             # долго тяжёлое — низший приоритет, скорость обычная
+        for v, okno in self.okna.items():             # долго тяжёлое — на два слабых ядра
             if v in self.prizhaty or len(okno) < OKNO or sum(okno) / len(okno) < POROG:
                 continue
             deti = {}
@@ -466,7 +470,7 @@ class Povodok:
                       'работает в полную» — отпущу.' % (x['imya'] + (' (%s)' % x['sostav'] if x['sostav'] else ''),
                                                        sum(okno) / len(okno)))
             for p in poderevo(v, kor):                # и новые дети (следующий curl) — так же
-                prizhat(p, self.yadro if x['yadro'] else None)
+                prizhat(p, {self.yadro} if x['yadro'] else self.dva)
         self.zapisat()
 
 

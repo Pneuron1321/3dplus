@@ -634,11 +634,23 @@ def vyrezat(a):
 def polozhit(a):
     """Свой звук (синтез, свой микрофон, razbor kopiya) — на полку, лицензия «своё»."""
     if not a or not os.path.isfile(a[0]):
-        return 1, 'zvukoteka polozhit ФАЙЛ [ВИД] [imya ИМЯ] — файла нет.'
+        return 1, 'zvukoteka polozhit ФАЙЛ [ВИД] [imya ИМЯ] [lic mit] [avtor КТО] — файла нет.'
+    if '/ucheba/' in os.path.abspath(a[0]) + '/':                       # 16.12: учёба (чужие ноты) — только в ухо
+        return 1, 'Это из учёбы (/root/plus-svoe/ucheba): чужие ноты на полку, в треки и в эфир не идут — только учиться.'
+    lic = 'своё'
+    if 'lic' in a and a.index('lic') + 1 < len(a):
+        i = a.index('lic')
+        lic = licenziya(a[i + 1]) or ''
+        a = a[:i] + a[i + 2:]
+        if lic in ('', 'кирпичик'):
+            return 1, 'Лицензия — своё, mit, cc0, cc-by (с автором), royalty-free.'
     d = razbor_dop(a[1:])
+    if lic in ('CC-BY', 'CC-BY-SA') and not d['avtor']:
+        return 1, 'CC BY — нужен автор: … avtor ИМЯ.'
     imya = d['imya'] or os.path.splitext(os.path.basename(a[0]))[0]
     v = {'id': 'svoe-%08x' % (abs(hash((os.path.abspath(a[0]), os.path.getsize(a[0])))) % 0xFFFFFFFF), 'imya': imya[:40],
-         'avtor': 'Плюс', 'licenziya': 'своё', 'ssylka': 'своё: %s' % os.path.basename(a[0]), 'vid': d['vid'] or ugadat_vid(imya),
+         'avtor': d['avtor'] or 'Плюс', 'licenziya': lic, 'ssylka': '%s: %s' % ('своё' if lic == 'своё' else lic, os.path.basename(a[0])),
+         'vid': d['vid'] or ugadat_vid(imya),
          'istochnik': 'svoe', 'kachestvo': 'своё', 'teg': []}
     try:
         otv = na_polku(v, a[0], 0.0, d['dlit'])

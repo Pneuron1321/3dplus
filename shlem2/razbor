@@ -14,6 +14,11 @@
                              и где (с референсом — разница с ним в громких частях; без — правила: бас в моно, саб/бас…)
   razbor kopiya ТРЕК ОТ ДЛИТ [ВИД] — свой такой же звук: разбор удара (высота и её спад, спад громкости, шум, перегруз) →
                              синтез с нуля, 48 кГц 24 бит, ни одного отсчёта оригинала; похожесть в %; на полку — «своё»
+  razbor noty ТРЕК [golos|bas|ostalnoe] [ot СЕК] [dlit СЕК] — УЧЁБА (16.12, Александр: «учиться на мастерстве человечества,
+                             чтобы не попадало в эфир»): ноты трека или его стема (basic-pitch, Spotify, Apache-2.0) →
+                             MIDI и разбор (диапазон, аккорды по тактам, ритм) — в /root/plus-svoe/ucheba/ТРЕК/. Переиграть
+                             своими звуками — palitra midi …/noty.mid (только тебе в ухо). Чужие ноты — НЕ в треки, НЕ на
+                             полки, НЕ в эфир: zvukoteka и dirizher учёбу не берут
   razbor stemy ТРЕК [golos] — разложить: голос / барабаны / бас / остальное (Demucs htdemucs; golos — голос и минус);
                              мп3 — в «Музыка/Plus-treki» как «plus-stem-ТРЕК - barabany.mp3» (деки их видят); ND — нельзя
   razbor ustanovka         — что стоит, чего нет, и строки установки
@@ -33,6 +38,11 @@ IZ = os.environ.get('RAZBOR_IZ', '/root/muzyka')
 V = os.environ.get('RAZBOR_V', '/sdcard/Music/Plus-treki')
 KESH = os.environ.get('RAZBOR_KESH', os.path.join(IZ, '.razbor'))
 KOPII = os.environ.get('RAZBOR_KOPII', '/root/plus-svoe/zvuki/kopii')
+UCHEBA = os.environ.get('RAZBOR_UCHEBA', '/root/plus-svoe/ucheba')
+# ноты (учёба): basic-pitch без TensorFlow (под Python 3.12 его нет) — модель ONNX из самого пакета, onnxruntime для Arm есть
+USTANOVKA_NOTY = ['! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python --no-deps basic-pitch==0.4.0',
+                  '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python onnxruntime pretty-midi "resampy<0.4.3" '
+                  'mir-eval scikit-learn "setuptools<81"']
 STEM = 'plus-stem-'                    # стемы — прямо в Plus-treki (деки видят только её), deki sinhron их не убирает
 VENV = os.environ.get('RAZBOR_VENV', '/opt/razbor')
 ZVUKOTEKA = os.environ.get('RAZBOR_ZVUKOTEKA', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zvukoteka'))
@@ -916,6 +926,78 @@ def sravnit_koridor(moy, imya):
     return '\n'.join(s)
 
 
+# ---------- 16.12: «noty» — учёба на чужих треках (только в ухо) ----------
+
+def est_noty():
+    import importlib.util
+    return all(importlib.util.find_spec(m) for m in ('basic_pitch', 'onnxruntime', 'pretty_midi'))
+
+
+def noty(put, stem=None, ot=0.0, dlit=None):
+    """Ноты трека (или его стема) → UCHEBA/ИМЯ/: noty.mid, noty.json, razbor.txt. Ответ — коротко для Плюса."""
+    import numpy as np
+    imya = os.path.splitext(os.path.basename(put))[0]
+    istochnik = put
+    if stem:
+        kand = [os.path.join(V, '%s%s - %s.mp3' % (STEM, imya, stem))]
+        istochnik = next((k for k in kand if os.path.exists(k)), None)
+        if not istochnik:
+            return 1, 'Стема «%s» нет — сначала razbor stemy «%s».' % (stem, imya)
+    p = pasport(put)
+    bpm = float(p.get('bpm') or 120)
+    kuda = os.path.join(UCHEBA, re.sub(r'[^a-zA-Z0-9а-яА-ЯёЁ]+', '-', imya).strip('-')[:40] + ('-' + stem if stem else ''))
+    os.makedirs(kuda, exist_ok=True)
+    with tempfile.TemporaryDirectory() as d:
+        wav = os.path.join(d, 'kusok.wav')
+        cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '%.2f' % ot, '-i', istochnik] + \
+              (['-t', '%.2f' % dlit] if dlit else []) + ['-ac', '1', '-ar', '22050', wav]
+        if subprocess.run(cmd, capture_output=True).returncode:
+            return 1, 'ffmpeg не прочитал.'
+        from basic_pitch.inference import predict
+        _, midi, notes = predict(wav)
+    midi.write(os.path.join(kuda, 'noty.mid'))
+    ns = sorted((float(n[0]) + ot, float(n[1]) + ot, int(n[2]), float(n[3])) for n in notes)
+    json.dump({'trek': imya, 'stem': stem, 'bpm': bpm, 'ot': ot, 'noty': [[round(a, 3), round(b, 3), m, round(v, 2)] for a, b, m, v in ns],
+               'tolko_ucheba': True}, open(os.path.join(kuda, 'noty.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    if not ns:
+        return 0, 'Нот не нашёл (барабаны или шум?). Попробуй стем: razbor noty «%s» bas|golos|ostalnoe.' % imya
+    takt = 240.0 / bpm
+    t0 = float(p.get('pervaya_dolya') or 0.0)
+    NM = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+    akk, plotn = [], []
+    nt = int((ns[-1][1] - t0) // takt) + 1
+    for i in range(max(0, int((ns[0][0] - t0) // takt)), nt):
+        a, b = t0 + i * takt, t0 + (i + 1) * takt
+        v = [x for x in ns if x[0] < b and x[1] > a]
+        plotn.append(len([x for x in v if a <= x[0] < b]))
+        h = np.zeros(12)
+        for x in v:
+            h[x[2] % 12] += min(b, x[1]) - max(a, x[0])
+        if h.sum() == 0:
+            akk.append('—'); continue
+        luch, im = -1, '—'
+        for r in range(12):
+            for q, iv in (('', (0, 4, 7)), ('m', (0, 3, 7))):
+                sc = sum(h[(r + k) % 12] for k in iv)
+                if sc > luch:
+                    luch, im = sc, NM[r] + q
+        akk.append(im)
+    dl = [x[1] - x[0] for x in ns]
+    nizh, verh = min(x[2] for x in ns), max(x[2] for x in ns)
+    def nazv(m):
+        return '%s%d' % (NM[m % 12], m // 12 - 1)
+    tekst = ['«%s»%s — %d нот, %.0f BPM. Диапазон %s–%s. Нот на такт: в среднем %.1f (макс %d). Длины: медиана %.2f с '
+             '(≈ %.2f доли).' % (imya, (' (стем %s)' % stem) if stem else '', len(ns), bpm, nazv(nizh), nazv(verh),
+                                 sum(plotn) / max(1, len(plotn)), max(plotn or [0]), float(np.median(dl)),
+                                 float(np.median(dl)) / (60.0 / bpm)),
+             'Аккорды по тактам: ' + ' | '.join(' '.join(akk[i:i + 4]) for i in range(0, min(len(akk), 32), 4)) +
+             (' …' if len(akk) > 32 else ''),
+             'Файлы (учёба): %s/noty.mid, noty.json. Переиграть своими звуками и послушать — palitra midi %s/noty.mid; '
+             'только в ухо: в треки, на полки и в эфир чужие ноты не идут.' % (kuda, kuda)]
+    open(os.path.join(kuda, 'razbor.txt'), 'w', encoding='utf-8').write('\n'.join(tekst) + '\n')
+    return 0, '\n'.join(tekst)
+
+
 def glavnaya(a):
     if not a or a[0] in ('-h', '--help', 'pomosh'):
         return 0, __doc__.strip()
@@ -935,7 +1017,10 @@ def glavnaya(a):
         t = subprocess.run([py, '-c', 'import torch; print(torch.__version__)'], capture_output=True, text=True)
         if t.returncode == 0 and '+cu' in t.stdout:
             d += '; torch %s — сборка для видеокарты (лишние гигабайты, в шлеме NVIDIA нет)' % t.stdout.strip()
-        return 0, '%s; %s.\nСтроки установки (каждую — отдельно):\n%s' % (l, d, '\n'.join(USTANOVKA))
+        nt = 'ноты (учёба) — есть' if subprocess.run([py, '-c', 'import basic_pitch, onnxruntime, pretty_midi'],
+                                                    capture_output=True).returncode == 0 else 'ноты (учёба) — нет'
+        return 0, '%s; %s; %s.\nСтроки установки (каждую — отдельно):\n%s\nНоты (учёба):\n%s' % (
+            l, d, nt, '\n'.join(USTANOVKA), '\n'.join(USTANOVKA_NOTY))
     if cmd == 'vyrezat':
         if len(a) < 4:
             return 1, 'razbor vyrezat ТРЕК ОТ ДЛИТ [ВИД] — например: razbor vyrezat "Vice City" 83.46 0.5 bochka'
@@ -989,6 +1074,33 @@ def glavnaya(a):
             pass
         try:
             return 0, sravnit_tekst(*puti)
+        except Exception as e:                                             # noqa: BLE001
+            return 1, 'Не вышло: %s' % e
+    if cmd == 'noty':
+        if len(a) < 2:
+            return 1, 'razbor noty ТРЕК [golos|bas|ostalnoe] [ot СЕК] [dlit СЕК]'
+        if nuzhen_librosa():
+            return 1, nuzhen_librosa()
+        if not est_noty():
+            return 1, 'Нет нот (basic-pitch). Строки (каждую — отдельно):\n' + '\n'.join(USTANOVKA_NOTY)
+        put, osh = najti(a[1])
+        if not put:
+            return 1, osh
+        ost = a[2:]
+        stem = next((w for w in ost if w in ('golos', 'bas', 'ostalnoe', 'barabany')), None)
+        def chislo(k):
+            if k in ost and ost.index(k) + 1 < len(ost):
+                try:
+                    return float(ost[ost.index(k) + 1].replace(',', '.'))
+                except ValueError:
+                    return None
+            return None
+        try:
+            os.nice(10)
+        except OSError:
+            pass
+        try:
+            return noty(put, stem, chislo('ot') or 0.0, chislo('dlit'))
         except Exception as e:                                             # noqa: BLE001
             return 1, 'Не вышло: %s' % e
     if cmd == 'kopiya':

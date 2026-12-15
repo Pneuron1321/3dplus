@@ -68,7 +68,9 @@ def studiya(s):
 
 
 def najti(imya):
-    """Файл по пути или части имени: (путь, None) или (None, почему)."""
+    """Файл по пути или части имени: (путь, None) или (None, почему). Учёба (чужие ноты, 16.12) — в эфир не идёт."""
+    if '/ucheba/' in os.path.abspath(imya) + '/':
+        return None, 'это учёба (/root/plus-svoe/ucheba) — чужие ноты в эфир не идут, только тебе в ухо'
     if os.path.isfile(imya):
         return imya, None
     k = imya.lower()
@@ -78,7 +80,8 @@ def najti(imya):
             if kor[len(p):].count(os.sep) >= 4:
                 papki[:] = []
             papki[:] = [x for x in papki if not x.startswith('.')]
-            naideno += [os.path.join(kor, f) for f in fajly if f.lower().endswith(AUDIO) and k in f.lower()]
+            naideno += [os.path.join(kor, f) for f in fajly if f.lower().endswith(AUDIO) and k in f.lower()
+                        and '/ucheba/' not in kor + '/']
     if not naideno:
         return None, 'нет файла «%s» (путь или часть имени в %s)' % (imya, ', '.join(PAPKI))
     tochno = [f for f in naideno if os.path.splitext(os.path.basename(f))[0].lower() == k]

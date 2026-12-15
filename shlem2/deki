@@ -13,7 +13,9 @@ ND (без переделок, avtory.json) на деки не кладутся:
 Дека — a или b (а/б/в — тоже). Окно пульта открывать не нужно: оно, когда откроешь, покажет то же.
 
   deki                      — сколько треков в /root/muzyka и на деках + что стоит на деках
-  deki sinhron              — залить (после новых треков — снова)
+  deki sinhron              — залить (после новых треков — снова). 16.12: Android сразу видит новые файлы (скан), а самый
+                              новый трек встаёт на СВОБОДНУЮ деку C или D (пустую; или не играющую, не грузящуюся и не
+                              поставленную последние 10 минут) — не играя; A и B не трогает. --bez-deki — не ставить
   deki spisok [СЛОВА]       — треки дек (с моста)
   deki zapisi               — свежие записи (пульт, студия), новые первыми
   deki postav a|b|c|d ТРЕК      — поставить трек на деку (не играя)
@@ -51,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -62,6 +65,9 @@ V = os.environ.get('DEKI_V', '/sdcard/Music/Plus-treki')
 EXT = ('.mp3', '.ogg', '.wav', '.m4a', '.flac', '.opus')
 SVOI = ('plus-studiya-', 'plus-stem-')   # собрала студия моста / разложил razbor stemy — не из /root/muzyka, не убирать
 SPISOK = '.deki-sinhron.json'   # что положил сам sinhron: убирает только их (своё Плюса в папке не трогает, 15.12)
+SCAN = os.environ.get('DEKI_SCAN', '/data/data/com.termux/files/usr/bin/termux-media-scan')   # Android — увидеть сразу
+POSTAVLENO = os.environ.get('DEKI_POSTAVLENO', os.path.join(IZ, '.deki-postavleno.json'))       # какую деку когда ставил deki
+NEDAVNO_S = 600
 MIKS = 'plus-miks-'             # записи пульта: деки и так видят их папки — сюда не копируем
 MOST = os.environ.get('DEKI_MOST', 'http://localhost:8766')
 # мост 2.8.28: записи пульта — «Загрузки/Plus-miksy» (их видят «Файлы» Quest); до 2.8.28 — «Музыка/Plus»
@@ -93,6 +99,52 @@ def mb(n):
     return '%.0f МБ' % (n / 1048576) if n >= 1048576 else '%d КБ' % max(1, n // 1024)
 
 
+def skan(puti):
+    """Android (MediaStore) — пересканировать сразу (иначе мост видит новый файл через 10–30 с)."""
+    if not puti or not os.path.exists(SCAN):
+        return
+    try:
+        subprocess.run(['timeout', '20', SCAN] + puti, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=25)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def otmetit_postavleno(k):
+    try:
+        d = json.load(open(POSTAVLENO, encoding='utf-8'))
+    except (OSError, ValueError):
+        d = {}
+    d[k] = time.time()
+    try:
+        json.dump(d, open(POSTAVLENO, 'w', encoding='utf-8'))
+    except OSError:
+        pass
+
+
+def svobodnaya_deka():
+    """C или D, на которой ничего важного: пустая — лучше всего; иначе не играет, не грузится и deki её не ставил
+    последние 10 минут. None — свободной нет (или мост без C и D)."""
+    r = most()
+    dk = r.get('deki') or {}
+    try:
+        nedavno = json.load(open(POSTAVLENO, encoding='utf-8'))
+    except (OSError, ValueError):
+        nedavno = {}
+    if 'c' not in dk and 'd' not in dk:
+        return ''                                                         # мост без C и D (до 2.8.29) — молчим
+    pustye, svobodnye = [], []
+    for k in ('c', 'd'):
+        d = dk.get(k)
+        if d is None:
+            continue
+        if not d.get('trek'):
+            pustye.append(k)
+        elif not d.get('igraet') and (d.get('gotov') or d.get('vygruzhen')) and time.time() - nedavno.get(k, 0) > NEDAVNO_S:
+            svobodnye.append(k)
+    return (pustye + svobodnye or [None])[0]
+
+
 def sinhron():
     iz = treki(IZ)
     if not iz:
@@ -109,6 +161,7 @@ def sinhron():
         return 1, 'Нет доступа к %s (%s): в Termux один раз `termux-setup-storage` и «Разрешить».' % (V, e.strerror or e)
     v = treki(V)
     nov = obn = ubr = 0
+    novye = []
     for f, st in iz.items():
         b = v.get(f)
         if b is not None and b.st_size == st.st_size and int(b.st_mtime) == int(st.st_mtime):
@@ -117,6 +170,7 @@ def sinhron():
         shutil.copyfile(os.path.join(IZ, f), tmp)
         os.utime(tmp, (st.st_atime, st.st_mtime))
         os.replace(tmp, os.path.join(V, f))
+        novye.append((st.st_mtime, f))
         if b is None:
             nov += 1
         else:
@@ -138,10 +192,30 @@ def sinhron():
         os.replace(tmp, os.path.join(IZ, SPISOK))
     except OSError:
         pass
+    skan([os.path.join(V, f) for _, f in novye])
+    SINHRON_NOVYE[:] = [f for _, f in sorted(novye, reverse=True)]
     vsego = sum(st.st_size for st in iz.values())
     return 0, 'Деки: новых %d, обновлено %d, убрано %d; всего %d треков (%s) в «Музыка/Plus-treki». В пульте — «ДЕКИ» → ' \
               '«ТРЕК» (первый раз мост попросит «Музыку» — «Разрешить»).%s' % (nov, obn, ubr, len(iz), mb(vsego),
               (' ND (без переделок) не на деках: %d — их только в фон.' % nd_n) if nd_n else '')
+
+
+SINHRON_NOVYE = []
+
+
+def sinhron_i_na_deku(na_deku=True):
+    """sinhron + самый новый трек — на свободную C или D (не играя)."""
+    kod, t = sinhron()
+    if kod or not na_deku or not SINHRON_NOVYE:
+        return kod, t
+    k = svobodnaya_deka()
+    if k == '':
+        return kod, t
+    if k is None:
+        return kod, t + ' Свободной деки C или D нет — новый трек не ставлю (deki postav c|d ТРЕК).'
+    imya = os.path.splitext(SINHRON_NOVYE[0])[0]
+    k2, t2 = postavit(k, imya, False)
+    return kod, t + (' Новый «%s» — на деке %s, стоит.' % (imya, k.upper()) if k2 == 0 else ' На деку %s не встал: %s' % (k.upper(), t2))
 
 
 def status():
@@ -293,6 +367,7 @@ def postavit(k, slova, igraj):
         elif r.get('est') is not None:
             t += '. Есть: ' + (', '.join(r['est'][:8]) or 'ничего — deki sinhron')
         return 1, t + '.'
+    otmetit_postavleno(k)
     bylo = (' (вместо «%s», она играла)' % r['bylo']) if r.get('bylo') else ''
     return 0, 'На деке %s — «%s»%s%s. %s' % (k.upper(), r.get('postavil'), bylo, ', играет' if igraj else ', стоит (deki igraj %s)' % k,
                                             '' if r.get('okno') else 'Окно пульта закрыто — звук всё равно идёт.')
@@ -476,7 +551,7 @@ def glavnaya(a):
         r = most()
         return k, t + ((' Сейчас: ' + opis(r)) if r.get('ok') else '')
     if a[0] in ('sinhron', 'zalit'):
-        return sinhron()
+        return sinhron_i_na_deku('--bez-deki' not in a)
     if a[0] in ('spisok', 'treki', 'zapisi', 'svezhie', 'status', 'stop', 'kross', 'postav', 'postavit', 'zagruzit', 'igraj',
                 'igrat', 'pusk', 'play', 'pauza', 'cue', 'mesto', 'poz', 'temp', 'skorost', 'speed', 'kanal', 'gromkost', 'uho', 'storona', 'perehod', 'svesti',
                 'sync', 'dolya', 'krug', 'povtor', 'petlya', 'roll', 'metka', 'tormoz', 'gain', 'niz', 'seredina', 'verh', 'filtr',
