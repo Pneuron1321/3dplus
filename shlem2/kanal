@@ -924,6 +924,36 @@ def groq(zadanie, tekst, tokenov=300):
     return None
 
 
+# 05.12: рекламный спам (тот же список, что у ушей: встроенный + /root/.chat-spam.txt) — не переводить и не отвечать.
+SPAM_VSTR = re.compile(r'(?iu)\b(?:add|follow|dm|message|text)\s+me\s+(?:on|in|at|via)\s+(?:discord|insta\w*|ig|snap\w*|telegram|tg|'
+                       r'whats\s?app|tiktok)\b|\b(?:dm|message)\s+me\b|\bcheck\s+(?:out\s+)?my\s+(?:bio|profile|channel|stream|page)\b|'
+                       r'\bfollow\s*(?:4|for)\s*follow\b|\bf4f\b|\bsub\s*(?:4|for)\s*sub\b|\b(?:streamboo|dogehype|bigfollows|'
+                       r'viewerboost|twitchboost|streamcord|viewerlabs)\b|\b(?:cheap|buy)\s+(?:viewers|followers|views|subs)\b')
+SPAM_SVOI = {'mt': None, 're': None}
+
+
+def spam_li(t):
+    if SPAM_VSTR.search(t or ''):
+        return True
+    try:
+        mt = os.path.getmtime('/root/.chat-spam.txt')
+    except OSError:
+        return False
+    if SPAM_SVOI['mt'] != mt:
+        SPAM_SVOI['mt'] = mt
+        sh = []
+        for l in open('/root/.chat-spam.txt', encoding='utf-8', errors='replace'):
+            l = l.strip()
+            if l and not l.startswith('#'):
+                try:
+                    re.compile(l)
+                    sh.append('(?:%s)' % l)
+                except re.error:
+                    sh.append(re.escape(l))
+        SPAM_SVOI['re'] = re.compile('|'.join(sh), re.I | re.U) if sh else None
+    return bool(SPAM_SVOI['re'] and SPAM_SVOI['re'].search(t or ''))
+
+
 PLOSHCHADKA = {'tw': 'Twitch', 'kick': 'Kick', 'yt': 'YouTube'}
 
 
@@ -941,6 +971,9 @@ class Perevodchik:
             return soob
         srazu = []
         for m in soob:
+            if spam_li(m.get('tekst')):
+                log('спам — без перевода и агента:', m.get('kto'))
+                continue
             o = groq(ZADANIE_YAZYK, m['tekst']) or {}
             yaz = str(o.get('yazyk') or 'ru').lower()[:5]
             if yaz == 'ru' or not o.get('perevod'):

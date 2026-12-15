@@ -96,6 +96,8 @@ while :; do
   setsid nohup /usr/local/bin/vedushchiy demon >> /tmp/vedushchiy.log 2>&1 < /dev/null &
   setsid nohup /usr/local/bin/donaty demon >> /tmp/donaty.log 2>&1 < /dev/null &
   setsid nohup /usr/local/bin/zriteli demon >> /tmp/zriteli.log 2>&1 < /dev/null &
+  pgrep -f "[y]t-podpischiki[.]py" >/dev/null || setsid nohup nice -n 10 python3 /root/plus-svoe/yt-podpischiki.py >> /tmp/yt-pod.log 2>&1 < /dev/null &
+  pgrep -f "[k]adry-zhurnal[.]py" >/dev/null || setsid nohup nice -n 10 python3 -I /root/plus-svoe/kadry-zhurnal.py >> /tmp/kadry-zhurnal.log 2>&1 < /dev/null &
   # канал (04.11): Twitch и Kick по API — табло, фолловеры, награды, объявления, Плюс в чате, «3xxx»
   [ -x /usr/local/bin/kanal ] && setsid nohup /usr/local/bin/kanal demon >> /tmp/kanal.log 2>&1 < /dev/null &
   # Splus (05.11): друг чата Twitch и Kick со своего аккаунта; без входа бота — сам выходит

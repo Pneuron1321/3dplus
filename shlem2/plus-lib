@@ -180,7 +180,7 @@ SOST = {'idyot': 'идёт', 'podklyuchayus': 'подключаюсь', 'obryv':
 
 def efir_kluch_put(pl):
     """Файл ключа площадки (кладёт kluch; секрет — только читаем и шлём телом запроса)."""
-    return os.environ.get({'twitch': 'EFIR_KEY', 'kick': 'EFIR_KEY_KICK', 'youtube': 'EFIR_KEY_YOUTUBE'}[pl]) \
+    return os.environ.get({'twitch': 'EFIR_KEY', 'kick': 'EFIR_KEY_KICK', 'youtube': 'EFIR_KEY_YOUTUBE', 'tiktok': 'EFIR_KEY_TIKTOK'}[pl]) \
         or '/root/.%s-key' % pl
 
 

@@ -147,12 +147,29 @@ def vhod(a):
     cid = prochest('.freesound-id')
     if not cid or not prochest('.freesound-key'):
         return 1, 'Сначала ключи: скопируй «Client id» → ! kluch freesound-id, «Client secret/Api key» → ! kluch freesound.'
+    import base64, hashlib, secrets
+    fv = os.path.join(KLUCH, '.freesound-pkce')
     if not a:
+        # PKCE S256 (Freesound требует с 2026): verifier — в файл, challenge — в ссылку
+        ver = secrets.token_urlsafe(64)[:96]
+        staryj = os.umask(0o077)
+        try:
+            open(fv, 'w').write(ver)
+        finally:
+            os.umask(staryj)
+        ch = base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).decode().rstrip('=')
         return 0, ('Открой в браузере шлема или телефона, войди и нажми «Authorize»; покажут код — скажи Плюсу '
-                   '«zvukoteka vhod КОД»:\n%s/apiv2/oauth2/authorize/?client_id=%s&response_type=code' % (FS, cid))
+                   '«zvukoteka vhod КОД»:\n%s/apiv2/oauth2/authorize/?client_id=%s&response_type=code'
+                   '&code_challenge=%s&code_challenge_method=S256' % (FS, cid, ch))
     try:
-        t = zapros(FS + '/apiv2/oauth2/access_token/', urllib.parse.urlencode({
-            'client_id': cid, 'client_secret': prochest('.freesound-key'), 'grant_type': 'authorization_code', 'code': a[0]}).encode())
+        ver = open(fv).read().strip()
+    except OSError:
+        ver = ''
+    try:
+        d = {'client_id': cid, 'client_secret': prochest('.freesound-key'), 'grant_type': 'authorization_code', 'code': a[0]}
+        if ver:
+            d['code_verifier'] = ver
+        t = zapros(FS + '/apiv2/oauth2/access_token/', urllib.parse.urlencode(d).encode())
     except OSError as e:
         return 1, 'Freesound не принял код (%s): код живёт 10 минут — возьми новый (zvukoteka vhod).' % e
     t['do'] = time.time() + int(t.get('expires_in', 86399))
