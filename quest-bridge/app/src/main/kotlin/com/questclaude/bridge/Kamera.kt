@@ -39,10 +39,13 @@ class Kamera(
     /** Страница «подключить камеру» для айфона (2 минуты по кнопке) и имя plus.local на то же время. */
     /** Страница ссылок гостей (2.5.0) — та же страница айфона, путь /gosti; ставит служба глаз. */
     @Volatile var gostiStranica: (() -> String?)? = null
+    /** До каких пор дверь отдаёт ссылки гостей (их ключи) — 10 минут после кнопки, не дольше, даже когда дверь трека открыта всегда. */
+    @Volatile private var gostiDo = 0L
     private val aifon = KameraStranica(KameraStranica.PORT, { adresSKlyuchom() }, dop = { put ->
         when (put) {
-            "/gosti" -> gostiStranica?.invoke()
+            "/gosti" -> if (System.currentTimeMillis() < gostiDo) gostiStranica?.invoke() else null   // 16.12: только свои 10 мин (дверь трека — вечная)
             "/klipy", "/klipy/" -> Hub.klipy?.dverHtml()          // 2.8.20: значок «Клипы Плюса» на айфоне
+            "/trek", "/trek/" -> TrekDver.stranica(ip(), if (TrekDver.otkryta()) TrekDver.kluchIzShlema() else null)  // 16.12: панель трека
             else -> null
         }
     }, pri = { on ->
@@ -78,11 +81,13 @@ class Kamera(
 
     /** Порт занят или его закроет система — приёмник откроет его заново сам. */
     fun start() {
+        if (TrekDver.navsegda(dir)) try { otkrytDverTreka() } catch (e: Exception) { }   // 16.12: дверь трека — без срока, и после перезапуска
         try { priyom.start() } catch (e: Exception) { oshibka = "приёмник не запустился: ${e.message}" }
     }
 
     fun stop() {
         aifon.zakryt()
+        TrekDver.otkrytaDo = 0
         otklyuchit()
         priyom.close()
     }
@@ -107,7 +112,7 @@ class Kamera(
     // ---------- от приёмника ----------
 
     override fun nachalo(sps: ByteArray, pps: ByteArray, w: Int, h: Int) = synchronized(lock) {
-        aifon.zakryt()                                   // телефон подключился — страница больше не нужна
+        zakrytAifon()                                    // телефон подключился — страница больше не нужна (дверь трека — остаётся)
         this.sps = sps; this.pps = pps; mw = w; mh = h
         klip.golova(sps, pps, w, h)
         if (w > 0 && h > 0) { this.w = w; this.h = h; razvilka?.kameraRazmer(w, h) }
@@ -311,9 +316,43 @@ class Kamera(
             "\"sek\":${aifon.ostalos}}"
     }
 
+    /** 16.12: дверь панели трека для айфона (plus.local:8770/trek) — БЕЗ СРОКА (Александр: «без ограничений по времени»),
+     *  помнится и после перезапуска моста; закрыть — [zakrytDverTreka]. Только /trek: страница камеры и ссылки гостей — своим
+     *  сроком. Айфон по двери уходит на панель с ключом; на экране шлема ключа нет (он в кадре эфира). Ответ — для окна. */
+    fun dverTreka(): String {
+        ip() ?: return "Телефон: шлем не в Wi-Fi."
+        if (TrekDver.kluchIzShlema() == null) return "Панель трека в шлеме не отвечает — Плюс не запущен?"
+        try { otkrytDverTreka() } catch (e: Exception) { return "Дверь не открылась: ${e.message}" }
+        TrekDver.zapomnit(dir, true)
+        return "Дверь открыта всегда — ссылку можно скопировать и сохранить на айфоне"
+    }
+
+    private fun otkrytDverTreka() {
+        aifon.otkryt(TrekDver.NAVSEGDA_SEK, kamera = false)
+        TrekDver.otkrytaDo = System.currentTimeMillis() + TrekDver.NAVSEGDA_SEK * 1000L
+    }
+
+    fun zakrytDverTreka(): String {
+        TrekDver.zapomnit(dir, false)
+        TrekDver.otkrytaDo = 0
+        aifon.zakryt()
+        return "Дверь для телефона закрыта (панель по сохранённой ссылке с ключом работает и так)"
+    }
+
+    /** Страница айфона закрывается (камера подключилась, новый ключ) — дверь трека, если открыта всегда, открыть снова. */
+    private fun zakrytAifon() {
+        aifon.zakryt()
+        gostiDo = 0
+        if (TrekDver.otkryta()) try { otkrytDverTreka() } catch (e: Exception) { }
+    }
+
+    /** Ссылка двери для окна (без ключа). */
+    fun ssylkaTreka(): String? = if (TrekDver.otkryta() && aifon.otkryta) "http://${MdnsImya.IMYA}:${KameraStranica.PORT}/trek" else null
+
     /** Открыть страницу айфона ради ссылок гостей (на 10 минут): ответ — адрес /gosti и он же по IP (без ключей). */
     fun stranicaGosti(): String {
         val ip = ip() ?: return "{\"oshibka\":\"шлем не в Wi-Fi\"}"
+        gostiDo = System.currentTimeMillis() + KameraStranica.SEK_GOSTI * 1000L
         try { aifon.otkryt(KameraStranica.SEK_GOSTI) } catch (e: Exception) {
             return "{\"oshibka\":${FrameServer.json("страница не открылась: ${e.message}")}}"
         }
@@ -335,7 +374,7 @@ class Kamera(
 
     /** Ключ засветился — новый; телефону нужно вписать новый адрес. */
     fun novyKlyuch() {
-        aifon.zakryt()
+        zakrytAifon()
         klyuch = sozdatKlyuch()
         try { File(dir, KLYUCH).writeText(klyuch) } catch (e: Exception) { }
     }

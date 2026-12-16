@@ -87,6 +87,10 @@ class MainActivity : Activity() {
             addView(button("🖥 ТЕРМИНАЛ ПЛЮСА: отдельным окном, стик листает") {
                 startActivity(Intent(this@MainActivity, TerminalOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             })
+            // 16.12 (Александр): трек Плюса целиком — дорожки и звуки на шкале, правка руками, с телефона тоже
+            addView(button("🎚 ТРЕК ПЛЮСА: панель трека отдельным окном") {
+                startActivity(Intent(this@MainActivity, TrekOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            })
             // 2.8.31 (Александр 14.12): пригласить гостя прямо отсюда — ссылка с ключом копируется, на экране ключ скрыт
             ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ ГОСТЯ (пригласить в эфир):", { Ssylki.gost((Hub.gosti as? Gosti)?.ssylkaGostya()) },
                 { Ssylki.podpisGost((Hub.gosti as? Gosti)?.ssylkaGostya() != null, (Hub.gosti as? Gosti)?.vpuskAvto == true) },

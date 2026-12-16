@@ -109,6 +109,22 @@
             </intent-filter>
         </activity>
 
+        <!-- 16.12: «Плюс · Трек» — панель трека (trek server на 127.0.0.1:8774): дорожки, клипы, правка; есть в библиотеке -->
+        <activity
+            android:name=".TrekOkno"
+            android:exported="true"
+            android:label="Плюс · Трек"
+            android:taskAffinity="com.questclaude.bridge.trek"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask">
+            <layout android:defaultWidth="1280dp" android:defaultHeight="720dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- 2.8.33: «Микшер A» и «Микшер B» — шторки дек отдельными окнами рядом с пультом (Александр 16.12) -->
         <activity
             android:name=".MikserOknoA"
