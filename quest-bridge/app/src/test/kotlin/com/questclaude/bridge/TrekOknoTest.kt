@@ -1,13 +1,14 @@
 package com.questclaude.bridge
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 /**
  * 16.12 «Плюс · Трек»: дверь для айфона (plus.local:8770/trek) уводит на панель с ключом только пока открыта; ключ — из
@@ -15,9 +16,9 @@ import java.net.InetSocketAddress
  * и стенд Playwright: компьютер и iPhone).
  */
 class TrekOknoTest {
-    private var srv: HttpServer? = null
+    private var srv: ServerSocket? = null
 
-    @After fun stop() { srv?.stop(0); TrekDver.otkrytaDo = 0 }
+    @After fun stop() { srv?.close(); TrekDver.otkrytaDo = 0 }
 
     @Test fun kluchIzOtveta() {
         assertEquals("abcDEF0123456789_-xyzABCD", TrekDver.kluch("{\"kluch\": \"abcDEF0123456789_-xyzABCD\", \"port\": 8774}"))
@@ -41,13 +42,18 @@ class TrekOknoTest {
     }
 
     @Test fun kluchSoShlema() {
-        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        s.createContext("/api/kluch") { x ->
-            val b = "{\"kluch\": \"${"Z".repeat(32)}\", \"port\": 8774}".toByteArray()
-            x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) }
+        val s = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")); srv = s             // простой сокет: в тестах Android нет HttpServer
+        thread(isDaemon = true) {
+            try {
+                s.accept().use { c ->
+                    val r = c.getInputStream().bufferedReader()
+                    while (true) { val l = r.readLine() ?: break; if (l.isEmpty()) break }
+                    val b = "{\"kluch\": \"${"Z".repeat(32)}\", \"port\": 8774}".toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(b); flush() }
+                }
+            } catch (e: Exception) { }
         }
-        s.start(); srv = s
-        assertEquals("Z".repeat(32), TrekDver.kluchIzShlema("http://127.0.0.1:${s.address.port}/"))
+        assertEquals("Z".repeat(32), TrekDver.kluchIzShlema("http://127.0.0.1:${s.localPort}/"))
         assertNull(TrekDver.kluchIzShlema("http://127.0.0.1:1/"))                  // никто не слушает — null, не падаем
     }
 
