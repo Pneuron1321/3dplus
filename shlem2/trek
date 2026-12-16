@@ -1,0 +1,728 @@
+#!/usr/bin/env python3
+"""trek — ТРЕК КАК ПРОЕКТ + ПАНЕЛЬ (16.12, Александр: «открыть трек и видеть весь трек на панели — каждый инструмент,
+где он стоит; убирать и добавлять руками, как профессионалы; с телефона тоже — загружать звуки, диктофон, речь Плюсу»).
+Трек — проект в /root/plus-svoe/treki/ИМЯ/ (proekt.json + звуки): дорожки, клипы-звуки и клипы-ноты (инструменты
+палитры). Панель — веб-страница этого сервера: в шлеме — окно моста «Плюс · Трек», с телефона — по ссылке с ключом.
+Плюс правит тот же проект командами; изменения видны на панели сами. Без шаблонов: что угодно, куда угодно.
+
+  trek spisok                         — проекты
+  trek novyj ИМЯ [bpm 130] [lad "A minor"] — новый проект
+  trek pokazat ИМЯ                    — что в проекте: дорожки, клипы (такты), версия
+  trek zvuk ИМЯ ФАЙЛ [na ТАКТ] [dorozhka ИМЯ_ДОРОЖКИ] [dlit ТАКТОВ] — звук (wav/mp3/m4a…) клипом; дорожки нет — новая
+  trek noty ИМЯ ИНСТР НОТЫ [na ТАКТ] [dorozhka ИМЯ] — клип нотами (как palitra: «A3:1 C4+E4:2 r:1»; ИНСТР — 1–128,
+                                        имя (cello, скрипка) или udarnye)
+  trek ubrat ИМЯ dorozhka|klip ID     — убрать
+  trek sobrat ИМЯ                     — свести: WAV 48 кГц 24 бит + mp3 → «Музыка/Plus-treki» (plus-trek-ИМЯ: деки,
+                                        страница треков телефона) и в /root/muzyka (deki sinhron — свободная дека C/D)
+  trek panel [ИМЯ]                    — адрес панели в шлеме (окно моста «Плюс · Трек» открывает его само)
+  trek server                         — сервер панели (127.0.0.1 и домашняя сеть по ключу; `plus` поднимает сам)
+Ключ телефона — секрет: не читать вслух, не в чат, не в кадр (мост показывает его в своём окне).
+"""
+import hashlib
+import http.server
+import json
+import os
+import re
+import secrets
+import shutil
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+KOREN = os.environ.get('TREK_DIR', '/root/plus-svoe/treki')
+PORT = int(os.environ.get('TREK_PORT', '8774'))
+KLUCH_FAYL = os.environ.get('TREK_KLUCH', '/root/.trek-kluch')
+INBOX = os.environ.get('TREK_PLUSU', '/tmp/plusu-panel')
+MUZYKA = os.environ.get('TREK_MUZYKA', '/root/muzyka')
+TREKI_V = os.environ.get('TREK_V', '/sdcard/Music/Plus-treki')
+TUT = os.path.dirname(os.path.abspath(__file__))
+PALITRA = os.environ.get('TREK_PALITRA', os.path.join(TUT, 'palitra'))
+PANEL = os.environ.get('TREK_PANEL', os.path.join(TUT, 'trek-panel'))
+DEKI = os.environ.get('TREK_DEKI', os.path.join(TUT, 'deki'))
+POLKI = os.environ.get('ZVUKOTEKA_POLKI', '/root/zvukoteka')
+AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a', '.opus', '.aac', '.caf', '.webm', '.mp4')
+MAKS_ZAGRUZKA = 60 * 1024 * 1024
+VERSIJ = 60
+CVETA = ['#F2C230', '#7BE0A0', '#7FD3FF', '#FF7A59', '#C9A2FF', '#FFD36E', '#5EE6C9', '#FF9BC8']
+ZAMOK = threading.RLock()
+
+
+# ---------------- проект ----------------
+
+def slug(t):
+    s = re.sub(r'[^a-zA-Z0-9а-яА-ЯёЁ_-]+', '-', t.strip()).strip('-')[:48]
+    return s or 'trek'
+
+
+def papka(pid):
+    return os.path.join(KOREN, slug(pid))
+
+
+def zagruzit(pid):
+    with open(os.path.join(papka(pid), 'proekt.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def sohranit(pid, p, baza=None):
+    """Сохранить; baza — версия, от которой правили (не та — конфликт: None). Ответ — новая версия."""
+    with ZAMOK:
+        d = papka(pid)
+        try:
+            tek = zagruzit(pid)
+        except (OSError, ValueError):
+            tek = None
+        if baza is not None and tek is not None and int(tek.get('versiya', 0)) != int(baza):
+            return None
+        p['versiya'] = int((tek or {}).get('versiya', 0)) + 1
+        p['izmenen'] = time.time()
+        os.makedirs(os.path.join(d, 'versii'), exist_ok=True)
+        if tek is not None:
+            with open(os.path.join(d, 'versii', 'v%05d.json' % int(tek.get('versiya', 0))), 'w', encoding='utf-8') as f:
+                json.dump(tek, f, ensure_ascii=False)
+            st = sorted(os.listdir(os.path.join(d, 'versii')))
+            for x in st[:-VERSIJ]:
+                os.remove(os.path.join(d, 'versii', x))
+        tmp = os.path.join(d, '.proekt.json.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(p, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, os.path.join(d, 'proekt.json'))
+        return p['versiya']
+
+
+def novyj(imya, bpm=120.0, lad=''):
+    pid = slug(imya)
+    d = papka(pid)
+    if os.path.exists(os.path.join(d, 'proekt.json')):
+        return pid, False
+    os.makedirs(os.path.join(d, 'zvuki'), exist_ok=True)
+    sohranit(pid, {'imya': imya, 'bpm': float(bpm), 'lad': lad, 'taktov': 32, 'chasti': [], 'dorozhki': [], 'istochniki': {}})
+    return pid, True
+
+
+def proekty():
+    try:
+        imena = sorted(os.listdir(KOREN))
+    except OSError:
+        return []
+    out = []
+    for x in imena:
+        try:
+            p = zagruzit(x)
+        except (OSError, ValueError):
+            continue
+        out.append({'id': x, 'imya': p.get('imya', x), 'bpm': p.get('bpm'), 'dorozhek': len(p.get('dorozhki', [])),
+                    'izmenen': p.get('izmenen', 0), 'versiya': p.get('versiya', 0)})
+    return sorted(out, key=lambda z: -z['izmenen'])
+
+
+def nov_id(p, pref):
+    est = {d['id'] for d in p.get('dorozhki', [])} | {k['id'] for d in p.get('dorozhki', []) for k in d.get('klipy', [])}
+    i = 1
+    while '%s%d' % (pref, i) in est:
+        i += 1
+    return '%s%d' % (pref, i)
+
+
+def dorozhka(p, imya, vid):
+    for d in p['dorozhki']:
+        if d['imya'] == imya:
+            return d
+    d = {'id': nov_id(p, 'd'), 'imya': imya, 'cvet': CVETA[len(p['dorozhki']) % len(CVETA)], 'vid': vid, 'instr': '',
+         'grom': 1.0, 'pan': 0.0, 'mute': False, 'solo': False, 'klipy': []}
+    p['dorozhki'].append(d)
+    return d
+
+
+# ---------------- звук: источники, превью, волна ----------------
+
+def ffprobe_dlit(put):
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', put],
+                       capture_output=True, text=True, timeout=60)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def volna(put, tochek_v_sek=50):
+    """Пики для рисунка волны: [0…1] по tochek_v_sek в секунду (моно, без numpy)."""
+    sr = 2000
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', put, '-ac', '1', '-ar', str(sr), '-f', 's16le',
+                        'pipe:1'], capture_output=True, timeout=300)
+    b = r.stdout
+    n = len(b) // 2
+    if not n:
+        return []
+    shag = max(1, sr // tochek_v_sek)
+    v = struct.unpack('<%dh' % n, b[:n * 2])
+    out = [max(abs(x) for x in v[i:i + shag]) / 32768.0 for i in range(0, n, shag)]
+    m = max(out) or 1.0
+    return [round(x / m, 3) for x in out]
+
+
+def istochnik_dobavit(pid, p, put, imya=None):
+    """Файл → zvuki/ИМЯ.wav (48 кГц стерео 24 бит) + превью mp3 + волна. Ответ — ключ источника."""
+    d = papka(pid)
+    os.makedirs(os.path.join(d, 'zvuki'), exist_ok=True)
+    os.makedirs(os.path.join(d, 'prevyu'), exist_ok=True)
+    baza = slug(os.path.splitext(imya or os.path.basename(put))[0])[:40]
+    kl = baza
+    i = 2
+    while kl in p['istochniki']:
+        kl = '%s-%d' % (baza, i); i += 1
+    wav = os.path.join(d, 'zvuki', kl + '.wav')
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', put, '-ar', '48000', '-ac', '2',
+                        '-c:a', 'pcm_s24le', wav], capture_output=True, text=True, timeout=600)
+    if r.returncode or not os.path.exists(wav):
+        raise OSError('ffmpeg не прочитал звук: %s' % r.stderr.strip()[-160:])
+    prevyu(pid, kl, wav)
+    p['istochniki'][kl] = {'fayl': 'zvuki/%s.wav' % kl, 'sek': round(ffprobe_dlit(wav), 3), 'imya': imya or os.path.basename(put)}
+    return kl
+
+
+def prevyu(pid, kl, wav):
+    d = papka(pid)
+    os.makedirs(os.path.join(d, 'prevyu'), exist_ok=True)
+    mp3 = os.path.join(d, 'prevyu', kl + '.mp3')
+    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-b:a', '160k', mp3], capture_output=True,
+                   timeout=600)
+    with open(os.path.join(d, 'prevyu', kl + '.volna.json'), 'w') as f:
+        json.dump(volna(wav), f)
+
+
+def noty_klyuch(p, d, k):
+    s = json.dumps([d.get('instr', ''), p.get('bpm'), k.get('noty', [])], sort_keys=True)
+    return 'n-' + hashlib.sha1(s.encode()).hexdigest()[:16]
+
+
+def palitra_modul():
+    import importlib.machinery
+    return importlib.machinery.SourceFileLoader('palitra_m', PALITRA).load_module()
+
+
+def noty_otrendrit(pid, p, d, k):
+    """Клип-ноты → WAV (палитра: банк MuseScore General) в кеш; ответ — ключ превью (как у источника)."""
+    kl = noty_klyuch(p, d, k)
+    dd = papka(pid)
+    wav = os.path.join(dd, 'prevyu', kl + '.wav')
+    if os.path.exists(wav) and os.path.exists(os.path.join(dd, 'prevyu', kl + '.mp3')):
+        return kl
+    pal = palitra_modul()
+    instr = d.get('instr') or 'gm:1'
+    prog = None if instr == 'udarnye' else max(0, min(127, int(instr.split(':')[1]) - 1)) if instr.startswith('gm:') else 0
+    noty = sorted(k.get('noty', []), key=lambda n: n[0])               # ноты: [начало, длина (доли от начала клипа), MIDI, сила]
+    os.makedirs(os.path.dirname(wav), exist_ok=True)
+    with tempfile.TemporaryDirectory() as tdir:
+        mid = os.path.join(tdir, 'k.mid')
+        with open(mid, 'wb') as f:
+            f.write(midi_s_sovpadeniyami(noty, prog, float(p.get('bpm', 120)), pal))
+        syroj = os.path.join(tdir, 's.wav')
+        b = pal.bank()
+        if not b or not shutil.which('fluidsynth'):
+            raise OSError('нет палитры (fluidsynth и банк): palitra ustanovka')
+        r = subprocess.run(['fluidsynth', '-ni', '-g', '0.7', '-r', '48000', '-F', syroj, b, mid], capture_output=True,
+                           text=True, timeout=600)
+        if r.returncode or not os.path.exists(syroj):
+            raise OSError('fluidsynth: %s' % (r.stderr or r.stdout).strip()[-160:])
+        dlit_s = float(k.get('dlit', 4)) * 60.0 / float(p.get('bpm', 120)) + 2.0       # хвост — 2 с
+        subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', syroj, '-t', '%.3f' % dlit_s, '-ar', '48000',
+                        '-c:a', 'pcm_s24le', wav], capture_output=True, timeout=300)
+    prevyu(pid, kl, wav)
+    return kl
+
+
+def midi_s_sovpadeniyami(noty, prog, bpm, pal):
+    """MIDI формата 0: ноты по своему времени (наложения можно — аккорды и хвосты)."""
+    tpq = pal.TPQ
+    kan = 9 if prog is None else 0
+    ev = [(0, bytes([0xFF, 0x51, 3]) + int(60_000_000 / bpm).to_bytes(3, 'big'))]
+    if prog is not None:
+        ev.append((0, bytes([0xC0 | kan, prog])))
+    kon = 0
+    for nach, dl, vys, sila in noty:
+        a = int(round(nach * tpq)); b = a + max(1, int(round(dl * tpq)) - 5)
+        ev.append((a, bytes([0x90 | kan, int(vys) & 127, max(1, min(127, int(sila)))])))
+        ev.append((b, bytes([0x80 | kan, int(vys) & 127, 0])))
+        kon = max(kon, b)
+    ev.append((kon + tpq, bytes([0xFF, 0x2F, 0])))
+    ev.sort(key=lambda e: (e[0], e[1][0] & 0xF0 != 0x80))
+    trek, bylo = b'', 0
+    for at, b in ev:
+        dd, v = at - bylo, []
+        v.append(dd & 0x7F); dd >>= 7
+        while dd:
+            v.append(0x80 | (dd & 0x7F)); dd >>= 7
+        trek += bytes(reversed(v)) + b
+        bylo = at
+    return b'MThd' + struct.pack('>IHHH', 6, 0, 1, tpq) + b'MTrk' + struct.pack('>I', len(trek)) + trek
+
+
+def razvernut(pid, p):
+    """Проект для панели: у каждого клипа — ключ превью (звук — источник; ноты — отрендеренный кеш), длины источников."""
+    for d in p.get('dorozhki', []):
+        for k in d.get('klipy', []):
+            if 'noty' in k:
+                try:
+                    k['prevyu'] = noty_otrendrit(pid, p, d, k)
+                except Exception as e:                                 # noqa: BLE001
+                    k['prevyu'] = None; k['oshibka'] = str(e)[:160]
+            else:
+                k['prevyu'] = k.get('ist')
+    pr = {}
+    for f in os.listdir(os.path.join(papka(pid), 'prevyu')) if os.path.isdir(os.path.join(papka(pid), 'prevyu')) else []:
+        if f.endswith('.mp3'):
+            pr[f[:-4]] = True
+    p['_prevyu'] = sorted(pr)
+    return p
+
+
+# ---------------- сведение ----------------
+
+def sobrat(pid):
+    """Свести всё (mute/solo, громкость, панорама) → render/ИМЯ.wav (48 кГц 24 бит) + mp3; на деки и телефон."""
+    p = razvernut(pid, zagruzit(pid))
+    d = papka(pid)
+    bpm = float(p.get('bpm', 120))
+    sek_dolya = 60.0 / bpm
+    solo = any(x.get('solo') for x in p['dorozhki'])
+    vhody, filtry = [], []
+    for dr in p['dorozhki']:
+        if dr.get('mute') or (solo and not dr.get('solo')):
+            continue
+        for k in dr.get('klipy', []):
+            kl = k.get('prevyu')
+            if not kl:
+                continue
+            fayl = os.path.join(d, 'prevyu', kl + '.wav') if 'noty' in k else os.path.join(d, p['istochniki'][kl]['fayl'])
+            if not os.path.exists(fayl):
+                continue
+            i = len(filtry)
+            smeshch = float(k.get('smeshch', 0.0)) if 'noty' not in k else 0.0
+            dl = float(k['dlit']) * sek_dolya + (2.0 if 'noty' in k else 0.0)
+            vhody += ['-ss', '%.4f' % smeshch, '-t', '%.4f' % dl, '-i', fayl]
+            g = float(k.get('grom', 1.0)) * float(dr.get('grom', 1.0))
+            pan = max(-1.0, min(1.0, float(dr.get('pan', 0.0))))
+            ms = int(round(float(k['nachalo']) * sek_dolya * 1000))
+            filtry.append('[%d:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=%.4f,pan=stereo|c0=%.4f*c0|c1=%.4f*c1,'
+                          'adelay=%d|%d[a%d]' % (i, g, min(1.0, 1 - pan), min(1.0, 1 + pan), ms, ms, i))
+    if not vhody:
+        return 1, 'Сводить нечего: дорожки пустые или все выключены.'
+    n = len(filtry)
+    fk = ';'.join(filtry) + ';' + ''.join('[a%d]' % i for i in range(n)) + \
+        'amix=inputs=%d:normalize=0:dropout_transition=0,alimiter=limit=0.89:level=false[m]' % n
+    os.makedirs(os.path.join(d, 'render'), exist_ok=True)
+    imya = 'plus-trek-' + slug(p.get('imya', pid)).lower()
+    wav = os.path.join(d, 'render', imya + '.wav')
+    with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+        f.write(fk)
+        skript = f.name
+    try:
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y'] + vhody +
+                           ['-filter_complex_script', skript, '-map', '[m]', '-ar', '48000', '-c:a', 'pcm_s24le', wav],
+                           capture_output=True, text=True, timeout=1800)
+    finally:
+        os.remove(skript)
+    if r.returncode:
+        return 1, 'Не свёл: %s' % r.stderr.strip()[-200:]
+    mp3 = os.path.join(d, 'render', imya + '.mp3')
+    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-b:a', '256k', mp3], capture_output=True,
+                   timeout=600)
+    kuda = []
+    for papka_v in (MUZYKA,):
+        try:
+            os.makedirs(papka_v, exist_ok=True)
+            shutil.copyfile(mp3, os.path.join(papka_v, imya + '.mp3'))
+            kuda.append(papka_v)
+        except OSError:
+            pass
+    dop = ''
+    if os.path.exists(DEKI) and kuda:
+        rr = subprocess.run([sys.executable, DEKI, 'sinhron'], capture_output=True, text=True, timeout=180)
+        dop = ' ' + (rr.stdout.strip() or rr.stderr.strip())[-220:]
+    return 0, 'Свёл «%s»: %s (%.1f с).%s' % (p.get('imya', pid), mp3, ffprobe_dlit(wav), dop)
+
+
+# ---------------- Плюсу ----------------
+
+def plusu(tekst, kontekst=''):
+    tekst = (tekst or '').strip()
+    if not tekst:
+        return False
+    os.makedirs(INBOX, exist_ok=True)
+    put = os.path.join(INBOX, '%d.txt' % time.time_ns())
+    with open(put + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(tekst[:1500] + (('\n[%s]' % kontekst[:300]) if kontekst else ''))
+    os.replace(put + '.tmp', put)
+    return True
+
+
+# ---------------- сервер панели ----------------
+
+def kluch():
+    try:
+        k = open(KLUCH_FAYL).read().strip()
+        if len(k) >= 24:
+            return k
+    except OSError:
+        pass
+    k = secrets.token_urlsafe(24)
+    staryj = os.umask(0o077)
+    try:
+        with open(KLUCH_FAYL, 'w') as f:
+            f.write(k + '\n')
+    finally:
+        os.umask(staryj)
+    return k
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    chuzhie = 0
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    server_version = 'trek/1'
+
+    def log_message(self, *a):
+        pass
+
+    def svoj(self):
+        return self.client_address[0] in ('127.0.0.1', '::1', '::ffff:127.0.0.1')
+
+    def put_bez_klyucha(self):
+        """Путь без «/k/КЛЮЧ»; None — чужой (сеть без верного ключа)."""
+        u = urllib.parse.urlparse(self.path)
+        put = urllib.parse.unquote(u.path)
+        m = re.match(r'^/k/([A-Za-z0-9_-]{16,64})(/.*)?$', put)
+        if m:
+            if secrets.compare_digest(m.group(1), kluch()):
+                return (m.group(2) or '/'), u.query
+            self.server.chuzhie += 1
+            return None, ''
+        if self.svoj():
+            return put, u.query
+        return None, ''
+
+    def otvet(self, kod, tip, telo, dop=()):
+        self.send_response(kod)
+        self.send_header('Content-Type', tip)
+        self.send_header('Content-Length', str(len(telo)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        for k, v in dop:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(telo)
+
+    def json_(self, o, kod=200):
+        self.otvet(kod, 'application/json; charset=utf-8', json.dumps(o, ensure_ascii=False).encode('utf-8'))
+
+    def telo(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > MAKS_ZAGRUZKA:
+            raise ValueError('больше %d МБ' % (MAKS_ZAGRUZKA // 1048576))
+        return self.rfile.read(n) if n else b''
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if self.server.chuzhie > 20 and not self.svoj():
+            return self.otvet(403, 'text/plain', b'closed')
+        put, q = self.put_bez_klyucha()
+        if put is None:
+            return self.otvet(404, 'text/plain; charset=utf-8', 'Нет такой страницы.'.encode())
+        try:
+            if put in ('/', '/index.html') or put.startswith('/p/'):
+                return self.otvet(200, 'text/html; charset=utf-8', panel_html().encode('utf-8'))
+            if put == '/api/proekty':
+                return self.json_(proekty())
+            if put == '/api/kluch' and self.svoj():                       # мосту: ссылка для телефона
+                return self.json_({'kluch': kluch(), 'port': PORT})
+            m = re.match(r'^/api/p/([^/]+)$', put)
+            if m:
+                return self.json_(razvernut(m.group(1), zagruzit(m.group(1))))
+            m = re.match(r'^/api/p/([^/]+)/versiya$', put)
+            if m:
+                return self.json_({'versiya': zagruzit(m.group(1)).get('versiya', 0)})
+            if put == '/api/biblioteka':
+                return self.json_(biblioteka())
+            m = re.match(r'^/f/([^/]+)/(prevyu/[A-Za-z0-9а-яА-ЯёЁ_.-]+\.(?:mp3|json))$', put)
+            if m:
+                f = os.path.join(papka(m.group(1)), m.group(2))
+                if os.path.isfile(f):
+                    return self.otvet(200, 'audio/mpeg' if f.endswith('.mp3') else 'application/json', open(f, 'rb').read(),
+                                      [('Cache-Control', 'private, max-age=3600')])
+                return self.otvet(404, 'text/plain', b'no')
+            m = re.match(r'^/f/([^/]+)/render$', put)
+            if m:
+                d = os.path.join(papka(m.group(1)), 'render')
+                mp3 = [x for x in os.listdir(d) if x.endswith('.mp3')] if os.path.isdir(d) else []
+                if mp3:
+                    return self.otvet(200, 'audio/mpeg', open(os.path.join(d, mp3[0]), 'rb').read(),
+                                      [('Content-Disposition', "attachment; filename=\"plus-trek.mp3\"; filename*=UTF-8''%s" %
+                                       urllib.parse.quote(mp3[0]))])
+            return self.otvet(404, 'text/plain', b'no')
+        except (OSError, ValueError) as e:
+            return self.json_({'ok': False, 'oshibka': str(e)[:200]}, 404)
+
+    def do_PUT(self):
+        put, q = self.put_bez_klyucha()
+        m = re.match(r'^/api/p/([^/]+)$', put or '')
+        if not m:
+            return self.otvet(404, 'text/plain', b'no')
+        qs = dict(urllib.parse.parse_qsl(q))
+        try:
+            p = json.loads(self.telo().decode('utf-8'))
+            p = ochistit(p)
+        except (ValueError, KeyError, TypeError) as e:
+            return self.json_({'ok': False, 'oshibka': 'проект: %s' % e}, 400)
+        v = sohranit(m.group(1), p, int(qs['baza']) if qs.get('baza', '').isdigit() else None)
+        if v is None:
+            return self.json_({'ok': False, 'konflikt': True, 'proekt': razvernut(m.group(1), zagruzit(m.group(1)))}, 409)
+        return self.json_({'ok': True, 'versiya': v, 'proekt': razvernut(m.group(1), zagruzit(m.group(1)))})
+
+    def do_POST(self):
+        put, q = self.put_bez_klyucha()
+        if put is None:
+            return self.otvet(404, 'text/plain', b'no')
+        qs = dict(urllib.parse.parse_qsl(q))
+        try:
+            m = re.match(r'^/api/p/([^/]+)/zagruzit$', put)
+            if m:                                                     # звук с телефона или шлема: файл → источник
+                pid = m.group(1)
+                b = self.telo()
+                if len(b) < 256:
+                    return self.json_({'ok': False, 'oshibka': 'пустой файл'}, 400)
+                imya = (qs.get('imya') or 'zvuk')[:80]
+                with tempfile.TemporaryDirectory() as tdir:
+                    f = os.path.join(tdir, 'vhod' + (os.path.splitext(imya)[1] or '.bin'))
+                    with open(f, 'wb') as fh:
+                        fh.write(b)
+                    with ZAMOK:
+                        p = zagruzit(pid)
+                        kl = istochnik_dobavit(pid, p, f, imya)
+                        v = sohranit(pid, p)
+                return self.json_({'ok': True, 'ist': kl, 'info': p['istochniki'][kl], 'versiya': v})
+            m = re.match(r'^/api/p/([^/]+)/sobrat$', put)
+            if m:
+                kod, t = sobrat(m.group(1))
+                return self.json_({'ok': kod == 0, 'tekst': t})
+            if put == '/api/plusu':
+                d = json.loads(self.telo().decode('utf-8') or '{}')
+                ok = plusu(d.get('tekst', ''), d.get('kontekst', ''))
+                return self.json_({'ok': ok})
+            if put == '/api/novyj':
+                d = json.loads(self.telo().decode('utf-8') or '{}')
+                pid, sozdan = novyj(d.get('imya') or 'trek', float(d.get('bpm') or 120), d.get('lad') or '')
+                return self.json_({'ok': True, 'id': pid, 'novyj': sozdan})
+            m = re.match(r'^/api/p/([^/]+)/s-polki$', put)
+            if m:                                                     # звук с полки звукотеки → источник
+                pid = m.group(1)
+                d = json.loads(self.telo().decode('utf-8') or '{}')
+                z = next((x for x in polka() if str(x.get('id')) == str(d.get('id'))), None)
+                if not z:
+                    return self.json_({'ok': False, 'oshibka': 'на полке нет'}, 404)
+                with ZAMOK:
+                    p = zagruzit(pid)
+                    kl = istochnik_dobavit(pid, p, os.path.join(POLKI, z['fayl']), z.get('imya'))
+                    p['istochniki'][kl]['polka'] = {'id': z.get('id'), 'licenziya': z.get('licenziya'), 'avtor': z.get('avtor')}
+                    v = sohranit(pid, p)
+                return self.json_({'ok': True, 'ist': kl, 'info': p['istochniki'][kl], 'versiya': v})
+        except (OSError, ValueError) as e:
+            return self.json_({'ok': False, 'oshibka': str(e)[:200]}, 400)
+        return self.otvet(404, 'text/plain', b'no')
+
+
+def ochistit(p):
+    """Проект от панели — только известные поля, числа — числами (панель видна и с телефона)."""
+    out = {'imya': str(p.get('imya', 'trek'))[:80], 'bpm': max(20.0, min(300.0, float(p.get('bpm', 120)))),
+           'lad': str(p.get('lad', ''))[:40], 'taktov': max(1, min(2000, int(p.get('taktov', 32)))),
+           'chasti': [{'imya': str(c.get('imya', ''))[:40], 'ot': float(c['ot']), 'do': float(c['do'])} for c in p.get('chasti', [])][:64],
+           'istochniki': {}, 'dorozhki': []}
+    for k, v in (p.get('istochniki') or {}).items():
+        if re.fullmatch(r'[A-Za-z0-9а-яА-ЯёЁ_-]{1,60}', k) and isinstance(v, dict):
+            out['istochniki'][k] = {x: v[x] for x in ('fayl', 'sek', 'imya', 'polka') if x in v}
+    for d in (p.get('dorozhki') or [])[:64]:
+        dd = {'id': str(d['id'])[:16], 'imya': str(d.get('imya', ''))[:40], 'cvet': str(d.get('cvet', '#F2C230'))[:9],
+              'vid': 'noty' if d.get('vid') == 'noty' else 'zvuk', 'instr': str(d.get('instr', ''))[:20],
+              'grom': max(0.0, min(2.0, float(d.get('grom', 1.0)))), 'pan': max(-1.0, min(1.0, float(d.get('pan', 0.0)))),
+              'mute': bool(d.get('mute')), 'solo': bool(d.get('solo')), 'klipy': []}
+        for k in (d.get('klipy') or [])[:2000]:
+            kk = {'id': str(k['id'])[:16], 'nachalo': max(0.0, float(k['nachalo'])), 'dlit': max(0.01, float(k['dlit'])),
+                  'grom': max(0.0, min(2.0, float(k.get('grom', 1.0))))}
+            if 'noty' in k:
+                kk['noty'] = [[max(0.0, float(n[0])), max(0.01, float(n[1])), max(0, min(127, int(n[2]))), max(1, min(127, int(n[3])))]
+                              for n in k['noty'][:4000]]
+            else:
+                if k.get('ist') not in out['istochniki']:
+                    continue
+                kk['ist'] = k['ist']
+                kk['smeshch'] = max(0.0, float(k.get('smeshch', 0.0)))
+            if k.get('zametka'):
+                kk['zametka'] = str(k['zametka'])[:300]
+            dd['klipy'].append(kk)
+        out['dorozhki'].append(dd)
+    return out
+
+
+def polka():
+    try:
+        return json.load(open(os.path.join(POLKI, 'polka.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+
+
+def biblioteka():
+    pal = None
+    try:
+        pal = palitra_modul()
+    except Exception:                                                  # noqa: BLE001
+        pass
+    return {'polka': [{'id': z.get('id'), 'imya': z.get('imya'), 'vid': z.get('vid'), 'licenziya': z.get('licenziya')}
+                      for z in polka() if '/ucheba/' not in str(z.get('fayl', ''))][:500],
+            'palitra': [{'nomer': i + 1, 'imya': n} for i, n in enumerate(pal.GM)] if pal else [],
+            'udarnye': pal.UDARNYE if pal else {}}
+
+
+def panel_html():
+    import importlib.machinery
+    m = importlib.machinery.SourceFileLoader('trek_panel_m', PANEL).load_module()
+    return m.PANEL
+
+
+def server(bind='0.0.0.0'):
+    kluch()
+    s = Server((bind, PORT), H)
+    print('trek: панель на %d (шлем — 127.0.0.1, домашняя сеть — по ключу)' % PORT, flush=True)
+    s.serve_forever()
+
+
+# ---------------- команды Плюса ----------------
+
+def takt_v_doli(t, p):
+    return (float(t) - 1) * 4.0 if t else None
+
+
+def pokazat(pid):
+    p = zagruzit(pid)
+    t = ['«%s»: %.0f BPM%s, версия %d, дорожек %d.' % (p.get('imya'), p.get('bpm'), (', ' + p['lad']) if p.get('lad') else '',
+                                                       p.get('versiya', 0), len(p['dorozhki']))]
+    for d in p['dorozhki']:
+        kl = ', '.join('%s т.%g–%g%s' % (k['id'], k['nachalo'] / 4 + 1, (k['nachalo'] + k['dlit']) / 4 + 1,
+                                        (' «%s»' % k['zametka']) if k.get('zametka') else '') for k in d['klipy'])
+        t.append('  %s %s [%s%s]%s: %s' % (d['id'], d['imya'], d['vid'], (' ' + d['instr']) if d.get('instr') else '',
+                                          ' MUTE' if d.get('mute') else '', kl or 'пусто'))
+    return 0, '\n'.join(t)
+
+
+def opcii(a, imena):
+    o, ost, i = {}, [], 0
+    while i < len(a):
+        if a[i] in imena and i + 1 < len(a):
+            o[a[i]] = a[i + 1]; i += 2
+        else:
+            ost.append(a[i]); i += 1
+    return o, ost
+
+
+def glavnaya(a):
+    if not a or a[0] in ('-h', '--help', 'pomosh'):
+        return 0, __doc__.strip()
+    k, r = a[0], a[1:]
+    if k == 'server':
+        server('127.0.0.1' if 'lo' in r else '0.0.0.0')
+        return 0, ''
+    if k == 'spisok':
+        sp = proekty()
+        return 0, ('Проекты: ' + '; '.join('%s (%s, %d дор., v%d)' % (x['imya'], x['id'], x['dorozhek'], x['versiya']) for x in sp)
+                   if sp else 'Проектов нет: trek novyj ИМЯ [bpm 130].')
+    if k == 'novyj':
+        o, ost = opcii(r, ('bpm', 'lad'))
+        if not ost:
+            return 1, 'trek novyj ИМЯ [bpm 130] [lad "A minor"]'
+        pid, sozdan = novyj(' '.join(ost), float(o.get('bpm', 120)), o.get('lad', ''))
+        return 0, ('Проект «%s» создан. Панель: окно «Плюс · Трек» в мосте.' if sozdan else 'Проект «%s» уже есть.') % pid
+    if k == 'panel':
+        return 0, 'http://127.0.0.1:%d/%s' % (PORT, ('p/' + slug(r[0])) if r else '')
+    if not r:
+        return 1, __doc__.strip()
+    pid = slug(r[0])
+    if not os.path.exists(os.path.join(papka(pid), 'proekt.json')):
+        return 1, 'Проекта «%s» нет (trek spisok).' % r[0]
+    if k == 'pokazat':
+        return pokazat(pid)
+    if k == 'sobrat':
+        return sobrat(pid)
+    if k == 'zvuk':
+        o, ost = opcii(r[1:], ('na', 'dorozhka', 'dlit'))
+        if not ost or not os.path.isfile(ost[0]):
+            return 1, 'trek zvuk ИМЯ ФАЙЛ [na ТАКТ] [dorozhka ИМЯ] [dlit ТАКТОВ]'
+        if '/ucheba/' in os.path.abspath(ost[0]) + '/':
+            return 1, 'Это учёба — чужие ноты в треки не идут.'
+        with ZAMOK:
+            p = zagruzit(pid)
+            kl = istochnik_dobavit(pid, p, ost[0])
+            d = dorozhka(p, o.get('dorozhka') or os.path.splitext(os.path.basename(ost[0]))[0][:30], 'zvuk')
+            sek = p['istochniki'][kl]['sek']
+            dl = float(o['dlit']) * 4 if o.get('dlit') else round(sek / (60.0 / float(p['bpm'])), 3)
+            nach = takt_v_doli(o.get('na', 1), p)
+            d['klipy'].append({'id': nov_id(p, 'k'), 'ist': kl, 'nachalo': nach, 'dlit': dl, 'smeshch': 0.0, 'grom': 1.0})
+            p['taktov'] = max(int(p.get('taktov', 32)), int((nach + dl) / 4) + 1)
+            v = sohranit(pid, p)
+        return 0, 'Звук «%s» — дорожка «%s», такт %s, %.1f долей. Версия %d.' % (kl, d['imya'], o.get('na', 1), dl, v)
+    if k == 'noty':
+        o, ost = opcii(r[1:], ('na', 'dorozhka'))
+        if len(ost) < 2:
+            return 1, 'trek noty ИМЯ ИНСТР НОТЫ [na ТАКТ] [dorozhka ИМЯ]'
+        pal = palitra_modul()
+        try:
+            prog = pal.instrument(ost[0])
+            part = pal.razobrat_noty(ost[1:])
+        except ValueError as e:
+            return 1, str(e)
+        noty, t = [], 0.0
+        for vys, dl in part:
+            for v_ in vys:
+                noty.append([t, dl, v_, 100])
+            t += dl
+        with ZAMOK:
+            p = zagruzit(pid)
+            imya_d = o.get('dorozhka') or ('Ударные' if prog is None else pal.GM[prog])
+            d = dorozhka(p, imya_d, 'noty')
+            d['instr'] = 'udarnye' if prog is None else 'gm:%d' % (prog + 1)
+            nach = takt_v_doli(o.get('na', 1), p)
+            d['klipy'].append({'id': nov_id(p, 'k'), 'nachalo': nach, 'dlit': t, 'grom': 1.0, 'noty': noty})
+            p['taktov'] = max(int(p.get('taktov', 32)), int((nach + t) / 4) + 1)
+            v = sohranit(pid, p)
+        return 0, 'Ноты (%d) — дорожка «%s», такт %s. Версия %d.' % (len(noty), d['imya'], o.get('na', 1), v)
+    if k == 'ubrat':
+        if len(r) < 3 or r[1] not in ('dorozhka', 'klip'):
+            return 1, 'trek ubrat ИМЯ dorozhka|klip ID'
+        with ZAMOK:
+            p = zagruzit(pid)
+            if r[1] == 'dorozhka':
+                n = len(p['dorozhki']); p['dorozhki'] = [d for d in p['dorozhki'] if d['id'] != r[2]]; ubr = n - len(p['dorozhki'])
+            else:
+                ubr = 0
+                for d in p['dorozhki']:
+                    n = len(d['klipy']); d['klipy'] = [x for x in d['klipy'] if x['id'] != r[2]]; ubr += n - len(d['klipy'])
+            if not ubr:
+                return 1, 'Нет «%s».' % r[2]
+            v = sohranit(pid, p)
+        return 0, 'Убрал %s. Версия %d.' % (r[2], v)
+    return 1, __doc__.strip()
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    if tekst:
+        print(tekst)
+    sys.exit(kod)

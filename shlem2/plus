@@ -106,6 +106,8 @@ while :; do
   # видно), один; каждое окно — ещё один зритель того же tmux «plus». Нет ttyd — окно скажет, что поставить
   command -v ttyd > /dev/null && ! pgrep -x ttyd > /dev/null && setsid nohup nice -n 10 ttyd -p 7681 -i lo -W \
     -t fontSize=16 -t disableLeaveAlert=true tmux -u attach -t plus >> /tmp/ttyd.log 2>&1 < /dev/null &
+  # 16.12: трек-проект и панель (окно моста «Плюс · Трек», телефон — по ссылке с ключом): `trek server`, один
+  pgrep -f "[t]rek server" > /dev/null || setsid nohup nice -n 10 python3 /usr/local/bin/trek server >> /tmp/trek.log 2>&1 < /dev/null &
   # Режиссёр (05.11): сам сохраняет до 3 клипов по 5 минут в час, «Клип?» в ухо раз в 4,5 мин
   [ -x /usr/local/bin/rezhisser ] && setsid nohup /usr/local/bin/rezhisser demon >> /tmp/rezhisser.log 2>&1 < /dev/null &
   # Английский суфлёр (06.11): раз в 2 мин подсказка в ухо, перевод соведущей и ответ ей, учёт его английского

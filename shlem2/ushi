@@ -1195,6 +1195,34 @@ def taymery_tik(now):
         print(time.strftime('%H:%M:%S'), 'таймер:', imya, flush=True)
 
 
+PANEL_INBOX = os.environ.get('USHI_PANEL_INBOX', '/tmp/plusu-panel')
+PANEL_METKA = '(Александр с панели трека) '
+
+
+def panel_plusu():
+    """16.12: Александр пишет Плюсу с панели трека (шлем или телефон: распознанная речь или текст) — `trek` кладёт
+    сообщение в PANEL_INBOX, уши вписывают его Плюсу тем же путём, что голос (вопрос на экране — ждут). По одному."""
+    try:
+        imena = sorted(f for f in os.listdir(PANEL_INBOX) if f.endswith('.txt'))
+    except OSError:
+        return False
+    for f in imena[:1]:
+        put = os.path.join(PANEL_INBOX, f)
+        try:
+            t = ' '.join(open(put, encoding='utf-8').read().split())        # одной строкой: перевод строки = Enter
+        except OSError:
+            continue
+        if t and not v_plus(t[:1500], PANEL_METKA):
+            return False                               # экран занят — в следующий раз
+        try:
+            os.remove(put)
+        except OSError:
+            pass
+        print(time.strftime('%H:%M:%S'), 'панель → Плюсу:', t[:60], flush=True)
+        return True
+    return False
+
+
 def kompakt_avto(now=None):
     """Раз в 35–45 мин — тихая подготовка к компакту в лучший миг окна. Вернёт True, если отправили."""
     now = now or time.time()
@@ -3428,7 +3456,7 @@ def main():
     st, alive = stamp(), plus_alive()
     nst = nastroyki_st()
     sled = dict(alive=0, retr=0, golos=0, stamp=0, zhdut=0,
-                pamyat=0, kompakt=0, taymer=0)
+                pamyat=0, kompakt=0, taymer=0, panel=0)
     vyzov = None       # Ава на паузе с этого времени
     podyom = 0.0       # когда подняли после убийства
     chat = Chat(plus_alive)
@@ -3455,6 +3483,12 @@ def main():
                 kompakt_avto(now)
             except Exception as e:
                 print(time.strftime('%H:%M:%S'), 'компакт сам:', type(e).__name__, flush=True)
+        if now > sled['panel'] and alive:
+            sled['panel'] = now + 2
+            try:
+                panel_plusu()
+            except Exception as e:
+                print(time.strftime('%H:%M:%S'), 'панель → Плюсу:', type(e).__name__, e, flush=True)
         if now > sled['taymer'] and alive:
             sled['taymer'] = now + 5
             try:
