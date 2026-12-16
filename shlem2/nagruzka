@@ -397,7 +397,7 @@ class Povodok:
         self.otpushcheno = False  # Александр сказал «в полную» — до конца эфира не трогаем
         self.tesno = 0            # шагов подряд, когда бридж говорит «тесно»
         self.yadro = yadro_slaboe()
-        self.dva = yadra_slabye(2)
+        self.dva = yadra_slabye(max(1, min(2, len(os.sched_getaffinity(0)) - 1)))   # хоть одно ядро — свободно (CI: 2 ядра)
         self.zapisat()
 
     def zapisat(self):
