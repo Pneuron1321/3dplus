@@ -1042,6 +1042,100 @@ class Kusok:
         return BYSTREE if self.bystro else TEMP
 
 
+TELEFON = os.environ.get('GOLOS_TELEFON', '/tmp/plus-telefon')
+TELEFON_SLUSHAYU = 40           # с телефона «🔊 включён» не приходило дольше — синтез для телефона не делаем
+
+
+def lenta_dobavit(z, papka=None):
+    """Строка в ленту «Связи» (формат и замок — как у trek.lenta_dobavit). Ответ — её номер."""
+    papka = papka or TELEFON
+    os.makedirs(papka, exist_ok=True)
+    with open(os.path.join(papka, 'lenta.lock'), 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            n = int(open(os.path.join(papka, 'n')).read().strip() or 0) + 1
+        except (OSError, ValueError):
+            n = 1
+        with open(os.path.join(papka, 'lenta.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(z, n=n, t=round(time.time(), 2)), ensure_ascii=False) + '\n')
+        with open(os.path.join(papka, 'n.tmp'), 'w') as f:
+            f.write(str(n))
+        os.replace(os.path.join(papka, 'n.tmp'), os.path.join(papka, 'n'))
+    return n
+
+
+class TelefonGolos:
+    """Э1–Э2 (16.12, Александр: «кнопка, по которой я включу-выключу его голос ответа у меня на телефоне; не влияет на
+    голос в шлеме»). Ответы Плюса (хук, вступление, рация, «только в ухо») — текстом в ленту «Связи» всегда, а голосом —
+    mp3 для телефона, только пока там включён 🔊 (страница трогает /tmp/plus-telefon/slushayu). Своя очередь и свой поток:
+    «тихо», «выключена», перебивание чатом и режим «в ухо» шлема её не трогают, и наоборот. Синтез — тем же путём с кэшем."""
+    VIDY = PLUS_VIDY + ('uho',)
+
+    def __init__(self, g, papka=None):
+        self.g, self.papka = g, papka or TELEFON
+        self.skazano = []
+        self.q = []
+        self.cv = threading.Condition()
+        self.potok = None
+
+    def slushayut(self):
+        try:
+            return time.time() - os.path.getmtime(os.path.join(self.papka, 'slushayu')) < TELEFON_SLUSHAYU
+        except OSError:
+            return False
+
+    def prinyat(self, vid, raw):
+        if vid == 'pre':
+            _, tekst = iz_transkripta(raw)
+        elif vid == 'hook':
+            tekst = iz_huka(raw)
+        else:
+            tekst = raw
+        if vid in PLUS_VIDY:
+            tekst, _ = tolko_v_uho(tekst)
+        tekst = (tekst or '').strip()
+        klyuch = re.sub(r'\W+', '', tekst.lower())
+        if not klyuch or klyuch in self.skazano or klyuch in ('тихо', 'молчу'):
+            return None
+        self.skazano = (self.skazano + [klyuch])[-20:]
+        n = lenta_dobavit({'kto': 'plus', 'tekst': tekst[:4000]}, self.papka)
+        if self.slushayut():
+            with self.cv:
+                self.q.append((n, bez_imeni(dlya_uha(tekst))))
+                self.cv.notify_all()
+            if self.potok is None:
+                self.potok = threading.Thread(target=self.rabota, daemon=True)
+                self.potok.start()
+        return n
+
+    def rabota(self):
+        while True:
+            with self.cv:
+                while not self.q:
+                    self.cv.wait()
+                n, tekst = self.q.pop(0)
+            self.ozvuchit(n, tekst)
+
+    def ozvuchit(self, n, tekst):
+        for i, p in enumerate(porcii(tekst)):
+            if not self.slushayut():
+                return                                    # выключил 🔊 — дальше не синтезируем
+            put = os.path.join(self.papka, '%d-%d.mp3' % (n, i))
+            try:
+                ok = self.g.gotovyy(' '.join(p), TEMP, put)
+            except Exception as e:
+                log('телефон: синтез %s' % type(e).__name__)
+                ok = False
+            if ok:
+                lenta_dobavit({'kto': 'zvuk', 'k': n, 'fayl': os.path.basename(put)}, self.papka)
+        try:                                              # последние 120 mp3
+            vse = sorted((os.path.join(self.papka, x) for x in os.listdir(self.papka) if x.endswith('.mp3')), key=os.path.getmtime)
+            for x in vse[:-120]:
+                os.remove(x)
+        except OSError:
+            pass
+
+
 class Golos:
     def __init__(self, sintez=None, termux=Termux, most=Most, dosluh=None, dlit=None, titr=False, most_oba=None,
                  efir=None, mik=None):
@@ -1058,6 +1152,7 @@ class Golos:
         self.kuda = None                           # куда звучала последняя порция (/tmp/golos.kuda)
         self.most_sloman_do = 0.0  # самооткат: мост не сыграл «вслух» — до этого времени play-audio
         self.q = []
+        self.telefon = TelefonGolos(self)          # 16.12: лента «Связи» и голос Плюса на телефоне — своей очередью
         self.cv = threading.Condition()
         self.igrok = None          # звучащий кусок: проигрыватель
         self.n = 0
@@ -1199,6 +1294,11 @@ class Golos:
         except ValueError:
             return
         glavnyy = vid in ('hook', 'potok0')   # начало ответа: метки zamer
+        if vid in TelefonGolos.VIDY and t >= self.start - 30:      # 16.12: телефону — до «тихо» и «выключена» (своё)
+            try:
+                self.telefon.prinyat(vid, raw)
+            except Exception as e:
+                log('телефон: %s %s' % (type(e).__name__, str(e)[:80]))
         if t < self.st or t < self.start - 30 or os.path.exists(OFF):
             if glavnyy:                    # свидетелю zamer: молчит нарочно, не сломалась
                 metka('molchit', ns, 'выключена, оборвано или устарело')

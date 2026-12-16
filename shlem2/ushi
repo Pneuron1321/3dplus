@@ -1197,11 +1197,35 @@ def taymery_tik(now):
 
 PANEL_INBOX = os.environ.get('USHI_PANEL_INBOX', '/tmp/plusu-panel')
 PANEL_METKA = '(Александр с панели трека) '
+SVYAZ_METKA = '(Александр с телефона) '
+LENTA = os.environ.get('USHI_LENTA', '/tmp/plus-telefon')     # лента «Связи» (trek): отметки доставки
+_panel_zhdyot = {}
+
+
+def lenta_otmetka(z):
+    """Строка в ленту «Связи» (формат и замок — как у trek.lenta_dobavit)."""
+    import fcntl
+    try:
+        os.makedirs(LENTA, exist_ok=True)
+        with open(os.path.join(LENTA, 'lenta.lock'), 'a') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                n = int(open(os.path.join(LENTA, 'n')).read().strip() or 0) + 1
+            except (OSError, ValueError):
+                n = 1
+            with open(os.path.join(LENTA, 'lenta.jsonl'), 'a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(z, n=n, t=round(time.time(), 2)), ensure_ascii=False) + '\n')
+            with open(os.path.join(LENTA, 'n.tmp'), 'w') as f:
+                f.write(str(n))
+            os.replace(os.path.join(LENTA, 'n.tmp'), os.path.join(LENTA, 'n'))
+    except OSError:
+        pass
 
 
 def panel_plusu():
-    """16.12: Александр пишет Плюсу с панели трека (шлем или телефон: распознанная речь или текст) — `trek` кладёт
-    сообщение в PANEL_INBOX, уши вписывают его Плюсу тем же путём, что голос (вопрос на экране — ждут). По одному."""
+    """16.12: Александр пишет Плюсу с панели трека или со страницы «Связь» (шлем или телефон: текст или диктовка) — `trek`
+    кладёт сообщение в PANEL_INBOX, уши вписывают его Плюсу тем же путём, что голос (вопрос на экране — ждут). По одному.
+    В ленту «Связи» — ✓✓ (вписано) или ⏳ (ждёт; раз в минуту)."""
     try:
         imena = sorted(f for f in os.listdir(PANEL_INBOX) if f.endswith('.txt'))
     except OSError:
@@ -1212,12 +1236,17 @@ def panel_plusu():
             t = ' '.join(open(put, encoding='utf-8').read().split())        # одной строкой: перевод строки = Enter
         except OSError:
             continue
-        if t and not v_plus(t[:1500], PANEL_METKA):
-            return False                               # экран занят — в следующий раз
+        if t and not v_plus(t[:1500], SVYAZ_METKA if '.svyaz.' in f else PANEL_METKA):
+            if time.time() - _panel_zhdyot.get(f, 0) > 60:              # экран занят — в следующий раз
+                _panel_zhdyot[f] = time.time()
+                lenta_otmetka({'kto': 'sys', 'id': f, 'zhdyot': 1})
+            return False
         try:
             os.remove(put)
         except OSError:
             pass
+        _panel_zhdyot.pop(f, None)
+        lenta_otmetka({'kto': 'sys', 'id': f, 'dostavleno': 1})
         print(time.strftime('%H:%M:%S'), 'панель → Плюсу:', t[:60], flush=True)
         return True
     return False
