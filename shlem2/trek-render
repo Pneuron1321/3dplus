@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""trek-render — мост между треком Плюса (его render.py: свой движок звука, свои дорожки и своё сведение) и панелью трека
+(17.12, шаг 1 «точного рендера»: Александр — «развить его возможности до профессиональных… качество его самостоятельной
+работы и моего взаимодействия с ним»). Зовёт `trek`; живёт в /opt/razbor (numpy), сам перезапускается туда.
+
+Договор с render.py (трек 2 ему уже следует; правило — в CLAUDE.md Плюса, «идея важнее упаковки»):
+  BPM, SEC = [(часть, такт_от, такт_до)], STEM_FUNCS = {дорожка: функция}, STEMS (папка .npy), OUT_WAV, mix().
+  Необязательно: LAD («F minor»), IMYA.
+
+  trek-render info RENDER.py                 — JSON: темп, части, дорожки, частота, где стемы
+  trek-render prevyu RENDER.py КУДА          — каждый стем → КУДА/ИМЯ.mp3 + волна (50/с и 1000/с) + тихие части (JSON)
+  trek-render svesti RENDER.py PLAN.json КУДА — дорожки панели → стемы в КУДА/stems (нетронутые — ссылкой на исходный),
+                                               его же mix() → КУДА/svedenie.wav (JSON: ok, wav, sek)
+"""
+import json
+import os
+import sys
+
+VENV = os.environ.get('RAZBOR_VENV', '/opt/razbor')
+
+
+def v_venv():
+    import importlib.util
+    if importlib.util.find_spec('numpy') and importlib.util.find_spec('soundfile'):
+        return
+    py = os.path.join(VENV, 'bin', 'python')
+    if os.path.exists(py) and not os.environ.get('TREK_RENDER_V_VENV'):
+        os.environ['TREK_RENDER_V_VENV'] = '1'
+        os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
+    print(json.dumps({'ok': False, 'oshibka': 'нет numpy/soundfile: razbor ustanovka'}, ensure_ascii=False))
+    sys.exit(1)
+
+
+def modul(put):
+    """render.py как модуль (верх файла только объявляет; сборка и сведение — по вызову)."""
+    import importlib.util
+    import contextlib
+    put = os.path.abspath(put)
+    sys.path.insert(0, os.path.dirname(put))
+    spec = importlib.util.spec_from_file_location('render_plus', put)
+    m = importlib.util.module_from_spec(spec)
+    with contextlib.redirect_stdout(sys.stderr):
+        spec.loader.exec_module(m)
+    for k in ('BPM', 'SEC', 'STEM_FUNCS', 'STEMS', 'mix'):
+        if not hasattr(m, k):
+            raise ValueError('в render.py нет %s — договор: BPM, SEC, STEM_FUNCS, STEMS, OUT_WAV, mix()' % k)
+    return m
+
+
+def sr_of(m):
+    for k in ('SR',):
+        if hasattr(m, k):
+            return int(getattr(m, k))
+    M = getattr(m, 'M', None)
+    return int(getattr(M, 'SR', 44100))
+
+
+def info(put):
+    m = modul(put)
+    est = [s for s in m.STEM_FUNCS if os.path.exists(os.path.join(m.STEMS, s + '.npy'))]
+    return {'ok': True, 'bpm': float(m.BPM), 'sec': [[str(a), int(b), int(c)] for a, b, c in m.SEC], 'stems': list(m.STEM_FUNCS),
+            'gotovye': est, 'sr': sr_of(m), 'papka': m.STEMS, 'lad': getattr(m, 'LAD', ''), 'imya': getattr(m, 'IMYA', ''),
+            'opisanie': (m.__doc__ or '').strip().splitlines()[0][:200] if m.__doc__ else ''}
+
+
+def mp3(x, sr, kuda):
+    import subprocess
+    p = subprocess.Popen(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'f32le', '-ar', str(sr), '-ac', '2', '-i', 'pipe:0',
+                          '-b:a', '160k', kuda], stdin=subprocess.PIPE)
+    import numpy as np
+    shag = sr * 20
+    for i in range(0, x.shape[1], shag):
+        p.stdin.write(np.ascontiguousarray(x[:, i:i + shag].T, dtype=np.float32).tobytes())
+    p.stdin.close()
+    return p.wait() == 0
+
+
+def prevyu(put, kuda, hvost_sek=2.0):
+    """Стемы → превью панели КУСКАМИ ПО ЧАСТЯМ (11 дорожек по 3 мин целиком — ~800 МБ в браузере; айфон не потянет):
+    КУДА/СТЕМ~ЧАСТЬ.mp3 (часть + 2 с хвоста ревербера), волна 50/с и 1000/с. Часть, где стем молчит (тише −60 дБ от пика),
+    — tiho; молчит, кроме хвоста прошлой части, — hvost: сколько секунд хвоста (клип прошлой части продлят)."""
+    import numpy as np
+    m = modul(put)
+    sr = sr_of(m)
+    bar = 240.0 / float(m.BPM)
+    os.makedirs(kuda, exist_ok=True)
+    out = {}
+    for s in m.STEM_FUNCS:
+        f = os.path.join(m.STEMS, s + '.npy')
+        if not os.path.exists(f):
+            continue
+        x = np.load(f, mmap_mode='r')
+        if x.ndim == 1:
+            x = np.stack([x, x])
+        n = x.shape[1]
+        mono = np.abs(np.asarray(x[0], np.float32)) + np.abs(np.asarray(x[1], np.float32))
+        pik = float(mono.max()) or 1.0
+        porog = pik * 0.001
+        chasti = {}
+        for ci, (nm, a, b) in enumerate(m.SEC):
+            i0 = int(round(a * bar * sr))
+            i1 = n if ci == len(m.SEC) - 1 else min(n, int(round(b * bar * sr)))
+            seg = mono[i0:i1]
+            gromko = np.where(seg >= porog)[0]
+            z = {'ot': round(i0 / sr, 6), 'tiho': len(gromko) == 0, 'hvost': 0.0}
+            if len(gromko) and ci and gromko[0] < sr * 0.01 and gromko[-1] < sr * 1.0:
+                tail = seg[:int(sr * 1.0)]
+                if float(mono[max(0, i0 - int(sr * 0.05)):i0].max(initial=0.0)) >= porog:   # звук тянется из прошлой части
+                    z['tiho'] = True
+                    z['hvost'] = round(float(np.where(tail >= porog)[0][-1] + 1) / sr, 4)
+            if not z['tiho']:
+                i2 = min(n, i1 + int(hvost_sek * sr))
+                kus = x[:, i0:i2]
+                if not mp3(kus, sr, os.path.join(kuda, '%s~%s.mp3' % (s, nm))):
+                    raise OSError('ffmpeg не сжал %s~%s' % (s, nm))
+                mk = mono[i0:i2]
+                k = sr // 50
+                json.dump([round(float(mk[i:i + k].max()) / pik, 3) for i in range(0, len(mk), k)],
+                          open(os.path.join(kuda, '%s~%s.volna.json' % (s, nm)), 'w'))
+                k = max(1, sr // 1000)
+                nb = len(mk) // k
+                v1k = (np.asarray(mk[:nb * k]).reshape(nb, k).max(1) / pik * 255 + 0.5).clip(0, 255).astype(np.uint8)
+                open(os.path.join(kuda, '%s~%s.volna1k.bin' % (s, nm)), 'wb').write(v1k.tobytes())
+                z['sek'] = round((i2 - i0) / sr, 4)
+            chasti[nm] = z
+        out[s] = {'npy': f, 'sek': round(n / sr, 4), 'chasti': chasti}
+    return {'ok': True, 'stems': out, 'sr': sr, 'bpm': float(m.BPM), 'sec': [[str(a), int(b), int(c)] for a, b, c in m.SEC]}
+
+
+def chitat(ist, sr):
+    """Источник клипа → (2, N) float32 на частоте sr: стем .npy (по mmap) или звук панели (wav, переводим частоту)."""
+    import numpy as np
+    if ist.get('npy'):                                         # кусок стема: с ist['ot'] секунд
+        x = np.load(ist['npy'], mmap_mode='r')
+        x = x if x.ndim == 2 else np.stack([x, x])
+        return x[:, int(round(float(ist.get('ot', 0.0)) * sr)):]
+    import soundfile as sf
+    y, s0 = sf.read(ist['wav'], dtype='float32', always_2d=True)
+    y = y.T
+    if y.shape[0] == 1:
+        y = np.concatenate([y, y])
+    if s0 != sr:
+        import scipy.signal as ss
+        from math import gcd
+        g = gcd(int(sr), int(s0))
+        y = ss.resample_poly(y, sr // g, s0 // g, axis=1).astype(np.float32)
+    return y
+
+
+def svesti(put, plan_f, kuda):
+    """PLAN: {"bpm", "dorozhki": [{"stem"|null, "grom", "pan", "klipy": [{"ist": {...}, "smeshch", "nachalo", "dlit", "grom",
+    "fin", "fout"}]}], "prochee": "fx"}. Дорожка со стемом и без правок — ссылкой на исходник (память и диск шлема)."""
+    import numpy as np
+    m = modul(put)
+    sr = sr_of(m)
+    plan = json.load(open(plan_f, encoding='utf-8'))
+    spb = 60.0 / float(plan['bpm'])
+    st_dir = os.path.join(kuda, 'stems')
+    os.makedirs(st_dir, exist_ok=True)
+    for f in os.listdir(st_dir):
+        os.remove(os.path.join(st_dir, f))
+    n = None
+    for s in m.STEM_FUNCS:                                     # длина трека — как у его стемов
+        f = os.path.join(m.STEMS, s + '.npy')
+        if os.path.exists(f):
+            n = np.load(f, mmap_mode='r').shape[-1]
+            break
+    if n is None:
+        return {'ok': False, 'oshibka': 'стемов нет — сначала render.py build'}
+    sobrano, svoi = {}, []
+    for d in plan['dorozhki']:
+        s = d.get('stem') or plan.get('prochee') or 'fx'
+        if d.get('tozhdestvo') and d.get('stem') and s not in sobrano:
+            svoi.append(s)                                     # без правок — исходный стем как есть
+            continue
+        buf = sobrano.get(s)
+        if buf is None:
+            buf = np.zeros((2, n), np.float32)
+            if s in svoi:                                      # «чужая» дорожка падает на нетронутый стем — берём его в сумму
+                svoi.remove(s)
+                buf += np.load(os.path.join(m.STEMS, s + '.npy'), mmap_mode='r')[:, :n]
+            sobrano[s] = buf
+        pan = max(-1.0, min(1.0, float(d.get('pan', 0.0))))
+        gl, gr = min(1.0, 1 - pan) * float(d.get('grom', 1.0)), min(1.0, 1 + pan) * float(d.get('grom', 1.0))
+        klipy = sorted(d['klipy'], key=lambda k: k['nachalo'])
+        kesh = {}
+        for j, k in enumerate(klipy):
+            key = json.dumps(k['ist'], sort_keys=True)
+            if key not in kesh:
+                kesh[key] = chitat(k['ist'], sr)
+            x = kesh[key]
+            a = int(round(float(k['smeshch']) * sr))
+            dl = int(round(float(k['dlit']) * spb * sr))
+            t0 = int(round(float(k['nachalo']) * spb * sr))
+            if t0 >= n:
+                continue
+            dl = min(dl, x.shape[1] - a, n - t0)
+            if dl <= 0:
+                continue
+            seg = np.array(x[:, a:a + dl], np.float32) * float(k.get('grom', 1.0))
+            # края: заданные плавные или 3 мс на настоящем срезе (стык с соседом из того же места — не срез)
+            pred = klipy[j - 1] if j else None
+            sled = klipy[j + 1] if j + 1 < len(klipy) else None
+            fin = float(k.get('fin') or 0) or (0 if (pred is not None and pred['ist'] == k['ist'] and abs(float(pred['smeshch']) + float(pred['dlit']) * spb - float(k['smeshch'])) < 0.002
+                                                     and abs(float(pred['nachalo']) + float(pred['dlit']) - float(k['nachalo'])) < 1e-4) else 0.003)
+            fout = float(k.get('fout') or 0) or (0 if (sled is not None and sled['ist'] == k['ist'] and abs(float(k['smeshch']) + float(k['dlit']) * spb - float(sled['smeshch'])) < 0.002
+                                                       and abs(float(k['nachalo']) + float(k['dlit']) - float(sled['nachalo'])) < 1e-4) else 0.003)
+            ni, no = min(dl // 2, int(fin * sr)), min(dl // 2, int(fout * sr))
+            if ni:
+                seg[:, :ni] *= np.linspace(0, 1, ni, dtype=np.float32)
+            if no:
+                seg[:, -no:] *= np.linspace(1, 0, no, dtype=np.float32)
+            buf[0, t0:t0 + dl] += seg[0] * gl
+            buf[1, t0:t0 + dl] += seg[1] * gr
+        del kesh
+    for s in m.STEM_FUNCS:                                     # нет на панели: молчал весь трек — как есть; убрали — тишина
+        if s not in sobrano and s not in svoi:
+            if s in plan.get('tihie', []) and os.path.exists(os.path.join(m.STEMS, s + '.npy')):
+                svoi.append(s)
+            else:
+                sobrano[s] = np.zeros((2, n), np.float32)
+    for s, buf in sobrano.items():
+        np.save(os.path.join(st_dir, s + '.npy'), buf)
+    for s in svoi:
+        os.symlink(os.path.join(m.STEMS, s + '.npy'), os.path.join(st_dir, s + '.npy'))
+    del sobrano
+    out = os.path.join(kuda, 'svedenie.wav')
+    m.STEMS = st_dir                                           # его mix() — по нашим стемам, в наш файл (его трек не трогаем)
+    m.OUT_WAV = out
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        m.mix()
+    import soundfile as sf
+    return {'ok': os.path.exists(out), 'wav': out, 'sek': round(sf.info(out).duration, 2) if os.path.exists(out) else 0,
+            'pravleno': sorted(s for s in os.listdir(st_dir) if not os.path.islink(os.path.join(st_dir, s)))}
+
+
+def glavnaya(a):
+    if len(a) < 2 or a[0] not in ('info', 'prevyu', 'svesti'):
+        print(__doc__.strip()); return 1
+    v_venv()
+    try:
+        r = info(a[1]) if a[0] == 'info' else prevyu(a[1], a[2]) if a[0] == 'prevyu' else svesti(a[1], a[2], a[3])
+    except Exception as e:                                     # noqa: BLE001 — ответ trek всегда JSON
+        r = {'ok': False, 'oshibka': '%s: %s' % (type(e).__name__, str(e)[:300])}
+    print(json.dumps(r, ensure_ascii=False))
+    return 0 if r.get('ok') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(glavnaya(sys.argv[1:]))

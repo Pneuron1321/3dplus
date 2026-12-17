@@ -1,0 +1,312 @@
+#!/opt/sluh/bin/python
+"""sluh — слух Плюса: Whisper распознаёт фразу
+после «плюс плюс». Со stdin — пути к WAV, на
+каждый — строка JSON {text, lang, via}.
+Языки ru и en. Первая строка — {"ready": true}.
+04.12 (вечер английского: 14 фраз из 73 не дошли, ~15 пришли переводом, 12 — с чужим текстом):
+ - строка может быть JSON {"id": N, "wav": путь}: ответ несёт тот же id — уши не спутают его с опоздавшим;
+ - звук в облако — сжатым (opus через ffmpeg; 94 с — ~0,3 МБ вместо 3 МБ), ожидание — по длине;
+ - фраза длиннее KUSOK_MAKS режется по паузам на куски, у каждого куска свой язык (он мешает русский
+   с английским) — язык НИКОГДА не навязывается всей фразе: навязанный язык Whisper переводит;
+ - кусок, где Whisper назвал третий язык (болгарский, украинский…), — распознаётся и по-русски, и
+   по-английски, берётся уверенный (avg_logprob);
+ - местная модель — только для фраз до LOCAL_MAKS с: длинное на процессоре шлема идёт минутами.
+Есть ключ Groq (/root/.groq-key или GROQ_API_KEY,
+кладёт `kluch`) — фраза идёт в облако: Whisper
+large-v3, ~1 с, точность диктовки. Нет ключа,
+сети или лимит — локальная модель (via=local).
+Модель: SLUH_MODEL или файл /root/.sluh-model,
+иначе small. large-v3-turbo — точнее, медленнее.
+Потоки: SLUH_THREADS или /root/.sluh-threads, иначе 4.
+Локальная модель — запасная: с ключом Groq она
+грузится, только когда облако не ответило (~0,5 ГБ
+памяти; держать её всегда — шлем в игре по Meta
+убивал Termux с Плюсом). Без ключа — сразу.
+"""
+import array
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+import wave
+from concurrent.futures import ThreadPoolExecutor
+
+
+LANGS = ('ru', 'en')
+KUSOK_MAKS = float(os.environ.get('SLUH_KUSOK', 28))     # с: длиннее — режем по паузам
+KUSOK_OT = 15.0                                         # паузу ищем с этой секунды куска
+LOCAL_MAKS = float(os.environ.get('SLUH_LOCAL_MAKS', 20))
+GROQ = os.environ.get(
+    'SLUH_GROQ_URL',
+    'https://api.groq.com/openai/v1/audio/transcriptions')
+NAMES = {'russian': 'ru', 'ukrainian': 'uk',
+         'english': 'en'}
+
+
+def model_name():
+    if os.environ.get('SLUH_MODEL'):
+        return os.environ['SLUH_MODEL']
+    try:
+        return open('/root/.sluh-model').read().strip()
+    except OSError:
+        return 'small'
+
+
+def threads():
+    t = os.environ.get('SLUH_THREADS')
+    try:
+        t = t or open('/root/.sluh-threads').read()
+        return int(t.strip())
+    except (OSError, ValueError):
+        return 4
+
+
+_model = []
+
+
+def model():
+    """Локальная модель — при первой нужде."""
+    if not _model:
+        from faster_whisper import WhisperModel
+        log('загружаю локальную модель',
+            model_name() or 'small')
+        _model.append(WhisperModel(
+            model_name() or 'small',
+            device='cpu', compute_type='int8',
+            cpu_threads=threads()))
+    return _model[0]
+
+
+def load(path):
+    # WAV 16 кГц 16 бит → float32, без PyAV:
+    # свежий PyAV ломал faster-whisper 1.2
+    import numpy as np
+    with wave.open(path, 'rb') as w:
+        pcm = w.readframes(w.getnframes())
+    a = np.frombuffer(pcm, dtype=np.int16)
+    return a.astype(np.float32) / 32768.0
+
+
+def run(audio, lang=None):
+    return model().transcribe(
+        audio, beam_size=2, vad_filter=True,
+        language=lang,
+        condition_on_previous_text=False)
+
+
+def groq_key():
+    k = os.environ.get('GROQ_API_KEY')
+    try:
+        k = k or open('/root/.groq-key').read()
+    except OSError:
+        return None
+    return k.strip() or None
+
+
+def log(*a):
+    print(time.strftime('%H:%M:%S'), 'sluh:', *a,
+          file=sys.stderr, flush=True)
+
+
+def groq(data, key, lang=None, imya='fraza.wav', mime='audio/wav', timeout=8.0):
+    """Облако: (текст, язык, уверенность). Ключ не печатаем никогда."""
+    b = uuid.uuid4().hex
+    f = {'model': os.environ.get(
+             'SLUH_GROQ_MODEL', 'whisper-large-v3'),
+         'response_format': 'verbose_json',
+         'temperature': '0'}
+    if lang:
+        f['language'] = lang
+    body = b''.join(
+        ('--%s\r\nContent-Disposition: form-data; '
+         'name="%s"\r\n\r\n%s\r\n'
+         % (b, k, v)).encode() for k, v in f.items())
+    body += ('--%s\r\nContent-Disposition: form-data; '
+             'name="file"; filename="%s"\r\n'
+             'Content-Type: %s\r\n\r\n'
+             % (b, imya, mime)).encode()
+    body += data
+    body += ('\r\n--%s--\r\n' % b).encode()
+    req = urllib.request.Request(GROQ, data=body, headers={
+        'Authorization': 'Bearer ' + key,
+        'User-Agent': 'sluh/1.0',
+        'Content-Type':
+            'multipart/form-data; boundary=' + b})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read().decode('utf-8'))
+    lang = (d.get('language') or '').lower()
+    return d.get('text', '').strip(), NAMES.get(lang, lang), uverennost(d.get('segments') or [])
+
+
+def uverennost(segs):
+    """Средний avg_logprob кусков Whisper, по длительности (−9 — не знаем)."""
+    w = s = 0.0
+    for g in segs:
+        try:
+            dl = max(0.01, float(g.get('end', 0)) - float(g.get('start', 0)))
+            s += float(g.get('avg_logprob')) * dl
+            w += dl
+        except (TypeError, ValueError):
+            pass
+    return s / w if w else -9.0
+
+
+def pcm(path):
+    """(байты 16 бит моно, частота) из WAV."""
+    with wave.open(path, 'rb') as w:
+        return w.readframes(w.getnframes()), w.getframerate()
+
+
+def wav_bajty(raw, rate):
+    b = io.BytesIO()
+    with wave.open(b, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(raw)
+    return b.getvalue()
+
+
+def kuski(raw, rate, maks=None):
+    """Границы кусков (отсчёты): длиннее maks — режем в самом тихом месте (0,3 с) между KUSOK_OT и maks."""
+    maks = maks or KUSOK_MAKS
+    a = array.array('h', raw[:len(raw) // 2 * 2])
+    n = len(a)
+    out, pos = [], 0
+    okno, shag = int(0.3 * rate), int(0.05 * rate)
+    while n - pos > maks * rate:
+        lo, hi = pos + int(min(KUSOK_OT, maks / 2) * rate), pos + int(maks * rate) - okno
+        best, bs = None, lo
+        for st in range(lo, hi, shag):
+            e = sum(x * x for x in a[st:st + okno:8])
+            if best is None or e < best:
+                best, bs = e, st
+        cut = bs + okno // 2
+        out.append((pos, cut))
+        pos = cut
+    out.append((pos, n))
+    return out
+
+
+def szhat(wavb):
+    """(данные, имя, mime): opus 24 кбит/с через ffmpeg, если есть; иначе WAV как есть."""
+    ff = shutil.which('ffmpeg')
+    if ff:
+        try:
+            r = subprocess.run([ff, '-nostdin', '-v', 'error', '-f', 'wav', '-i', '-', '-ac', '1', '-c:a', 'libopus',
+                                '-b:a', '24k', '-f', 'ogg', '-'], input=wavb, capture_output=True, timeout=20)
+            if r.returncode == 0 and len(r.stdout) > 100:
+                return r.stdout, 'fraza.ogg', 'audio/ogg'
+        except Exception as e:
+            log('ffmpeg:', type(e).__name__, e)
+    return wavb, 'fraza.wav', 'audio/wav'
+
+
+def kusok_oblako(key, raw, rate):
+    """Кусок в облако: (текст, язык). Третий язык — оба варианта (ru, en), уверенный; навязать один —
+    Whisper переведёт (04.12: английская речь пришла русским и украинским переводом)."""
+    sek = len(raw) / 2.0 / rate
+    data, imya, mime = szhat(wav_bajty(raw, rate))
+    t = 8.0 + sek * 0.25 + len(data) / 40000.0          # 40 КБ/с — медленный Wi-Fi шлема
+    text, lang, lp = groq(data, key, None, imya, mime, t)
+    if text and lang not in LANGS:
+        varianty = [groq(data, key, l, imya, mime, t) for l in LANGS]
+        log('язык «%s» — ru %.2f, en %.2f' % (lang, varianty[0][2], varianty[1][2]))
+        text, lang, lp = max(varianty, key=lambda v: v[2])
+    return text, lang
+
+
+def oblako(raw, rate):
+    """(text, lang, кусков) из облака или None — тогда локально (короткое) или ошибка."""
+    key = groq_key()
+    if not key:
+        return None
+    gr = kuski(raw, rate)
+    chasti = [raw[a * 2:b * 2] for a, b in gr]
+
+    def odin(ch):
+        for popytka in (0, 1):                          # сеть мигнула — ещё раз
+            try:
+                return kusok_oblako(key, ch, rate)
+            except urllib.error.HTTPError as e:
+                why = {401: 'ключ не принят', 429: 'лимит',
+                       403: 'отказ (страна?)'}.get(e.code, '')
+                log('groq HTTP', e.code, why)
+                if e.code in (401, 403):
+                    return None
+            except Exception as e:
+                log('groq:', type(e).__name__, e)
+            time.sleep(0.5)
+        return None
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        res = list(ex.map(odin, chasti))
+    if any(r is None for r in res):
+        return None
+    text = ' '.join(r[0] for r in res if r[0]).strip()
+    dl = {}
+    for r in res:
+        dl[r[1]] = dl.get(r[1], 0) + len(r[0])
+    return text, (max(dl, key=dl.get) if dl else ''), len(res)
+
+
+def hear(path):
+    audio = load(path)
+    segs, info = run(audio)
+    lang = info.language
+    if lang not in LANGS:
+        # не ru/uk/en — переспросим лучшим из трёх
+        p = dict(info.all_language_probs or [])
+        lang = max(LANGS, key=lambda x: p.get(x, 0))
+        segs, info = run(audio, lang)
+    text = ' '.join(s.text.strip() for s in segs)
+    return text.strip(), lang
+
+
+def zapros(line):
+    """Строка stdin → (id или None, путь)."""
+    line = line.strip()
+    if line.startswith('{'):
+        d = json.loads(line)
+        return d.get('id'), d.get('wav', '')
+    return None, line
+
+
+def otvet(path):
+    raw, rate = pcm(path)
+    sek = len(raw) / 2.0 / rate
+    r = oblako(raw, rate)
+    if r:
+        return {'text': r[0], 'lang': r[1], 'via': 'groq', 'kuski': r[2], 'sek': round(sek, 1)}
+    if sek > LOCAL_MAKS and groq_key():   # облако есть, но не ответило: на процессоре шлема — минуты, честно «не успел»
+                                          # (без ключа — всё местно, как раньше)
+        return {'text': '', 'via': 'net', 'sek': round(sek, 1), 'dolgo': True,
+                'error': 'облако не ответило, а местно %.0f с речи распознавать минуты' % sek}
+    text, lang = hear(path)
+    return {'text': text, 'lang': lang, 'via': 'local', 'sek': round(sek, 1)}
+
+
+if __name__ == '__main__':
+    if not groq_key():
+        model()                  # без облака — модель сразу
+    print(json.dumps({'ready': True}), flush=True)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        uid, path = None, ''
+        try:
+            uid, path = zapros(line)
+            out = otvet(path)
+        except Exception as e:
+            print('sluh: %s: %r' % (path, e),
+                  file=sys.stderr, flush=True)
+            out = {'text': '',
+                   'error': '%s: %s' % (type(e).__name__, e)}
+        if uid is not None:
+            out['id'] = uid
+        print(json.dumps(out, ensure_ascii=False), flush=True)

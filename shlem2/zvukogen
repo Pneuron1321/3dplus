@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""zvukogen — ЗВУК ПО ОПИСАНИЮ (15.12, Александр: «найти любой необычный звук… например, наклейка отлепляется от стекла»).
+Генерирует прямо в шлеме, без сети после первой загрузки: Stable Audio Open Small (Stability AI и Arm, 2025, создан для
+процессоров Arm, как у Quest; до 11 с звука). Звук твой: модель — по Stability AI Community License (коммерция бесплатна
+при доходе меньше 1 млн $ в год), паспорт пишет, чем сделан. Описание — по-английски (модель понимает только английский):
+переведи сам, добавь условия — «slowly», «in a large empty hall», «close-up, dry», «with echo».
+
+  zvukogen ОПИСАНИЕ [sek 4] [variantov 3] [vid fx] [imya ИМЯ] [pad N] [fon] — сделать звук(и): на полку звукотеки
+                           («своё»); pad N — варианты по пэдам подряд (N, N+1, …): Александр жмёт и выбирает ухом.
+                           fon — в фоне (не ждать): готово — zvukogen gotovo. Считается НИЗШИМ приоритетом (как предохранитель
+                           nagruzka: игра и эфир всегда впереди), поэтому медленно — Александру важнее качество, не быстрота.
+                           Пример: zvukogen "sticker slowly peeling off a glass window, close-up" sek 3 variantov 3 pad 5 fon
+  zvukogen gotovo          — что сделано в фоне (последняя работа)
+  zvukogen ustanovka       — что стоит, чего нет, строки установки (ставит Александр: «!»)
+Модель закрыта: Александр один раз открывает её на huggingface.co/stabilityai/stable-audio-open-small («Agree and access
+repository») и даёт ключ чтения — ! kluch hf. Первый запуск скачивает ~2,5 ГБ (модель и T5), потом — без сети.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+VENV = os.environ.get('ZVUKOGEN_VENV', '/opt/razbor')                 # тот же torch для процессора, что у razbor (Demucs)
+MODEL = os.environ.get('ZVUKOGEN_MODEL', 'stabilityai/stable-audio-open-small')
+KLUCH = os.environ.get('ZVUKOGEN_KLUCH', '/root/.hf-token')
+KUDA = os.environ.get('ZVUKOGEN_KUDA', '/root/plus-svoe/zvuki/gen')
+TUT = os.path.dirname(os.path.abspath(__file__))
+ZVUKOTEKA = os.environ.get('ZVUKOGEN_ZVUKOTEKA', os.path.join(TUT, 'zvukoteka'))
+DJ = os.environ.get('ZVUKOGEN_DJ', os.path.join(TUT, 'dj'))
+UV = 'UV_LINK_MODE=copy uv pip install --python %s/bin/python ' % VENV
+# torch и torchaudio — одной версии: для процессора Arm torchaudio выложен только до 2.11 (шлем 16.12: torch 2.15 + torchaudio
+# 2.11 не загружался); 2.11 проверен с stable-audio-tools и Demucs
+USTANOVKA = ['! ' + UV + '--index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchaudio==2.11.0',
+             '! ' + UV + 'einops einops-exts alias-free-torch safetensors transformers sentencepiece huggingface-hub soundfile',
+             '! ' + UV + '--no-deps stable-audio-tools==0.0.19']
+# k_diffusion в полном виде тянет десятки пакетов (clean-fid, clip, kornia…); маленькой модели он не нужен — у неё свой
+# сэмплер pingpong. Как sphn у Demucs — кладём заглушку
+ZAGLUSHKA_K = ('# zvukogen: заглушка k_diffusion - stable-audio-open-small сэмплирует pingpong, K не нужен\n'
+               'class _Net:\n    def __getattr__(self, k):\n        raise RuntimeError("k_diffusion: заглушка zvukogen")\n\n\n'
+               'utils = external = sampling = _Net()\n')
+MAKS_SEK = 11.0
+POTOKI = int(os.environ.get('ZVUKOGEN_POTOKI', '3'))                  # ядер не больше — игре и эфиру остаётся
+GOTOVO = os.path.join(KUDA, '.gotovo.txt')
+
+
+def nizshij_prioritet():
+    """Как nagruzka: SCHED_IDLE и nice 19 — процессор берём, только когда он свободен (игра, эфир, голос — впереди)."""
+    for f in (lambda: os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0)), lambda: os.nice(19)):
+        try:
+            f()
+        except (OSError, AttributeError, ValueError):
+            pass
+
+
+def v_venv():
+    """Без torch в системном питоне — перезапуск в VENV (как razbor)."""
+    import importlib.util
+    if importlib.util.find_spec('torch'):
+        return
+    py = os.path.join(VENV, 'bin', 'python')
+    if os.path.exists(py) and os.path.realpath(sys.prefix) != os.path.realpath(VENV) and not os.environ.get('ZVUKOGEN_V_VENV'):
+        os.environ['ZVUKOGEN_V_VENV'] = '1'
+        os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
+
+
+def zaglushka_k():
+    """Нет k_diffusion — положить заглушку в site-packages этого питона."""
+    import importlib.util
+    if importlib.util.find_spec('k_diffusion'):
+        return
+    import site
+    for sp in site.getsitepackages():
+        if os.path.isdir(sp) and os.access(sp, os.W_OK):
+            os.makedirs(os.path.join(sp, 'k_diffusion'), exist_ok=True)
+            open(os.path.join(sp, 'k_diffusion', '__init__.py'), 'w').write(ZAGLUSHKA_K)
+            return
+
+
+def chego_net():
+    net = []
+    for m, imya in (('torch', 'torch'), ('torchaudio', 'torchaudio'), ('einops', 'einops'), ('transformers', 'transformers'),
+                    ('safetensors', 'safetensors'), ('soundfile', 'soundfile'), ('huggingface_hub', 'huggingface-hub'),
+                    ('stable_audio_tools', 'stable-audio-tools')):
+        try:
+            __import__(m)
+        except Exception:                                                  # noqa: BLE001 — любой сбой импорта = нет
+            net.append(imya)
+    return net
+
+
+def tokin():
+    """Ключ Hugging Face: свой файл (! kluch hf), иначе — уже настроенный раньше (HF_TOKEN или вход huggingface-cli)."""
+    for f in (KLUCH,):
+        try:
+            t = open(f).read().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    t = os.environ.get('HF_TOKEN') or os.environ.get('HUGGING_FACE_HUB_TOKEN') or ''
+    if t:
+        return t
+    for f in (os.path.join(os.environ.get('HF_HOME', os.path.expanduser('~/.cache/huggingface')), 'token'),
+              os.path.expanduser('~/.huggingface/token')):
+        try:
+            t = open(f).read().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    return ''
+
+
+def ustanovka():
+    net = chego_net()
+    t = []
+    if net:
+        t.append('Нет: %s. Строки (каждую — отдельно):\n%s' % (', '.join(net), '\n'.join(USTANOVKA)))
+    else:
+        t.append('Библиотеки стоят.')
+        try:
+            import torch
+            if '+cu' in torch.__version__:
+                t.append('torch %s — сборка для видеокарты (лишнее; работает и так).' % torch.__version__)
+        except ImportError:
+            pass
+    t.append('Ключ Hugging Face — %s.' % ('есть' if tokin() else 'нет: ! kluch hf (ключ чтения, huggingface.co/settings/tokens)'))
+    t.append('Модель открывает Александр раз: huggingface.co/%s → «Agree and access repository».' % MODEL)
+    return 0 if not net and tokin() else 1, '\n'.join(t)
+
+
+_model = None
+
+
+def zagruzit():
+    global _model
+    if _model is None:
+        import torch
+        zaglushka_k()
+        if tokin():
+            os.environ.setdefault('HF_TOKEN', tokin())
+        torch.set_num_threads(max(1, min(POTOKI, (os.cpu_count() or 4) - 2)))
+        from stable_audio_tools import get_pretrained_model
+        m, cfg = get_pretrained_model(MODEL)
+        _model = (m.to('cpu').eval(), cfg)
+    return _model
+
+
+def sdelat(opisanie, sek, n, seed=None):
+    """[n] вариантов по [opisanie] длиной [sek] с: список (float32 стерео 2×N, частота)."""
+    import torch
+    from stable_audio_tools.inference.generation import generate_diffusion_cond
+    m, cfg = zagruzit()
+    sr, size = cfg['sample_rate'], cfg['sample_size']
+    out = []
+    for k in range(n):
+        with torch.no_grad():
+            y = generate_diffusion_cond(m, steps=8, cfg_scale=1.0, conditioning=[{'prompt': opisanie, 'seconds_total': float(sek)}],
+                                        sample_size=size, sampler_type='pingpong', device='cpu',
+                                        seed=(seed + k) if seed is not None else -1)
+        y = y[0].to(torch.float32)[:, :int(sr * sek)]
+        out.append((y.numpy(), sr))
+    return out
+
+
+def dovesti(y, sr):
+    """Тишина в начале прочь, мягкий конец, пик −1 dBFS."""
+    import numpy as np
+    a = np.abs(y).max(0)
+    i = int(np.argmax(a > a.max() * 0.02)) if a.max() > 0 else 0
+    y = y[:, max(0, i - int(0.005 * sr)):]
+    f = min(y.shape[1], int(0.03 * sr))
+    if f:
+        y[:, -f:] *= np.linspace(1, 0, f)
+    return (y / (np.abs(y).max() + 1e-9) * 10 ** (-1 / 20)).astype('float32')
+
+
+def glavnaya(a):
+    if not a or a[0] in ('-h', '--help', 'pomosh'):
+        return 0, __doc__.strip()
+    if a[0] == 'ustanovka':
+        return ustanovka()
+    if a[0] == 'gotovo':
+        try:
+            return 0, open(GOTOVO, encoding='utf-8').read().strip()
+        except OSError:
+            return 0, 'В фоне ничего не делал.'
+    opc = {'sek': '4', 'variantov': '3', 'vid': 'fx', 'imya': '', 'pad': '', 'seed': ''}
+    slova, i, fon = [], 0, False
+    while i < len(a):
+        if a[i] in opc and i + 1 < len(a):
+            opc[a[i]] = a[i + 1]; i += 2
+        elif a[i] == 'fon':
+            fon = True; i += 1
+        else:
+            slova.append(a[i]); i += 1
+    opisanie = ' '.join(slova).strip()
+    if not opisanie:
+        return 1, 'Что за звук? zvukogen "sticker peeling off glass" sek 3'
+    if re.search('[а-яё]', opisanie.lower()):
+        return 1, 'Модель понимает только английский — переведи описание сам (и добавь условия: close-up, in a hall, slowly…).'
+    try:
+        sek = min(MAKS_SEK, max(0.5, float(opc['sek'].replace(',', '.'))))
+        n = max(1, min(4, int(opc['variantov'])))
+        seed = int(opc['seed']) if opc['seed'] else None
+    except ValueError:
+        return 1, 'sek — секунды (до 11), variantov — 1…4.'
+    net = chego_net()
+    if net:
+        return 1, ustanovka()[1]
+    if not tokin():
+        return 1, 'Нет ключа Hugging Face: ! kluch hf. И модель открыть раз: huggingface.co/%s.' % MODEL
+    if fon:                                                                # в фоне: сам себя без «fon», ответ — в GOTOVO
+        os.makedirs(KUDA, exist_ok=True)
+        open(GOTOVO, 'w', encoding='utf-8').write('Делаю «%s» (%s)… ещё не готово.' % (opisanie, time.strftime('%H:%M')))
+        arg = [x for x in a if x != 'fon']
+        kod = ('import subprocess, sys; r = subprocess.run(sys.argv[1:], capture_output=True, text=True); '
+               'open(%r, "w", encoding="utf-8").write((r.stdout + r.stderr).strip() or "пусто")' % GOTOVO)
+        subprocess.Popen([sys.executable, '-c', kod, sys.executable, os.path.abspath(__file__)] + arg, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0, ('Делаю в фоне, низшим приоритетом (%d вариант%s «%s»): игре и эфиру не мешаю. Готово — zvukogen gotovo.' % (
+            n, '' if n == 1 else 'а', opisanie))
+    nizshij_prioritet()
+    import soundfile
+    t0 = time.time()
+    try:
+        var = sdelat(opisanie, sek, n, seed)
+    except Exception as e:                                                 # noqa: BLE001
+        s = str(e)
+        if '401' in s or '403' in s or 'gated' in s.lower() or 'restricted' in s.lower():
+            return 1, ('Модель закрыта для этого ключа: Александру — открыть huggingface.co/%s («Agree and access repository») '
+                       'тем же аккаунтом, что дал ключ.' % MODEL)
+        return 1, 'Не вышло: %s' % s[-300:]
+    os.makedirs(KUDA, exist_ok=True)
+    slug = re.sub(r'[^a-z0-9]+', '-', opisanie.lower()).strip('-')[:40] or 'zvuk'
+    otchet = []
+    for k, (y, sr) in enumerate(var):
+        y = dovesti(y, sr)
+        put = os.path.join(KUDA, '%s-%s-%d.wav' % (time.strftime('%Y%m%d-%H%M%S'), slug, k + 1))
+        soundfile.write(put, y.T, sr, subtype='PCM_24')
+        json.dump({'opisanie': opisanie, 'sek': sek, 'model': MODEL, 'litsenziya_modeli': 'Stability AI Community License',
+                   'kogda': time.strftime('%Y-%m-%d %H:%M')}, open(put[:-4] + '.json', 'w', encoding='utf-8'), ensure_ascii=False)
+        imya = (opc['imya'] or 'Плюс ген %s' % opisanie[:24]) + (' %d' % (k + 1) if n > 1 else '')
+        r = subprocess.run([sys.executable, ZVUKOTEKA, 'polozhit', put, opc['vid'], 'imya', imya], capture_output=True, text=True)
+        otchet.append('%d) %s — %s' % (k + 1, os.path.basename(put), (r.stdout.strip() or r.stderr.strip()[-150:])))
+        if opc['pad'].isdigit() and int(opc['pad']) + k <= 7:               # варианты — по пэдам подряд: выбирает его ухо
+            pd = str(int(opc['pad']) + k)
+            r = subprocess.run(['sh', DJ, 'pad', pd, 'fayl', put], capture_output=True, text=True)
+            otchet.append('Пэд %s: %s' % (pd, (r.stdout.strip() or r.stderr.strip())[-200:]))
+    return 0, 'Сделал «%s» (%d вариант%s, %.1f с, за %.0f с):\n%s' % (opisanie, n, '' if n == 1 else 'а', sek, time.time() - t0,
+                                                                     '\n'.join(otchet))
+
+
+if __name__ == '__main__':
+    v_venv()
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)
