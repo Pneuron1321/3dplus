@@ -87,6 +87,8 @@ class DjPanel(ctx: Context, private val mikser: Int = -1) : View(ctx), DjPult.De
         else Hub.fon?.okno?.let { o -> pult.stranica = o.stranica; pult.znach["tik"] = if (o.tik) 1f else 0f; pult.para = o.para   // 2.8.23: как закрыли
             for ((n, da) in listOf(o.shtorkaA, o.shtorkaB).withIndex()) { pult.shtorka[n] = da; pult.shtorkaDolya[n] = if (da) 1f else 0f } }
         try { tikId = zvuki.load(tikFayl(ctx).absolutePath, 1) } catch (e: Exception) { }
+        pult.napev = NAPEV                                                    // 2.8.35: напев — один на мост (окна пульта)
+        if (mikser < 0) NAPEV_TIK = { silnaya -> if (tikId > 0) zvuki.play(tikId, if (silnaya) 0.9f else 0.6f, if (silnaya) 0.9f else 0.6f, 3, 0, if (silnaya) 1.5f else 1f) }
         thread(name = "dj-pady", isDaemon = true) { DjPult.PADY.forEach { Opoveshchenie.pcm(ctx, it) } }   // для эфира — заранее
     }
 
@@ -455,6 +457,11 @@ class DjPanel(ctx: Context, private val mikser: Int = -1) : View(ctx), DjPult.De
         true
     } catch (e: Exception) { false }
 
+    override fun trekOkno() {
+        try { context.startActivity(android.content.Intent(context, TrekOkno::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        catch (e: Exception) { pult.soobshchit("Окно трека не открылось: ${e.message}") }
+    }
+
     override fun dirizher(q: Map<String, String>) {
         val f = Hub.fon ?: return
         val o = try { JSONObject(f.dirizher("/dirizher", q, null)) } catch (e: Exception) { return }
@@ -569,6 +576,11 @@ class DjPanel(ctx: Context, private val mikser: Int = -1) : View(ctx), DjPult.De
         /** 2.8.24: деки тронул Плюс (/deki) при закрытом окне — та же отложенная выгрузка: постоят минуту — звук из памяти. */
         /** Сколько окон пульта (пульт, «Микшер A», «Микшер B») сейчас видно. */
         val VIDNO = java.util.concurrent.atomic.AtomicInteger()
+        /** 2.8.35: напев — щелчки отсчёта из звуков пульта, музыка тише — «ТИШЕ» пульта, микрофон — уши. */
+        @Volatile var NAPEV_TIK: ((Boolean) -> Unit)? = null
+        val NAPEV: Napev by lazy {
+            Napev(tik = { NAPEV_TIK?.invoke(it) }, tishe = { da -> Hub.fon?.miks?.dj?.tishe = da }).also { Hub.micTapy.addIfAbsent(it.tap) }
+        }
         fun vygruzitPozzhe() { OTLOZHENO.removeCallbacks(VYGRUZIT); OTLOZHENO.postDelayed(VYGRUZIT, VYGRUZIT_CHEREZ_MS) }
 
         /** Щелчок клавиши: 12 мс, 2,4 кГц с быстрым спадом (WAV 48 кГц моно, раз на установку). */

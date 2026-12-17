@@ -43,7 +43,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         }
         // карточки групп
         val studiya = p.stranica == DjPult.STUDIYA
-        for (k in when (p.stranica) { DjPult.DEKI -> KARTOCHKI_DEKI; DjPult.FX -> KARTOCHKI_FX; DjPult.STUDIYA -> KARTOCHKI_STUDIYA; DjPult.DIRIZHER -> KARTOCHKI_DIR; else -> KARTOCHKI }) {
+        for (k in when (p.stranica) { DjPult.DEKI -> KARTOCHKI_DEKI; DjPult.FX -> KARTOCHKI_FX; DjPult.STUDIYA -> KARTOCHKI_STUDIYA; DjPult.DIRIZHER -> KARTOCHKI_DIR; DjPult.NAPEV -> KARTOCHKI_NAPEV; else -> KARTOCHKI }) {
             rect.set(p.x(k[0]), p.y(k[1]), p.x(k[2]), p.y(k[3]))
             zalivka.color = KARTA; c.drawRoundRect(rect, 26 * m, 26 * m, zalivka)
             linia.color = KANT; linia.strokeWidth = 2 * m; c.drawRoundRect(rect, 26 * m, 26 * m, linia)
@@ -61,6 +61,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             val t = "${p.bukva(n)} · ${d.nazvanie.ifEmpty { "пусто" }}" + (if (d.bpm > 0) " · ${Ritm.bpmStr(d.bpm.toDouble())} BPM" else "")
             c.drawText(obrezat(t, txt, 560 * m), p.x(200f + n * 792f), p.y(792f), txt)
         }
+        if (p.stranica == DjPult.NAPEV) napevPodpisi(c, p, m)
         for (e in p.elementy) if (e.shN < 0 && p.vidno(e)) element(c, p, e, m)
         if (p.obshchij.isNotEmpty()) p.elementy.firstOrNull { it.id == "tab_miks" }?.let { e ->      // 2.8.28: общий звук включён
             zalivka.color = Vizor.ZOLOTO
@@ -73,6 +74,11 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         if (studiya) { if (sv.isNotEmpty()) txt.color = Vizor.ZOLOTO; c.drawText(sv.ifEmpty { "Клетка — коснись, проведи по строке — закрасишь подряд. " +
             "Название строки — выбрать звук. ЦЕПЬ — узоры A→D подряд. СОБРАТЬ — трек на деки." }, p.x(40f), p.y(856f), txt) }
         else if (p.soobshchenieSeychas().isNotEmpty()) { txt.color = Vizor.ZOLOTO; c.drawText(p.soobshchenieSeychas(), p.x(40f), p.y(856f), txt) }
+        else if (p.stranica == DjPult.NAPEV) {                                                       // 2.8.35
+            val n = p.napev
+            c.drawText(obrezat(if (n.imya.isNotEmpty()) "Трек «${n.imya}» · ${Ritm.bpmStr(n.bpm)} BPM · отсчёт — такт щелчками, потом пой; нажми ещё раз — хватит раньше"
+                else "Пишет в трек, открытый на панели «Плюс · Трек» (нет — в самый свежий). Нужны уши: «Начать захват».", txt, shirStroki), p.x(40f), p.y(856f), txt)
+        }
         else if (p.stranica == DjPult.DIRIZHER) {                                                    // 2.8.32: такт, план, что ждёт
             val z = p.dz
             val t = if (z.igraet.any { it >= 0 } || z.ozhidaet.isNotEmpty()) "${Ritm.bpmStr(z.bpm)} BPM · такт ${z.takt}" +
@@ -162,9 +168,6 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
     private fun verh(c: Canvas, p: DjPult, m: Float) {
         zag.textAlign = Paint.Align.LEFT; zag.textSize = 40 * m; zag.color = Vizor.ZOLOTO
         c.drawText("DJ", p.x(40f), p.y(90f), zag)
-        val dj = zag.measureText("DJ ")
-        zag.color = Vizor.LED; zag.textSize = 22 * m
-        c.drawText("ПУЛЬТ", p.x(40f) + dj, p.y(88f), zag)
         if (p.stranica == DjPult.DEKI || p.stranica == DjPult.FX) { verhDeki(c, p, m); return }   // 2.8.28: кнопки дек
         // сейчас играет (фон: плеер muzyka)
         val x0 = p.x(752f)
@@ -412,6 +415,9 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             e.id == "sobrat" && p.st.sobiraet -> TELO_AKT
             e.id.length == 6 && e.id.startsWith("dz_l") && p.dz.igraet[e.id[4] - '0'] == e.id[5] - '0' -> TELO_AKT          // 2.8.32: лист играет
             e.id.length == 5 && e.id.startsWith("dz_s") && p.dz.igraet[e.id[4] - '0'] >= 0 -> ZOLOTO_GLUBOKO
+            e.id.startsWith("np_") && napevVybran(p, e.id) -> TELO_AKT                                   // 2.8.35: выбранное
+            e.id == "np_zap" && p.napev.sost == Napev.Sost.ZAPIS -> Vizor.VIZOR
+            e.id == "np_zap" && p.napev.sost == Napev.Sost.OTSCHET -> ZOLOTO_GLUBOKO
             else -> KNOPKA
         }
         val krug = e.id.startsWith("pusk") || e.id.startsWith("vpusk")
@@ -439,7 +445,7 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
             }
             else -> if (e.id.startsWith("zv")) zvukStroki(c, p, e, m, cvet) else {
                 zag.textAlign = Paint.Align.CENTER; zag.color = cvet
-                zag.textSize = (if (e.id.startsWith("fdol_") || e.id.startsWith("zakr_")) 34f else if (e.id.length == 3 && e.id.startsWith("sh")) 28f else if (e.id == "muz_krug" || e.id.startsWith("fx") && e.id[2].isDigit()) 12f else if (e.id == "sbros" || e.id.startsWith("uz")) 20f
+                zag.textSize = (if (e.id == "np_zap") 30f else if (e.id.startsWith("fdol_") || e.id.startsWith("zakr_")) 34f else if (e.id.length == 3 && e.id.startsWith("sh")) 28f else if (e.id == "muz_krug" || e.id.startsWith("fx") && e.id[2].isDigit()) 12f else if (e.id == "sbros" || e.id.startsWith("uz")) 20f
                     else if (e.id.startsWith("mt") || e.id == "igra_avto") 13f else 15f) * m
                 if (e.id.startsWith("uz") && p.st.pustye[e.id.last() - '0'] && p.st.uzor != e.id.last() - '0') zag.color = SERYJ
                 if (e.id.length == 3 && e.id.startsWith("sh") && !p.sohranyayu && !p.shemyZanyaty[e.id.last() - '1']) zag.color = SERYJ   // пустая
@@ -478,6 +484,15 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
                     }
                     e.id.startsWith("dz_sc") -> e.nadpis
                     e.id.length == 5 && e.id.startsWith("dz_s") -> { val st = e.id[4] - '0'; val l = p.dz.igraet[st]; if (l >= 0) "S${st + 1} · ЛИСТ ${l + 1}" else "S${st + 1} · ТИХО" }
+                    e.id.length == 5 && e.id.startsWith("np_i") -> Napev.INSTR[p.napevStr * 6 + (e.id[4] - '0')].second
+                    e.id == "np_kuda" -> if (p.napev.naGolovku) "НА ГОЛОВКУ ПАНЕЛИ" else "В КОНЕЦ ТРЕКА"
+                    e.id == "np_muz" -> if (p.napev.muzykaTishe) "МУЗЫКА ТИШЕ" else "МУЗЫКА КАК ИГРАЕТ"
+                    e.id == "np_zap" -> when (p.napev.sost) {
+                        Napev.Sost.OTSCHET -> if (p.napev.schet > 0) "${p.napev.schet}…" else "ЖДУ…"
+                        Napev.Sost.ZAPIS -> "ПИШУ ${(p.napev.schet + 3) / 4}/${p.napev.dolej / 4} · ${(p.napev.schet - 1) % 4 + 1}"
+                        Napev.Sost.RAZBOR -> "РАЗБИРАЮ…"
+                        else -> "● ЗАПИСЬ"
+                    }
                     e.id == "dz_kvant" -> when (p.dz.kvant) { 0 -> "КВАНТ: СРАЗУ"; 4 -> "КВАНТ: ФРАЗА 4"; 8 -> "КВАНТ: ФРАЗА 8"; else -> "КВАНТ: ТАКТ" }
                     e.id == "dz_vid" -> "ВИД: ${Dirizher.VIDY_RU[Dirizher.VIDY[p.dz.vid]]}"
                     e.id == "dz_taktov" -> "ЗА ${p.dz.taktovP} ${if (p.dz.taktovP == 1) "ТАКТ" else if (p.dz.taktovP < 5) "ТАКТА" else "ТАКТОВ"}"
@@ -489,9 +504,36 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         }
     }
 
+    // ---- 2.8.35 напев ----
+    private fun napevVybran(p: DjPult, id: String): Boolean {
+        val n = p.napev
+        return when {
+            id.length == 5 && id.startsWith("np_r") -> n.rezhim == id[4] - '0'
+            id.length == 5 && id.startsWith("np_i") -> n.rezhim != 1 && n.instr == Napev.INSTR[p.napevStr * 6 + (id[4] - '0')].first
+            id.startsWith("np_t") -> n.taktov == id.removePrefix("np_t").toIntOrNull()
+            else -> false
+        }
+    }
+
+    /** Подписи рядов, итог дубля и подсказка на вкладке НАПЕВ. */
+    private fun napevPodpisi(c: Canvas, p: DjPult, m: Float) {
+        val n = p.napev
+        zag.textAlign = Paint.Align.LEFT; zag.textSize = 15 * m; zag.color = SERYJ
+        c.drawText("ЧЕМ ИГРАТЬ" + if (n.rezhim == 1) " — РИТМ ИГРАЮТ УДАРНЫЕ" else "", p.x(44f), p.y(272f), zag)
+        c.drawText("СКОЛЬКО · КУДА · МУЗЫКА", p.x(44f), p.y(398f), zag)
+        txt.textAlign = Paint.Align.LEFT; txt.textSize = 26 * m
+        txt.color = when (n.sost) { Napev.Sost.OSHIBKA -> Vizor.VIZOR; Napev.Sost.ITOG -> Vizor.ZOLOTO; else -> Vizor.LED }
+        val t = n.tekst.ifEmpty { when (n.rezhim) {
+            1 -> "Настучи или «бум-тс» голосом — бочка, малый и хэт лягут клипом ударных."
+            2 -> "Наговори или напой идею — запись и слова уйдут Плюсу, он сочинит дальше."
+            else -> "Намычи, напой «ля-ля» или свистни — ноты лягут клипом выбранного инструмента."
+        } }
+        c.drawText(obrezat(t, txt, p.x(1560f) - p.x(44f)), p.x(44f), p.y(586f), txt)
+    }
+
     // ---- деки ----
     private fun vkladka(c: Canvas, p: DjPult, e: DjPult.El, m: Float) {
-        val akt = when (e.id) { "tab_deki" -> DjPult.DEKI; "tab_fx" -> DjPult.FX; "tab_studiya" -> DjPult.STUDIYA; "tab_dir" -> DjPult.DIRIZHER; else -> DjPult.MIKS } == p.stranica
+        val akt = when (e.id) { "tab_deki" -> DjPult.DEKI; "tab_fx" -> DjPult.FX; "tab_studiya" -> DjPult.STUDIYA; "tab_dir" -> DjPult.DIRIZHER; "tab_napev" -> DjPult.NAPEV; else -> DjPult.MIKS } == p.stranica
         rect.set(e.r.x, e.r.y, e.r.x + e.r.w, e.r.y + e.r.h)
         zalivka.color = if (akt) KNOPKA else 0x00000000
         c.drawRoundRect(rect, 16 * m, 16 * m, zalivka)
@@ -868,6 +910,8 @@ class DjRisunok(zagolovki: Typeface?, tekst: Typeface?) {
         const val MELOD = 0xFF7A5CE0.toInt()
         const val MELOD_AKCENT = 0xFFB9A6FF.toInt()
         /** 2.8.32 дирижёр: студии, правая колонка, сцены. */
+        /** 2.8.35 НАПЕВ: выбор (что, чем, сколько) слева, ЗАПИСЬ справа, итог и его кнопки внизу. */
+        val KARTOCHKI_NAPEV = listOf(floatArrayOf(16f, 124f, 1240f, 504f), floatArrayOf(1244f, 124f, 1584f, 504f), floatArrayOf(16f, 540f, 1584f, 752f))
         val KARTOCHKI_DIR = listOf(floatArrayOf(16f, 124f, 1384f, 712f), floatArrayOf(1388f, 124f, 1584f, 596f), floatArrayOf(16f, 716f, 1384f, 812f))
         val KARTOCHKI_STUDIYA = listOf(floatArrayOf(16f, 196f, 1316f, 828f), floatArrayOf(1320f, 196f, 1584f, 828f))
         const val STROKA_2 = 0xFF171A21.toInt()

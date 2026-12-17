@@ -27,6 +27,7 @@ class DjPultTest {
         override fun studiya(k: String, a: Int, b: Int, v: Int) { log += "studiya $k $a $b $v" }
         override fun spisokZvukov(r: Int) { log += "zvuki $r"; p.treki = treki.take(3) }
         override fun dirizher(q: Map<String, String>) { log += "dirizher " + q.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" } }
+        override fun trekOkno() { log += "trekOkno" }
     }
     private val treki = (1..20).map { DjPult.Trek(it.toLong(), "Трек $it", if (it <= 15) "Треки Плюса" else "Записи пульта", 200_000) }
     private val p: DjPult = DjPult(d).apply { raskladka(1600f, 900f) }
@@ -521,6 +522,30 @@ class DjPultTest {
         val f = el("dz_f2")
         p.kasanie(3, DjPult.VNIZ, f.cx, f.cy, 5000); p.kasanie(3, DjPult.DVIG, f.x + f.w * 0.1f, f.cy, 5010); p.kasanie(3, DjPult.VVERH, f.x + f.w * 0.1f, f.cy, 5020)
         assertTrue(log.any { it.startsWith("dirizher filtr=S3&v=-") })
+    }
+
+    /** 2.8.35: вкладка НАПЕВ — выбор что/чем/сколько/куда, инструменты двумя страницами, «ОТКРЫТЬ ПАНЕЛЬ ТРЕКА»; ничего не
+     *  перекрывает (все кнопки вкладки — внутри окна и не налезают друг на друга и на верхний ряд). */
+    @Test fun napevVkladka() {
+        tron(1, DjPult.VNIZ, "tab_napev"); tron(1, DjPult.VVERH, "tab_napev")
+        assertEquals(DjPult.NAPEV, p.stranica)
+        fun tap(id: String) { tron(2, DjPult.VNIZ, id); tron(2, DjPult.VVERH, id) }
+        val n = p.napev
+        tap("np_r1"); assertEquals(1, n.rezhim)
+        tap("np_r0"); tap("np_i2"); assertEquals(41, n.instr)                    // скрипка
+        tap("np_iesche"); tap("np_i0"); assertEquals(49, n.instr)                // вторая страница: струнные
+        tap("np_t8"); assertEquals(8, n.taktov)
+        tap("np_kuda"); assertFalse(n.naGolovku); tap("np_muz"); assertFalse(n.muzykaTishe)
+        log.clear(); tap("np_panel"); assertTrue(log.contains("trekOkno"))
+        val vid = p.elementy.filter { p.vidno(it) }
+        for (a in vid) {
+            assertTrue(a.id, a.r.x >= 0f && a.r.y >= 0f)
+            for (b in vid) if (a !== b && a.id.startsWith("np_")) assertFalse("${a.id} налезает на ${b.id}",
+                a.r.x < b.r.x + b.r.w - 1 && b.r.x < a.r.x + a.r.w - 1 && a.r.y < b.r.y + b.r.h - 1 && b.r.y < a.r.y + a.r.h - 1)
+        }
+        val t = el("tab_napev"); val d = el("tab_dir")
+        assertTrue(t.x + t.w <= el("tab_miks").x)                               // вкладка — до МИКШЕРа, после «DJ»
+        assertTrue(d.x > t.x)
     }
 
     /** 2.8.33: окна «Микшер A|B» — шторка деки во всё окно (любой размер), без крестика; кнопки — те же действия. */

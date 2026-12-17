@@ -1198,6 +1198,7 @@ def taymery_tik(now):
 PANEL_INBOX = os.environ.get('USHI_PANEL_INBOX', '/tmp/plusu-panel')
 PANEL_METKA = '(Александр с панели трека) '
 SVYAZ_METKA = '(Александр с телефона) '
+PULT_METKA = '(Александр из DJ-пульта) '
 LENTA = os.environ.get('USHI_LENTA', '/tmp/plus-telefon')     # лента «Связи» (trek): отметки доставки
 _panel_zhdyot = {}
 
@@ -1236,7 +1237,7 @@ def panel_plusu():
             t = ' '.join(open(put, encoding='utf-8').read().split())        # одной строкой: перевод строки = Enter
         except OSError:
             continue
-        if t and not v_plus(t[:1500], SVYAZ_METKA if '.svyaz.' in f else PANEL_METKA):
+        if t and not v_plus(t[:1500], SVYAZ_METKA if '.svyaz.' in f else PULT_METKA if '.pult.' in f else PANEL_METKA):
             if time.time() - _panel_zhdyot.get(f, 0) > 60:              # экран занят — в следующий раз
                 _panel_zhdyot[f] = time.time()
                 lenta_otmetka({'kto': 'sys', 'id': f, 'zhdyot': 1})

@@ -390,13 +390,144 @@ def plusu(tekst, kontekst='', otkuda='panel'):
     if not tekst:
         return None
     os.makedirs(INBOX, exist_ok=True)
-    iid = '%d%s.txt' % (time.time_ns(), '.svyaz' if otkuda == 'svyaz' else '')
+    iid = '%d%s.txt' % (time.time_ns(), {'svyaz': '.svyaz', 'pult': '.pult'}.get(otkuda, ''))
     put = os.path.join(INBOX, iid)
     with open(put + '.tmp', 'w', encoding='utf-8') as f:
         f.write(tekst[:1500] + (('\n[%s]' % kontekst[:300]) if kontekst else ''))
     os.replace(put + '.tmp', put)
     lenta_dobavit({'kto': 'ya', 'tekst': tekst[:1500], 'id': iid, 'otkuda': otkuda})
     return iid
+
+
+# ---------------- напев из DJ-пульта (16.12, Э4) ----------------
+NAPEV = os.environ.get('TREK_NAPEV', os.path.join(TUT, 'napev'))
+SLUH = os.environ.get('TREK_SLUH', '/usr/local/bin/sluh')
+TEKUSHCHIJ = os.environ.get('TREK_TEKUSHCHIJ', '/tmp/trek-tekushchij.json')
+
+
+def tekushchij_zapomnit(pid, gol):
+    try:
+        with open(TEKUSHCHIJ + '.tmp', 'w') as f:
+            json.dump({'id': pid, 'gol': float(gol), 't': time.time()}, f)
+        os.replace(TEKUSHCHIJ + '.tmp', TEKUSHCHIJ)
+    except (OSError, ValueError):
+        pass
+
+
+def tekushchij():
+    """Какой трек открыт на панели (её опрос шлёт и головку); нет — самый свежий; нет ни одного — новый «Наброски»."""
+    try:
+        t = json.load(open(TEKUSHCHIJ))
+        p = zagruzit(t['id'])
+        return {'id': slug(t['id']), 'imya': p.get('imya'), 'bpm': p.get('bpm'), 'gol': t.get('gol', 0.0),
+                'svezhij': time.time() - t.get('t', 0) < 30}
+    except (OSError, ValueError, KeyError):
+        pass
+    sp = proekty()
+    pid = sp[0]['id'] if sp else novyj('Наброски', 120)[0]
+    p = zagruzit(pid)
+    return {'id': pid, 'imya': p.get('imya'), 'bpm': p.get('bpm'), 'gol': None, 'svezhij': False}
+
+
+def konec_dolej(p):
+    return max([k['nachalo'] + k['dlit'] for d in p['dorozhki'] for k in d['klipy']] or [0.0])
+
+
+def napet(pid, pcm, rezhim='melodiya', instr='gm:1', na='golovka', taktov=4):
+    """Запись из пульта (s16le 16 кГц моно, с первой доли после отсчёта) → клип «Напев» (тихий, видно и слышно, что
+    напето) + клип нотами выбранным инструментом (melodiya) или ударными (ritm); idea — слова Плюсу. Начало — такт под
+    головкой панели (na=golovka) или после конца трека."""
+    import math
+    import wave
+    if len(pcm) < 16000 * 2 * 0.3:
+        return {'ok': False, 'oshibka': 'запись пустая — микрофон молчал?'}
+    with tempfile.TemporaryDirectory() as td:
+        wav = os.path.join(td, 'napev.wav')
+        with wave.open(wav, 'wb') as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(pcm)
+        sek = len(pcm) / 32000.0
+        with ZAMOK:
+            p = zagruzit(pid)
+            bpm = float(p.get('bpm', 120))
+            t = tekushchij() if na == 'golovka' else {}
+            if na == 'golovka' and t.get('id') == pid and t.get('gol') is not None:
+                nach = math.floor(float(t['gol']) / 4 + 1e-6) * 4
+            else:
+                nach = math.ceil(konec_dolej(p) / 4 - 1e-6) * 4
+            kl = istochnik_dobavit(pid, p, wav, 'Напев %s.wav' % time.strftime('%H%M'))
+            dn = dorozhka(p, 'Напев', 'zvuk')
+            kz = {'id': nov_id(p, 'k'), 'ist': kl, 'nachalo': float(nach), 'dlit': round(sek * bpm / 60.0, 4), 'smeshch': 0.0,
+                  'grom': 0.35, 'zametka': 'напев Александра (%s)' % {'melodiya': 'мелодия', 'ritm': 'ритм'}.get(rezhim, 'идея')}
+            dn['klipy'].append(kz)
+            p['taktov'] = max(int(p.get('taktov', 32)), int((nach + kz['dlit']) / 4) + 1)
+            sohranit(pid, p)
+        takt = int(nach / 4) + 1
+        if rezhim == 'ideya':
+            slova = ''
+            try:
+                r = subprocess.run([SLUH], input=wav + '\n', capture_output=True, text=True, timeout=180)
+                for x in r.stdout.splitlines():
+                    z = json.loads(x)
+                    if z.get('text'):
+                        slova = z['text'].strip(); break
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+            plusu('Напел идею в пульте (запись — клип %s на дорожке «Напев», трек «%s», такт %d)%s. Послушай и предложи, как '
+                  'развить.' % (kz['id'], p.get('imya'), takt, (': «%s»' % slova) if slova else ''), otkuda='pult')
+            return {'ok': True, 'tekst': 'Идея ушла Плюсу%s. Запись — на дорожке «Напев», такт %d.' %
+                    ((': «%s»' % slova[:60]) if slova else '', takt), 'klipy': [kz['id']], 'proekt': pid}
+        r = subprocess.run([sys.executable, NAPEV, 'ritm' if rezhim == 'ritm' else 'melodiya', wav, 'bpm', str(bpm)],
+                           capture_output=True, text=True, timeout=600)
+        try:
+            res = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {'ok': False, 'oshibka': 'разбор не вышел: %s' % (r.stderr.strip()[-160:] or 'нет ответа'), 'klipy': [kz['id']]}
+        if res.get('oshibka'):
+            return {'ok': False, 'oshibka': res['oshibka'], 'klipy': [kz['id']]}
+        noty = res.get('noty') or []
+        if not noty:
+            return {'ok': True, 'tekst': 'Нот не услышал (%s). Запись — на дорожке «Напев»; попробуй громче или ближе.' %
+                    '; '.join(res.get('zametki') or []), 'klipy': [kz['id']], 'proekt': pid}
+        pal = palitra_modul()
+        if rezhim == 'ritm':
+            instr = 'udarnye'
+        try:
+            nomer = int(instr.split(':')[1]) if instr.startswith('gm:') else 0
+        except ValueError:
+            nomer = 1
+        imya_d = 'Ударные' if instr == 'udarnye' else pal.GM[max(0, min(127, nomer - 1))]
+        with ZAMOK:
+            p = zagruzit(pid)
+            d = next((x for x in p['dorozhki'] if x['vid'] == 'noty' and x.get('instr') == instr and not any(
+                k['nachalo'] < nach + taktov * 4 and k['nachalo'] + k['dlit'] > nach for k in x['klipy'])), None) or \
+                dorozhka(p, imya_d if not any(x['imya'] == imya_d for x in p['dorozhki']) else imya_d + ' (напев)', 'noty')
+            d['instr'] = instr
+            kon = max(n[0] + n[1] for n in noty)
+            kn = {'id': nov_id(p, 'k'), 'nachalo': float(nach), 'dlit': float(max(4, math.ceil(kon / 4 - 1e-6) * 4)), 'grom': 1.0,
+                  'noty': noty, 'zametka': 'напето Александром'}
+            d['klipy'].append(kn)
+            if rezhim == 'melodiya' and not p.get('lad') and res.get('lad'):
+                p['lad'] = res['lad']
+            p['taktov'] = max(int(p.get('taktov', 32)), int((nach + kn['dlit']) / 4) + 1)
+            sohranit(pid, p)
+        chto = 'ритм' if rezhim == 'ritm' else 'мелодию'
+        plusu('Напел %s в пульте → клип %s, дорожка «%s», трек «%s», такты %d–%d%s. Ноты — trek pokazat %s %s.' %
+              (chto, kn['id'], d['imya'], p.get('imya'), takt, takt + int(kn['dlit'] / 4) - 1,
+               (', лад ' + res['lad']) if res.get('lad') else '', pid, kn['id']), otkuda='pult')
+        return {'ok': True, 'tekst': '%s → %d %s, «%s», такты %d–%d%s' % (
+            'Ритм' if rezhim == 'ritm' else 'Мелодия', len(noty), 'ударов' if rezhim == 'ritm' else 'нот', d['imya'], takt,
+            takt + int(kn['dlit'] / 4) - 1, (', ' + res['lad']) if res.get('lad') and rezhim != 'ritm' else ''),
+            'klipy': [kz['id'], kn['id']], 'proekt': pid, 'not': len(noty)}
+
+
+def napet_otmena(pid, klipy):
+    """«↺ ЕЩЁ РАЗ» в пульте: убрать клипы прошлого дубля (и опустевшие дорожки «Напев»/«… (напев)»)."""
+    with ZAMOK:
+        p = zagruzit(pid)
+        for d in p['dorozhki']:
+            d['klipy'] = [k for k in d['klipy'] if k['id'] not in klipy]
+        p['dorozhki'] = [d for d in p['dorozhki'] if d['klipy'] or not (d['imya'] == 'Напев' or d['imya'].endswith('(напев)'))]
+        return sohranit(pid, p)
 
 
 # ---------------- «Связь»: лента разговора и голос Плюса на телефоне (16.12, Э1–Э2) ----------------
@@ -581,7 +712,12 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.json_(razvernut(m.group(1), zagruzit(m.group(1))))
             m = re.match(r'^/api/p/([^/]+)/versiya$', put)
             if m:
+                qs = dict(urllib.parse.parse_qsl(q))
+                if 'gol' in qs:                                   # панель: что открыто и где головка — для напева из пульта
+                    tekushchij_zapomnit(m.group(1), qs['gol'])
                 return self.json_({'versiya': zagruzit(m.group(1)).get('versiya', 0)})
+            if put == '/api/tekushchij':
+                return self.json_(tekushchij())
             if put == '/api/biblioteka':
                 return self.json_(biblioteka())
             m = re.match(r'^/f/([^/]+)/(prevyu/[A-Za-z0-9а-яА-ЯёЁ_.-]+\.(?:mp3|json))$', put)
@@ -655,6 +791,19 @@ class H(http.server.BaseHTTPRequestHandler):
                 d = json.loads(self.telo().decode('utf-8') or '{}')
                 iid = plusu(d.get('tekst', ''), d.get('kontekst', ''), d.get('otkuda', 'panel'))
                 return self.json_({'ok': bool(iid), 'id': iid})
+            m = re.match(r'^/api/p/([^/]+)/napet$', put)
+            if m:
+                qs = dict(urllib.parse.parse_qsl(q))
+                try:
+                    taktov = max(1, min(8, int(qs.get('taktov', '4'))))
+                except ValueError:
+                    taktov = 4
+                return self.json_(napet(slug(m.group(1)), self.telo(), qs.get('rezhim', 'melodiya'), qs.get('instr', 'gm:1'),
+                                        qs.get('na', 'golovka'), taktov))
+            m = re.match(r'^/api/p/([^/]+)/napet_otmena$', put)
+            if m:
+                d = json.loads(self.telo().decode('utf-8') or '{}')
+                return self.json_({'ok': True, 'versiya': napet_otmena(slug(m.group(1)), [str(x) for x in d.get('klipy', [])][:10])})
             if put == '/api/novyj':
                 d = json.loads(self.telo().decode('utf-8') or '{}')
                 pid, sozdan = novyj(d.get('imya') or 'trek', float(d.get('bpm') or 120), d.get('lad') or '')

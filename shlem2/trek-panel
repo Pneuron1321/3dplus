@@ -234,7 +234,7 @@ async function sohranit(){
  SOHR=false;if(ESCHE||GRYAZ)sohranit()}
 async function opros(){
  if(!PID||GRYAZ||SOHR||TYANU||RK||document.hidden)return;
- try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/versiya');if(j&&j.versiya>VER&&!GRYAZ&&!SOHR&&!TYANU){
+ try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/versiya?gol='+GOL.toFixed(3));if(j&&j.versiya>VER&&!GRYAZ&&!SOHR&&!TYANU){
   const r=await api('/api/p/'+encodeURIComponent(PID));if(GRYAZ||TYANU||RK)return;P=r.j;VER=P.versiya;BAZA=JSON.stringify(chisto(P));risovat();tost('Плюс обновил трек');if(IGRAET)perezapusk()}}catch(e){}}
 setInterval(opros,2000);
 

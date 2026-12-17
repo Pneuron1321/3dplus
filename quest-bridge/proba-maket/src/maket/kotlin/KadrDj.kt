@@ -36,7 +36,8 @@ fun kadryDj(out: File) {
             Triple("dj-deki-shtorki-1280", 1280, 720), Triple("dj-deki-obshchij", 1600, 900), Triple("dj-miks-polosy-a", 1600, 900),
             Triple("dj-fx-rezhim", 1600, 900), Triple("dj-miks-sohranyayu", 1280, 720), Triple("dj-deki-shtorki-cd", 1600, 900), Triple("dj-deki-zapis", 1600, 900), Triple("dj-deki-zapis-1280", 1280, 720),
             Triple("dj-dirizher", 1600, 900), Triple("dj-dirizher-1280", 1280, 720), Triple("dj-mikser-a", 1040, 1040),
-            Triple("dj-mikser-b", 800, 600))) {
+            Triple("dj-mikser-b", 800, 600), Triple("dj-napev", 1600, 900), Triple("dj-napev-zapis", 1600, 900), Triple("dj-napev-itog", 1600, 900),
+            Triple("dj-napev-itog-1280", 1280, 720))) {
         val p = DjPult(nichego, when (imya) { "dj-mikser-a" -> 0; "dj-mikser-b" -> 1; else -> -1 })   // 2.8.33: окна микшеров
         p.raskladka(w.toFloat(), h.toFloat())
         p.igraet = true; p.plejerZhiv = true
@@ -102,6 +103,13 @@ fun kadryDj(out: File) {
             p.znach["fx_vkl_a"] = 1f; p.znach["fx_sila_a"] = 0.65f; p.znach["fx_sila_b"] = 0.3f; p.znach["vysokie_b"] = 0.5f
             p.deki[1].vhod = true
             if (imya == "dj-fx") p.soobshchit("A: петля 4, эффект ЭХО")
+        }
+        if (imya.startsWith("dj-napev")) {                                       // 2.8.35: напев — выбор, запись, итог
+            p.stranica = DjPult.NAPEV
+            val n = p.napev
+            n.rezhim = 0; n.instr = 43; n.taktov = 4
+            if (imya.startsWith("dj-napev-zapis")) { n.sost = Napev.Sost.ZAPIS; n.dolej = 16; n.schet = 6; n.tekst = "Пиши! 4 т."; n.imya = "Ночной тест"; n.bpm = 120.0 }
+            if (imya.startsWith("dj-napev-itog")) { n.sost = Napev.Sost.ITOG; n.tekst = "Мелодия → 8 нот, «Cello», такты 3–6, A minor"; n.imya = "Ночной тест"; n.bpm = 120.0 }
         }
         if (imya.startsWith("dj-dirizher")) {                                   // 2.8.32: дирижёр — трек 01 частями, переход ждёт
             p.stranica = DjPult.DIRIZHER
