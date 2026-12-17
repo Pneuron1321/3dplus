@@ -269,7 +269,7 @@ object Most {
         append("Режимы:\n"); k.op.rezhimy.forEachIndexed { i, r -> append("  ${i + 1}. ${r.opisanie()} (формат ${r.formatIndex}, кадр ${r.frameIndex})\n") }
         append("Профиль: ${profil.nadpis}\n")
         append("Звук в ушах: ${if (zvukPryamo) "прямо (${zvuk?.pryamoOtvet ?: "звук не идёт"})" else "от окна (как было)"}; пространственная обработка Android: ${spatializer()}\n")
-        append("Режимы звука: шаги ${da(zvukShagi)}, ровно ${da(zvukRovno)}, быстрый ${da(zvukBystro)}; в очереди шлема ${zvuk?.ocheredMs ?: 0} мс, буфер ${zvuk?.buferMs ?: 0} мс\n")
+        append("Режимы звука: шаги ${da(zvukShagi)}, ровно ${da(zvukRovno)}, быстрый ${da(zvukBystro)}; в очереди шлема ${zvuk?.ocheredMs ?: 0} мс, буфер ${zvuk?.buferMs ?: 0} мс, запас ${zvuk?.zapasMs ?: 0} мс\n")
         // шлем 22.10: «Выбран» показывал выбор по умолчанию, а не то, что идёт, — путало
         append("Сейчас идёт: ${video?.takeIf { it.rabotaet }?.rezhim?.opisanie() ?: "ничего"}" +
             (ruchnoj?.let { " (вручную, до смены профиля)" } ?: "") + "\n")
@@ -391,7 +391,7 @@ object Most {
 
     const val PORT = 8767
     /** = versionName в app/build.gradle.kts (сборка сверяет). */
-    const val VERSIYA = "3.3.5"
+    const val VERSIYA = "3.3.6"
 }
 
 /**

@@ -108,4 +108,19 @@ class ObrabotkaTest {
         Obrabotka(48000, 2).also { it.shagi = true; it.rovno = true }.obrabotat(b, b.size)
         org.junit.Assert.assertTrue(Pcm.pik(b.copyOfRange(b.size / 2, b.size), b.size / 2) < 32767)
     }
+
+    /** 3.3.6: быстрый запас не меньше буфера дорожки + 20 мс; сброс больше 30 % за окно — запас растёт на 20 мс (до +160). */
+    @Test fun zapasPodBufer() {
+        val b = ZapasZvuka(true, 1000)
+        assertEquals(40, b.ms)
+        b.buferMs = 48; assertEquals(68, b.ms)                          // Quest дал буфер 48 мс — запас 68, а не 40
+        val o = ZapasZvuka(false, 1000); o.buferMs = 48; assertEquals(120, o.ms)
+        o.buferMs = 100; assertEquals(140, o.ms)
+        assertEquals(false, b.kusok(900, 0)); assertEquals(false, b.kusok(200, 10))   // сброса почти нет — запас тот же
+        assertEquals(68, b.ms)
+        assertEquals(true, b.kusok(1000, 920))                                         // 92 % в сброс — +20 мс
+        assertEquals(88, b.ms)
+        repeat(20) { b.kusok(1000, 1000) }
+        assertEquals(68 + ZapasZvuka.MAKS_DOP, b.ms)                                    // не бесконечно
+    }
 }

@@ -40,7 +40,9 @@ class Zvuk(private val c: UsbDeviceConnection, private val op: UacOpisanie,
     /** Сколько звука ждёт в очереди шлема (мс, среднее за ~0,5 с) и размер буфера дорожки (мс) — замер задержки. */
     @Volatile var ocheredMs = 0; private set
     @Volatile var buferMs = 0; private set
-    private val zapasMs get() = if (bystro) 40 else 120
+    /** 3.3.6: запас — по буферу дорожки и по сбросам (ZapasZvuka); был жёстким 40/120 мс. */
+    private var zapas = ZapasZvuka(bystro, 48000 * 4 * 4 / 10)
+    val zapasMs: Int get() = zapas.ms
     /** Что ответила система на просьбу «без пространственной обработки»: null — не просили. */
     @Volatile var pryamoOtvet: String? = null; private set
     @Volatile var rabotaet = false; private set
@@ -90,6 +92,7 @@ class Zvuk(private val c: UsbDeviceConnection, private val op: UacOpisanie,
         }
         t.setVolume(gromkost.coerceAtMost(1f)); t.play(); trek = t
         buferMs = t.bufferSizeInFrames * 1000 / hz
+        zapas = ZapasZvuka(bystro, hz * op.kanaly * 2 * 4 / 10).also { it.buferMs = buferMs }
         obrabotka = Obrabotka(hz, op.kanaly).also { it.shagi = shagi; it.rovno = rovno }
 
         val fd = c.fileDescriptor
@@ -148,11 +151,12 @@ class Zvuk(private val c: UsbDeviceConnection, private val op: UacOpisanie,
             val vOcheredi = napisano - (t.playbackHeadPosition.toLong() and 0xffffffffL)
             ochSumma += vOcheredi
             if (++pikSchet >= 50) { pik = pikOkno; pikOkno = 0; ocheredMs = (ochSumma * 1000 / hz / pikSchet).toInt(); ochSumma = 0; pikSchet = 0 }
-            if (vOcheredi > hz * zapasMs / 1000) { sbrosheno += n; continue }
+            if (vOcheredi > hz.toLong() * zapas.ms / 1000) { sbrosheno += n; zapas.kusok(n, n); continue }
             obrabotka?.obrabotat(vyhod, n)                 // после записи игры: клип и эфир — без обработки
             val w = t.write(vyhod, 0, n, AudioTrack.WRITE_NON_BLOCKING)
             if (w > 0) napisano += w / kadrBajt
             if (w < n) sbrosheno += (n - maxOf(w, 0))
+            zapas.kusok(n, n - maxOf(w, 0))
         }
         rabotaet = false
     }
@@ -182,6 +186,7 @@ class Zvuk(private val c: UsbDeviceConnection, private val op: UacOpisanie,
         "{\"idyot\":$rabotaet,\"hz\":${op.chastoty.firstOrNull() ?: 0},\"kanaly\":${op.kanaly},\"paketov\":$paketov," +
         "\"plohih\":$plohih,\"sbrosheno\":$sbrosheno,\"pik_db\":${Pcm.db(pik)},\"gromkost\":$gromkost," +
         "\"shagi\":$shagi,\"rovno\":$rovno,\"bystro\":$bystro,\"ochered_ms\":$ocheredMs,\"bufer_ms\":$buferMs," +
+        "\"zapas_ms\":${zapas.ms},\"zapas_dop_ms\":${zapas.dop}," +
         "\"prostranstvo\":\"${if (pryamo) "pryamo" else "okno"}\",\"pryamo_otvet\":${pryamoOtvet?.let { Json.str(it) } ?: "null"}," +
         "\"oshibka\":${oshibka?.let { Json.str(it) } ?: "null"}}"
 
