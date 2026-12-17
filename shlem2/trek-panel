@@ -235,7 +235,9 @@ async function sohranit(){
 async function opros(){
  if(!PID||GRYAZ||SOHR||TYANU||RK||document.hidden)return;
  try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/versiya?gol='+GOL.toFixed(3));if(j&&j.versiya>VER&&!GRYAZ&&!SOHR&&!TYANU){
-  const r=await api('/api/p/'+encodeURIComponent(PID));if(GRYAZ||TYANU||RK)return;P=r.j;VER=P.versiya;BAZA=JSON.stringify(chisto(P));risovat();tost('Плюс обновил трек');if(IGRAET)perezapusk()}}catch(e){}}
+  const r=await api('/api/p/'+encodeURIComponent(PID));if(GRYAZ||TYANU||RK)return;
+  if(((r.j.render||{}).obnovleno||0)!==((P.render||{}).obnovleno||0)){for(const x of [BUFERY,VOLNY,VOLNYHI])for(const k in x)delete x[k];for(const k in GRUZ)delete GRUZ[k]}   // Плюс пересобрал звук
+  P=r.j;VER=P.versiya;BAZA=JSON.stringify(chisto(P));risovat();tost('Плюс обновил трек');if(IGRAET)perezapusk()}}catch(e){}}
 setInterval(opros,2000);
 
 // ---------- проект: поиск ----------
@@ -285,6 +287,9 @@ function risovatShkalu(){
  const c=$('shk_c');if(!c||!P)return;const [a,b]=vidno(),w=Math.max(1,Math.round(b-a)),h=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--rh'))-1;
  const dpr=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.width=w+'px';c.style.height=h+'px'}
  const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);g.font='11px system-ui,sans-serif';g.textBaseline='top';
+ const CV=['rgba(242,194,48,.13)','rgba(127,211,255,.12)','rgba(201,162,255,.12)','rgba(123,224,160,.12)','rgba(255,122,89,.12)'];
+ (P.chasti||[]).forEach((c,i)=>{const x0=c.ot*PPB-a,x1=c.do*PPB-a;if(x1<0||x0>w)return;g.fillStyle=CV[i%CV.length];g.fillRect(x0,0,x1-x0,h);
+  g.fillStyle='rgba(242,194,48,.85)';g.font='600 10px system-ui,sans-serif';g.textBaseline='bottom';g.fillText(c.imya,Math.max(x0,0)+4,h-1);g.textBaseline='top';g.font='11px system-ui,sans-serif'});
  const lab=SHAGI.find(x=>x*PPB>=(PPB*4<40?44:58))||64,tik=SHAGI.find(x=>x*PPB>=7)||64;
  for(let i=Math.floor(a/PPB/tik);i*tik*PPB<=b;i++){const x=i*tik,px=Math.round(x*PPB-a)+.5;if(px<-1)continue;
   const takt=Math.abs(x/4-Math.round(x/4))<1e-7,dolya=Math.abs(x-Math.round(x))<1e-7,l=Math.abs(x/lab-Math.round(x/lab))<1e-7;
@@ -319,10 +324,11 @@ function risovatKlip(e,d,k){
  if(fi>1){g.beginPath();g.moveTo(-a,0);g.lineTo(fi-a,0);g.lineTo(-a,h);g.fill()}
  if(fo>1){g.beginPath();g.moveTo(Wk-a,0);g.lineTo(Wk-fo-a,0);g.lineTo(Wk-a,h);g.fill()}}
 const VOLNYHI={};
+const svezhest=()=>P&&P.render&&P.render.obnovleno?'?v='+Math.round(P.render.obnovleno):'';
 async function gruzVolnuHi(kl){if(!kl||GRUZ['h'+kl])return;GRUZ['h'+kl]=1;
- try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/volna/'+encodeURIComponent(kl)+'.bin');if(!r.ok)throw 0;VOLNYHI[kl]=new Uint8Array(await r.arrayBuffer());risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['h'+kl]=0},5000)}}
+ try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/volna/'+encodeURIComponent(kl)+'.bin'+svezhest());if(!r.ok)throw 0;VOLNYHI[kl]=new Uint8Array(await r.arrayBuffer());risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['h'+kl]=0},5000)}}
 async function gruzVolnu(kl){if(!kl||GRUZ['v'+kl])return;GRUZ['v'+kl]=1;
- try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.volna.json');if(!r.ok)throw 0;VOLNY[kl]=await r.json();risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['v'+kl]=0},4000)}}
+ try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.volna.json'+svezhest());if(!r.ok)throw 0;VOLNY[kl]=await r.json();risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['v'+kl]=0},4000)}}
 function golovka(){const g=$('golovka');g.style.left=(HH()+GOL*PPB)+'px';
  g.style.height=$('holst').scrollHeight+'px';const sek=GOL*spb(),tochno=PPB>=120;
  $('vremya').textContent=pozTx(GOL,tochno?0.25:1)+' · '+Math.floor(sek/60)+':'+(sek%60).toFixed(tochno?3:1).padStart(tochno?6:4,'0')}
@@ -378,7 +384,11 @@ function zum(f,cx){const s=$('skrol'),hh=parseInt(getComputedStyle(document.docu
 (function(){const sh=$('shkala');
  sh.addEventListener('pointerdown',e=>{e.preventDefault();sh.setPointerCapture(e.pointerId);const r=sh.getBoundingClientRect(),b0=Math.max(0,(e.clientX-r.left)/PPB);let tyan=false;
   const hod=m=>{const b=Math.max(0,(m.clientX-r.left)/PPB);if(!tyan&&Math.abs(b-b0)*PPB<10)return;tyan=true;const a=snap(Math.min(b0,b)),z=snap(Math.max(b0,b));PA=a;PB=Math.max(a+(SNAP||.25),z);PETLYA=true;risovat()};
-  const kon=()=>{sh.removeEventListener('pointermove',hod);sh.removeEventListener('pointerup',kon);sh.removeEventListener('pointercancel',kon);if(!tyan)postavitGolovku(snapM(b0,e));else{GOL=PA;golovka();if(IGRAET)perezapusk()}};
+  const kon=()=>{sh.removeEventListener('pointermove',hod);sh.removeEventListener('pointerup',kon);sh.removeEventListener('pointercancel',kon);
+   const c=!tyan&&(P.chasti||[]).find(c=>b0>=c.ot&&b0<c.do);
+   if(c&&Date.now()-(sh._tap||0)<380){sh._tap=0;PA=c.ot;PB=c.do;PETLYA=true;GOL=PA;risovat();golovka();tost('Петля: часть «'+c.imya+'»');if(IGRAET)perezapusk();return}
+   sh._tap=Date.now();
+   if(!tyan)postavitGolovku(snapM(b0,e));else{GOL=PA;golovka();if(IGRAET)perezapusk()}};
   sh.addEventListener('pointermove',hod);sh.addEventListener('pointerup',kon);sh.addEventListener('pointercancel',kon)})})();
 
 // ---------- листы: дорожка ----------
@@ -405,42 +415,64 @@ function spisokInstr(tek,s){s=s||el('select');s.textContent='';s.append(el('opti
 let AC=null,MASTER=null,IGRAET=false,ISTOCH=[],T0=0,POS0=0,TAJM=0,KADR=0,UZLY={};
 function ac(){if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();MASTER=AC.createGain();MASTER.connect(AC.destination)}if(AC.state==='suspended')AC.resume();return AC}
 async function bufer(kl){if(!kl)return null;if(BUFERY[kl])return BUFERY[kl];if(GRUZ['b'+kl])return GRUZ['b'+kl];
- GRUZ['b'+kl]=(async()=>{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.mp3');if(!r.ok)throw new Error('нет звука '+kl);
+ GRUZ['b'+kl]=(async()=>{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.mp3'+svezhest());if(!r.ok)throw new Error('нет звука '+kl);
   const a=await r.arrayBuffer();const b=await new Promise((ok,ne)=>ac().decodeAudioData(a,ok,ne));BUFERY[kl]=b;return b})().catch(e=>{GRUZ['b'+kl]=null;return null});
  return GRUZ['b'+kl]}
 function uzelDor(d){let u=UZLY[d.id];if(!u){const g=AC.createGain(),p=AC.createStereoPanner?AC.createStereoPanner():null;if(p){g.connect(p);p.connect(MASTER)}else g.connect(MASTER);u=UZLY[d.id]={g,p}}
  u.g.gain.value=slyshno(d)?d.grom:0;if(u.p)u.p.pan.value=d.pan;return u}
 function obnovitGrom(){if(!AC)return;for(const d of P.dorozhki)uzelDor(d)}
-function zaplanirovat(pos,kogda,konec){
- const s=spb(),src=[];
- for(const d of P.dorozhki){const u=uzelDor(d);for(const k of d.klipy){const kl=k.prevyu,b=BUFERY[kl];if(!b)continue;
-  const a=k.nachalo,z=Math.min(k.nachalo+k.dlit,konec);if(z<=pos)continue;const vn=Math.max(0,pos-a);const kogdaK=kogda+Math.max(0,a-pos)*s;
-  const G=k.grom??1,zvuk=!('noty' in k),fi=Math.max(zvuk?.003:0,k.fin||0),fo=Math.max(zvuk?.003:0,k.fout||0);
-  const hvost=(!zvuk&&!(k.fout>0))?2:0;let dl=(z-a-vn)*s+(z>=k.nachalo+k.dlit?hvost:0);const sm=(zvuk?(k.smeshch||0):0)+vn*s;dl=Math.min(dl,b.duration-sm);if(dl<=0.005)continue;
-  const n=AC.createBufferSource();n.buffer=b;const g=AC.createGain();
-  // плавные края (и 3 мс у каждого звука — без щелчков на срезах): огибающая от виртуального начала клипа
-  const cs=kogdaK-vn*s,ce=cs+k.dlit*s,fi2=Math.min(fi,k.dlit*s/2),fo2=Math.min(fo,k.dlit*s/2);
-  const v0=t=>{let v=G;if(fi2>0&&t<cs+fi2)v*=Math.max(0,(t-cs)/fi2);if(fo2>0&&!hvost&&t>ce-fo2)v*=Math.max(0,(ce-t)/fo2);return v};
-  g.gain.setValueAtTime(v0(kogdaK),kogdaK);if(fi2>0&&kogdaK<cs+fi2)g.gain.linearRampToValueAtTime(G,cs+fi2);
-  if(fo2>0&&!hvost&&ce>kogdaK){const t=Math.max(kogdaK,ce-fo2);g.gain.setValueAtTime(v0(t),t);g.gain.linearRampToValueAtTime(0,ce)}
-  if(hvost&&z<k.nachalo+k.dlit){g.gain.setValueAtTime(G,kogdaK+dl-0.02);g.gain.linearRampToValueAtTime(0,kogdaK+dl)}
-  n.connect(g);g.connect(u.g);n.start(kogdaK,sm,dl);n.onended=()=>{const i=ISTOCH.indexOf(n);if(i>=0)ISTOCH.splice(i,1)};src.push(n)}}
- if(METR)for(let b=Math.ceil(pos-1e-6);b<konec;b++){const t=kogda+(b-pos)*s;const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=b%4===0?1500:1000;
-  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(b%4===0?.5:.3,t+.002);g.gain.exponentialRampToValueAtTime(0.0001,t+.06);o.connect(g);g.connect(MASTER);o.start(t);o.stop(t+.07);o.onended=()=>{const i=ISTOCH.indexOf(o);if(i>=0)ISTOCH.splice(i,1)};src.push(o)}
- return src}
+// 17.12: игра «с горизонтом», как в DAW — клипы ставятся за 2,5 с до звучания, звук грузится за 12 с и выгружается, когда
+// далеко: трек Плюса — 11 дорожек по 3 минуты (в памяти целиком ~800 МБ, айфон не потянет); теперь в памяти — окно вокруг головки
+let SEGI=[],PLAN_T=0;const GORIZONT=2.5,PREDZAGR=12,PAMYAT_MB=TACH?180:500,ISPOLZ={};
+function postavit(sg,d,k,b,u,s){
+ const a=k.nachalo,z=Math.min(k.nachalo+k.dlit,sg.kon),now=AC.currentTime;let vn=Math.max(0,sg.pos-a);let kogdaK=sg.kogda+Math.max(0,a-sg.pos)*s;
+ if(kogdaK<now+0.03){const opozd=now+0.05-kogdaK;vn+=opozd/s;kogdaK=now+0.05}                       // звук пришёл поздно — с середины
+ if(a+vn>=z)return;
+ const G=k.grom??1,zvuk=!('noty' in k),fi=Math.max(zvuk?.003:0,k.fin||0),fo=Math.max(zvuk?.003:0,k.fout||0);
+ const hvost=(!zvuk&&!(k.fout>0))?2:0;let dl=(z-a-vn)*s+(z>=k.nachalo+k.dlit?hvost:0);const sm=(zvuk?(k.smeshch||0):0)+vn*s;dl=Math.min(dl,b.duration-sm);if(dl<=0.005)return;
+ const n=AC.createBufferSource();n.buffer=b;const g=AC.createGain();
+ const cs=kogdaK-vn*s,ce=cs+k.dlit*s,fi2=Math.min(fi,k.dlit*s/2),fo2=Math.min(fo,k.dlit*s/2);
+ const v0=t=>{let v=G;if(fi2>0&&t<cs+fi2)v*=Math.max(0,(t-cs)/fi2);if(fo2>0&&!hvost&&t>ce-fo2)v*=Math.max(0,(ce-t)/fo2);return v};
+ g.gain.setValueAtTime(v0(kogdaK),kogdaK);if(fi2>0&&kogdaK<cs+fi2)g.gain.linearRampToValueAtTime(G,cs+fi2);
+ if(fo2>0&&!hvost&&ce>kogdaK){const t=Math.max(kogdaK,ce-fo2);g.gain.setValueAtTime(v0(t),t);g.gain.linearRampToValueAtTime(0,ce)}
+ if(hvost&&z<k.nachalo+k.dlit){g.gain.setValueAtTime(G,kogdaK+dl-0.02);g.gain.linearRampToValueAtTime(0,kogdaK+dl)}
+ n.connect(g);g.connect(u.g);n.start(kogdaK,sm,dl);n.onended=()=>{const i=ISTOCH.indexOf(n);if(i>=0)ISTOCH.splice(i,1)};ISTOCH.push(n)}
+function planTik(){
+ if(!IGRAET||!AC)return;const now=AC.currentTime,s=spb(),nuzhno=new Set();
+ for(const sg of SEGI){
+  for(const d of P.dorozhki){const u=uzelDor(d);for(const k of d.klipy){const kl=k.prevyu;if(!kl||sg.sdelano.has(k.id))continue;
+   const z=Math.min(k.nachalo+k.dlit,sg.kon);if(z<=sg.pos){sg.sdelano.add(k.id);continue}
+   const kogdaK=sg.kogda+Math.max(0,k.nachalo-sg.pos)*s,konK=sg.kogda+(z-sg.pos)*s;
+   if(konK<now){sg.sdelano.add(k.id);continue}
+   if(kogdaK>now+PREDZAGR)continue;nuzhno.add(kl);ISPOLZ[kl]=now;
+   const b=BUFERY[kl];if(!b){bufer(kl);continue}
+   if(kogdaK>now+GORIZONT)continue;
+   sg.sdelano.add(k.id);postavit(sg,d,k,b,u,s)}}
+  if(METR){if(sg.metr===undefined)sg.metr=Math.ceil(sg.pos-1e-6);
+   for(;sg.metr<sg.kon;sg.metr++){const t=sg.kogda+(sg.metr-sg.pos)*s;if(t>now+GORIZONT)break;if(t<now)continue;const b=sg.metr;
+    const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=b%4===0?1500:1000;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(b%4===0?.5:.3,t+.002);g.gain.exponentialRampToValueAtTime(0.0001,t+.06);o.connect(g);g.connect(MASTER);o.start(t);o.stop(t+.07);
+    o.onended=()=>{const i=ISTOCH.indexOf(o);if(i>=0)ISTOCH.splice(i,1)};ISTOCH.push(o)}}}
+ SEGI=SEGI.filter(sg=>sg.kogda+(sg.kon-sg.pos)*s>now-1);
+ vygruzit(nuzhno)}
+function vygruzit(nuzhno){let mb=0;const est=Object.keys(BUFERY);for(const k of est){const b=BUFERY[k];mb+=b.length*b.numberOfChannels*4/1048576}
+ if(mb<=PAMYAT_MB)return;est.sort((a,b)=>(ISPOLZ[a]||0)-(ISPOLZ[b]||0));
+ for(const k of est){if(mb<=PAMYAT_MB*0.8)break;if(nuzhno.has(k))continue;const b=BUFERY[k];mb-=b.length*b.numberOfChannels*4/1048576;delete BUFERY[k];GRUZ['b'+k]=null}}
+async function predzagruzit(pos,sek){const s=spb(),nuzhny=new Set();
+ for(const d of P.dorozhki)for(const k of d.klipy)if(k.prevyu&&k.nachalo<pos+sek/s&&k.nachalo+k.dlit>pos)nuzhny.add(k.prevyu);
+ await Promise.all([...nuzhny].map(kl=>{ISPOLZ[kl]=AC.currentTime;return bufer(kl)}))}
 async function igrat(){
- ac();const nuzhny=new Set();for(const d of P.dorozhki)for(const k of d.klipy)if(k.prevyu)nuzhny.add(k.prevyu);
- const dolgo=setTimeout(()=>tost('Гружу звуки…'),400);await Promise.all([...nuzhny].map(bufer));clearTimeout(dolgo);
+ ac();const dolgo=setTimeout(()=>tost('Гружу звуки…'),400);
+ if(PETLYA&&PB>PA&&(GOL<PA||GOL>=PB))GOL=PA;await predzagruzit(GOL,4);clearTimeout(dolgo);
  IGRAET=true;$('b_igraj').textContent='⏸';$('b_igraj').classList.add('on');
- if(PETLYA&&PB>PA&&(GOL<PA||GOL>=PB))GOL=PA;start(GOL,AC.currentTime+0.06)}
-function start(pos,kogda){const kon=PETLYA&&PB>PA?PB:dlinaDolej();ISTOCH=ISTOCH.concat(zaplanirovat(pos,kogda,kon));POS0=pos;T0=kogda;
+ clearInterval(PLAN_T);PLAN_T=setInterval(planTik,200);start(GOL,AC.currentTime+0.06)}
+function start(pos,kogda){const kon=PETLYA&&PB>PA?PB:dlinaDolej();SEGI.push({pos,kogda,kon,sdelano:new Set()});POS0=pos;T0=kogda;planTik();
  clearTimeout(TAJM);const do_=(kon-pos)*spb()+(kogda-AC.currentTime);
  TAJM=setTimeout(()=>{if(!IGRAET)return;if(PETLYA&&PB>PA){const t=T0+(kon-POS0)*spb();start(PA,t)}else stop()},Math.max(0,do_*1000-120));
  cancelAnimationFrame(KADR);const kadr=()=>{if(!IGRAET)return;const t=AC.currentTime;let p=t<T0?POS0-0:POS0+(t-T0)/spb();if(t<T0&&PETLYA)p=PB-(T0-t)/spb();GOL=Math.max(0,p);golovka();sledit();KADR=requestAnimationFrame(kadr)};kadr()}
-function stop(){IGRAET=false;clearTimeout(TAJM);cancelAnimationFrame(KADR);for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];$('b_igraj').textContent='▶';$('b_igraj').classList.remove('on');golovka()}
-async function perezapusk(){if(!IGRAET)return;const p=GOL;for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];
- const nuzhny=[];for(const d of P.dorozhki)for(const k of d.klipy)if(k.prevyu&&!BUFERY[k.prevyu])nuzhny.push(k.prevyu);if(nuzhny.length)await Promise.all(nuzhny.map(bufer));
- if(IGRAET)start(p,AC.currentTime+0.04)}
+function stop(){IGRAET=false;clearTimeout(TAJM);clearInterval(PLAN_T);SEGI=[];cancelAnimationFrame(KADR);for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];$('b_igraj').textContent='▶';$('b_igraj').classList.remove('on');golovka()}
+async function perezapusk(){if(!IGRAET)return;const p=GOL;for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];SEGI=[];
+ await predzagruzit(p,2);if(IGRAET)start(p,AC.currentTime+0.04)}
 function sledit(){const s=$('skrol'),hh=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh'));const x=GOL*PPB;
  if(x<s.scrollLeft||x>s.scrollLeft+s.clientWidth-hh-30)s.scrollLeft=Math.max(0,x-40)}
 
