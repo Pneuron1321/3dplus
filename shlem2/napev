@@ -6,8 +6,9 @@
   napev ritm WAV [bpm 120]       — ритм голосом или стуком («бум-тс», по столу) → бочка, малый, хэт: JSON
 
 JSON: {"noty": [[начало, длина (доли), MIDI, сила]], "lad": "A minor", "bpm", "sek", "zametki": [...]}. Время — от начала
-записи (после отсчёта), квантование мягкое: к 1/16 на 75 % (живое остаётся живым). Мелодия — basic-pitch (ONNX, ставит
-`razbor`); нет его — librosa.pyin. Живёт в /opt/razbor (librosa), сам перезапускается туда.
+записи (после отсчёта), квантование мягкое: к 1/16 на 75 % (живое остаётся живым). 18.12: свой разбор (YIN по слогам,
+удары по спектру) — тот же, что у айфона-помощника на странице, только numpy (~30 МБ; нейросеть брала 210–260 МБ и в эфире
+уронила Мост 2). Нейросеть basic-pitch — NAPEV_NEJROSET=1 (тогда /opt/razbor).
 """
 import json
 import os
@@ -19,10 +20,10 @@ SILA_KVANTA = 0.75
 NM = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
 
-def v_venv():
-    """Без librosa в системном питоне — перезапуск в /opt/razbor (как razbor)."""
+def v_venv(nuzhno='librosa'):
+    """Нет нужного модуля в системном питоне — перезапуск в /opt/razbor (как razbor)."""
     import importlib.util
-    if importlib.util.find_spec('librosa'):
+    if importlib.util.find_spec(nuzhno):
         return
     py = os.path.join(VENV, 'bin', 'python')
     if os.path.exists(py) and not os.environ.get('NAPEV_V_VENV'):
@@ -32,8 +33,13 @@ def v_venv():
     sys.exit(1)
 
 
+def okr(x):
+    import math
+    return math.floor(x + 0.5)                                 # как Math.round на странице (не «банковское» round)
+
+
 def kvant(t, q=KVANT, sila=SILA_KVANTA):
-    return t + (round(t / q) * q - t) * sila
+    return t + (okr(t / q) * q - t) * sila
 
 
 def lad(noty):
@@ -87,8 +93,199 @@ def v_doli(noty_s, bpm, min_dl=0.125):
         na, dl = kvant(a * d), max(min_dl, kvant((b - a) * d))
         if (b - a) * d < min_dl * 0.6:
             continue                                           # короче 1/32 — дрожь, не нота
-        out.append([round(max(0.0, na), 4), round(dl, 4), int(m), int(max(30, min(120, 45 + v * 80)))])
+        out.append([okr(max(0.0, na) * 1e4) / 1e4, okr(dl * 1e4) / 1e4, int(m), int(okr(max(30, min(120, 45 + v * 80))))])
     return out
+
+
+# ---- 18.12: свой разбор — тот же алгоритм, что у айфона-помощника (YIN по слогам; удары по всплескам спектра). Только
+# numpy: ~60 МБ вместо 210–260 у нейросети, и на мычании точнее (повторы «ля-ля» не сливает, подъезд голоса не путает).
+# Нейросеть basic-pitch — по желанию: NAPEV_NEJROSET=1. Логика совпадает со страницей (trek-panel, NAPEV_JS) — проверка в тестах.
+SR16 = 16000
+
+
+def chitat16(put):
+    """WAV (любой частоты) → 16 кГц моно float32 (как k16 на странице; не 16 кГц — через ffmpeg)."""
+    import numpy as np
+    import wave
+    try:
+        with wave.open(put) as w:
+            if w.getframerate() == SR16 and w.getsampwidth() == 2:
+                x = np.frombuffer(w.readframes(w.getnframes()), '<i2').astype(np.float32) / 32768
+                return x.reshape(-1, w.getnchannels()).mean(1) if w.getnchannels() > 1 else x
+    except (wave.Error, EOFError):
+        pass
+    import subprocess
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', put, '-ac', '1', '-ar', str(SR16), '-f', 'f32le', 'pipe:1'],
+                       capture_output=True, timeout=120)
+    return np.frombuffer(r.stdout, np.float32).copy()
+
+
+def yin(x):
+    import numpy as np
+    W, H, tmin, tmax = 640, 320, SR16 // 1200, int(np.ceil(SR16 / 60))
+    kadr = []
+    kv = np.concatenate([[0.0], np.cumsum(x.astype(np.float64) ** 2)])
+    s = 0
+    while s + W + tmax < len(x):
+        a = x[s:s + W].astype(np.float64)
+        e0 = kv[s + W] - kv[s]
+        rms = float(np.sqrt(e0 / W))
+        r = np.correlate(x[s:s + W + tmax].astype(np.float64), a, 'valid')[:tmax + 1]
+        et = kv[s + np.arange(tmax + 1) + W] - kv[s + np.arange(tmax + 1)]
+        d = e0 + et - 2 * r
+        d[0] = 0
+        c = np.ones(tmax + 1)
+        sm = np.cumsum(d[1:])
+        c[1:] = np.where(sm > 0, d[1:] * np.arange(1, tmax + 1) / np.where(sm > 0, sm, 1), 1)
+        t = -1
+        nizhe = np.where(c[tmin:] < 0.15)[0]
+        if len(nizhe):
+            t = int(nizhe[0]) + tmin
+            while t + 1 <= tmax and c[t + 1] < c[t]:
+                t += 1
+        else:
+            t = int(np.argmin(c[tmin:])) + tmin
+            if c[t] > 0.3:
+                t = -1
+        f = 0.0
+        if t > 0:
+            aa, bb, cc = (c[t - 1] if t > 1 else c[t]), c[t], (c[t + 1] if t < tmax else c[t])
+            den = aa - 2 * bb + cc
+            sh = 0.5 * (aa - cc) / den if den else 0.0
+            f = SR16 / (t + (sh if abs(sh) < 1 else 0))
+        kadr.append((s / SR16, f, rms))
+        s += H
+    return kadr, H / SR16
+
+
+def melodiya_svoya(x, bpm):
+    import numpy as np
+    kadr, shag = yin(x)
+    if not kadr:
+        return {'noty': [], 'zametki': ['тишина']}
+    rms = [k[2] for k in kadr]
+    mx = max(rms) or 1.0
+    n = len(kadr)
+    raw = [(69 + 12 * np.log2(k[1] / 440)) if (k[1] > 0 and k[2] > mx * 0.08) else -1 for k in kadr]
+    m = []
+    for i, v in enumerate(raw):
+        if v < 0:
+            m.append(-1); continue
+        o = sorted(raw[j] for j in range(i - 1, i + 2) if 0 <= j < n and raw[j] >= 0)
+        m.append(o[len(o) >> 1])
+
+    def slog(k):
+        if k < 2:
+            return False
+        lo = min(rms[k - 1], rms[k - 2]); pr = max(rms[max(0, k - 6):k - 1])
+        return rms[k] > lo * 1.5 and lo < pr * 0.55
+    gran = [False] * n
+    for k in range(n):
+        if m[k] < 0:
+            continue
+        if k == 0 or m[k - 1] < 0 or slog(k):
+            gran[k] = True
+        elif abs(m[k] - m[k - 1]) >= 0.75 and k + 2 < n and m[k + 1] >= 0 and m[k + 2] >= 0 and abs(m[k + 1] - m[k]) < 0.5 \
+                and abs(m[k + 2] - m[k]) < 0.5:
+            gran[k] = True
+    seg, k = [], 0
+    while k < n:
+        if m[k] < 0:
+            k += 1; continue
+        e = k
+        while e + 1 < n and m[e + 1] >= 0 and not gran[e + 1]:
+            e += 1
+        if (e - k + 1) * shag >= 0.06:
+            hv = sorted(v for v in m[k + int((e - k + 1) * 0.4):e + 1] if v >= 0)
+            seg.append([kadr[k][0], kadr[e][0] + shag, int(np.floor(hv[len(hv) >> 1] + 0.5)), max(rms[k:e + 1]) / mx,
+                        gran[k] and k > 0 and m[k - 1] >= 0 and not slog(k)])
+        k = e + 1
+    out = []
+    for sg in seg:
+        p = out[-1] if out else None
+        if p and sg[4] and abs(p[1] - sg[0]) < 0.03 and (p[1] - p[0]) < 0.16 and p[2] != sg[2]:
+            p[1] = sg[1]; p[2] = sg[2]; p[3] = max(p[3], sg[3]); continue
+        if p and sg[4] and p[2] == sg[2] and abs(p[1] - sg[0]) < 0.03:
+            p[1] = sg[1]; continue
+        out.append(sg[:4])
+    if len(out) >= 3:
+        med = sorted(sg[2] for sg in out)[len(out) >> 1]
+        for sg in out:
+            while sg[2] < med - 7 and abs(sg[2] + 12 - med) < abs(sg[2] - med):
+                sg[2] += 12
+            while sg[2] > med + 7 and abs(sg[2] - 12 - med) < abs(sg[2] - med):
+                sg[2] -= 12
+    return {'noty': v_doli(out, bpm), 'zametki': ['шлем: YIN']}
+
+
+def spektr(x, s, N):
+    import numpy as np
+    a = np.zeros(N)
+    kus = x[s:s + N]
+    a[:len(kus)] = kus * (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(len(kus)) / (N - 1)))   # окно по N, как на странице
+    return np.abs(np.fft.rfft(a))[:N // 2]
+
+
+def ritm_svoj(x, bpm):
+    import numpy as np
+    pad = int(round(0.1 * SR16))
+    y = np.concatenate([np.zeros(pad, np.float32), x])
+    N, H = 512, 128
+    flux, pred, s = [], None, 0
+    while s + N < len(y):
+        mg = spektr(y, s, N)
+        flux.append(float(np.maximum(mg - pred, 0).sum()) if pred is not None else 0.0)
+        pred = mg; s += H
+    if not flux:
+        return {'noty': [], 'zametki': ['тишина']}
+    srt = sorted(flux); med = srt[len(srt) >> 1]; fmax = srt[-1] or 1.0
+    pik = float(np.abs(y).max()) or 1.0
+    ons, posl = [], -1e9
+    for i in range(1, len(flux) - 1):
+        if flux[i] < flux[i - 1] or flux[i] < flux[i + 1] or flux[i] < med + 0.12 * (fmax - med):
+            continue
+        if (i - posl) * H / SR16 < 0.06:
+            continue
+        b = i
+        while b > 0 and flux[b - 1] < flux[b]:
+            b -= 1
+        ons.append(b * H); posl = i
+    noty, pt, ps = [], -1.0, 0.0
+    for a in ons:
+        w = y[a:min(len(y), a + int(round(0.08 * SR16)))]
+        sila = float(np.abs(w).max()) if len(w) else 0.0
+        if len(w) < 256 or sila < pik * 0.12:
+            continue
+        t = (a - pad) / SR16
+        if t - pt < 0.2 and sila < ps * 0.6:
+            continue
+        pt, ps = t, sila
+        M = spektr(w, 0, 2048)
+        f = np.arange(len(M)) * SR16 / 2048
+        cent = float((M * f).sum() / (M.sum() + 1e-9)); nz = float(M[f < 200].sum() / (M.sum() + 1e-9))
+        mm = 36 if (nz > 0.35 or cent < 700) else (42 if cent > 3200 else 38)
+        noty.append((max(0.0, t), max(0.0, t) + 0.1, mm, min(1.0, sila / pik)))
+    out = v_doli(noty, bpm, min_dl=0.25)
+    for n_ in out:
+        n_[1] = 0.25
+    return {'noty': out, 'zametki': ['шлем: ударов %d' % len(out)]}
+
+
+def razbor(put, rezhim, bpm):
+    import numpy as np
+    x = chitat16(put)
+    if len(x) < SR16 * 0.3 or float(np.abs(x).max() if len(x) else 0) < 0.01:
+        return {'noty': [], 'sek': round(len(x) / SR16, 2), 'zametki': ['тишина — голоса не слышно']}
+    if rezhim == 'ritm':
+        r = ritm_svoj(x, bpm)
+    elif os.environ.get('NAPEV_NEJROSET') == '1':
+        r = melodiya(put, bpm)
+    else:
+        r = melodiya_svoya(x, bpm)
+    r['bpm'] = bpm; r['sek'] = round(len(x) / SR16, 2)
+    if rezhim != 'ritm':
+        r['lad'] = lad(r['noty']) if r['noty'] else None
+    return r
 
 
 def melodiya(put, bpm):
@@ -104,6 +301,18 @@ def melodiya(put, bpm):
         import contextlib
         import logging
         logging.disable(logging.WARNING)
+        if os.environ.get('NAPEV_POTOKI'):                      # тихо в шлеме: нейросеть — одним потоком
+            try:
+                import onnxruntime as ort
+                _sessiya = ort.InferenceSession
+
+                def _odin_potok(put, sess_options=None, *a, **k):
+                    so = sess_options or ort.SessionOptions()
+                    so.intra_op_num_threads = int(os.environ['NAPEV_POTOKI']); so.inter_op_num_threads = 1
+                    return _sessiya(put, so, *a, **k)
+                ort.InferenceSession = _odin_potok
+            except ImportError:
+                pass
         from basic_pitch.inference import predict
         with contextlib.redirect_stdout(sys.stderr):               # «Predicting MIDI…» — не в ответ
             _, _, ev = predict(put, onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=80,
@@ -170,8 +379,8 @@ def glavnaya(a):
     if len(a) < 2 or a[0] not in ('melodiya', 'ritm'):
         print(__doc__.strip()); return 1
     bpm = float(a[a.index('bpm') + 1]) if 'bpm' in a and a.index('bpm') + 1 < len(a) else 120.0
-    v_venv()
-    r = (melodiya if a[0] == 'melodiya' else ritm)(a[1], bpm)
+    v_venv('librosa' if os.environ.get('NAPEV_NEJROSET') == '1' else 'numpy')   # своему разбору хватит numpy
+    r = razbor(a[1], a[0], bpm)
     print(json.dumps(r, ensure_ascii=False))
     return 0
 

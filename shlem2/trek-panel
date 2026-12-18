@@ -152,7 +152,10 @@ display:none;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.6)}
   <div id="list">
    <div data-l="zvuk"><div class="ryad"><button class="gl" id="z_fayl">Загрузить звук</button><button id="z_zap">● Записать здесь</button><span id="z_vr" class="zap"></span>
     <input type="file" id="z_vhod" accept="audio/*,video/*,.m4a,.caf,.wav,.mp3,.aif,.aiff,.flac,.ogg,.opus,.webm" multiple hidden></div>
-    <div class="pod" id="z_pod">Звук ляжет на выбранную дорожку (или новую) — туда, где белая головка.</div></div>
+    <div class="pod" id="z_pod">Звук ляжет на выбранную дорожку (или новую) — туда, где белая головка.</div>
+    <div class="ryad"><select id="z_nrez"><option value="melodiya">Мелодия</option><option value="ritm">Ритм</option></select><select id="z_ninstr" style="max-width:170px"></select>
+     <button id="z_napev">🎤 Напев из файла → ноты</button><input type="file" id="z_nvhod" accept="audio/*,video/*,.m4a,.caf,.wav,.mp3,.aac" hidden></div>
+    <div class="pod">Напой или настучи в Диктофон → «Сохранить в Файлы» → выбери здесь: ноты найдёт сам телефон, лягут выбранным инструментом на такт под головкой.</div></div>
    <div data-l="polka"><div class="ryad"><input id="p_ishchi" placeholder="найти на полке…" style="flex:1"></div><div class="spisok" id="p_sp"></div>
     <div class="pod">Полка — звуки, которые Плюс уже взял (zvukoteka). Учёбы тут нет.</div></div>
    <div data-l="noty"><div class="ryad"><select id="n_instr" style="max-width:220px"></select><input id="n_noty" placeholder="A3:1 C4+E4:2 r:1" style="flex:1;min-width:180px"></div>
@@ -489,6 +492,20 @@ async function zagruzitFayl(f,imya){
   if(!j.ok)throw new Error(j.oshibka||'не принял');await svezhij();polozhitIst(j.ist,j.info.imya||imya);tost('Положил «'+(j.info.imya||imya)+'» на такт '+(Math.floor(GOL/4)+1))}
  catch(e){tost('Не загрузилось: '+e.message,5000);statusTochka('osh')}}
 $('z_fayl').onclick=()=>$('z_vhod').click();
+// 18.12 вариант 2: напев из Диктофона — разбор на телефоне (шлем только кладёт готовые ноты и запись)
+$('z_napev').onclick=()=>$('z_nvhod').click();
+$('z_nvhod').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const rez=$('z_nrez').value;
+ tost('Разбираю на телефоне…',20000);
+ try{const buf=await f.arrayBuffer(),ab=await new Promise((ok,ne)=>ac().decodeAudioData(buf,ok,ne));
+  const n=ab.length,x=new Float32Array(n);for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<n;i++)x[i]+=d[i]/ab.numberOfChannels}
+  const t0=performance.now(),res=NAPEV.razbor(x,ab.sampleRate,rez,P.bpm),msRazbor=Math.round(performance.now()-t0);
+  if(!res.noty.length){tost('Нот не услышал ('+(res.zametki||[]).join('; ')+') — громче или ближе к телефону',6000);return}
+  await vylit();let ist=null;
+  try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/zagruzit?imya='+encodeURIComponent(f.name||'napev.m4a'),{method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}});if(j.ok)ist=j.ist}catch(e){}
+  const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/napet_noty',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({noty:res.noty,lad:res.lad,rezhim:rez,instr:$('z_ninstr').value,gol:GOL,ist})});
+  await svezhij();risovat();tost((j.ok?j.tekst:'Не положил: '+j.oshibka)+' · телефон считал '+msRazbor+' мс',7000)}
+ catch(e){tost('Не разобрал: '+e.message,6000)}};
 $('z_vhod').onchange=async e=>{for(const f of [...e.target.files])await zagruzitFayl(f,f.name);e.target.value=''};
 let ZAP=null,ZAPT=0;
 const mozhnoZap=()=>!!(window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
@@ -504,7 +521,7 @@ $('z_zap').onclick=async()=>{
  catch(e){ZAP=null;tost('Микрофон не дали: '+e.message,5000)}};
 let BIB=null;
 async function biblioteka(){try{BIB=(await api('/api/biblioteka')).j}catch(e){BIB={polka:[],palitra:[],udarnye:{}}}
- spisokInstr('gm:1',$('n_instr'));polkaSp()}
+ spisokInstr('gm:1',$('n_instr'));spisokInstr('gm:1',$('z_ninstr'));polkaSp()}
 function polkaSp(){const q=$('p_ishchi').value.trim().toLowerCase(),b=$('p_sp');b.textContent='';const sp=(BIB?BIB.polka:[]).filter(z=>!q||(z.imya+' '+z.vid).toLowerCase().includes(q)).slice(0,120);
  if(!sp.length){b.append(el('div',{cls:'pod',tx:BIB&&BIB.polka.length?'Ничего не нашлось.':'Полка пустая: Плюс берёт звуки через zvukoteka beri.'}));return}
  for(const z of sp)b.append(el('button',{onclick:()=>sPolki(z)},z.imya,el('small',{tx:(z.vid||'')+' · '+(z.licenziya||'')})))}
@@ -600,6 +617,7 @@ document.addEventListener('keydown',e=>{if(!RK||/INPUT|TEXTAREA/.test(document.a
  else if(e.code==='Space'){e.preventDefault();e.stopImmediatePropagation();$('r_igraj').click()}},true);
 
 // ---------- Плюс: «Связь» (лента, текст, 🔊 на телефоне) ----------
+/*NAPEV_JS*/
 /*SVYAZ_JS*/
 const SVYAZ=svyaz($('svyaz_box'),{otkuda:'panel',pered:()=>vylit(),ssylka:['↗ на весь экран','/plus'],kontekst:()=>{const [d,k]=VYB?klipPoId(VYB):[null,null];
  return P?'трек «'+P.imya+'» ('+PID+'), головка: такт '+pozTx(GOL,1)+(k?', выбран '+k.id+' на дорожке «'+d.imya+'»':''):''}});
@@ -702,8 +720,8 @@ function svyaz(root,opc){
  opc=opc||{};const B=(location.pathname.match(/^\/k\/[A-Za-z0-9_-]+/)||[''])[0];
  const mk=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
  const TACH=matchMedia('(pointer:coarse)').matches;
- const sv=mk('div','sv'),verh=mk('div','sv-verh'),gb=mk('button',''),stopb=mk('button','ik','⏹'),st=mk('span','pod','');
- stopb.title='Замолчать здесь (шлем не трогает)';verh.append(gb,stopb,st);
+ const sv=mk('div','sv'),verh=mk('div','sv-verh'),gb=mk('button',''),stopb=mk('button','ik','⏹'),pb=mk('button',''),st=mk('span','pod',''),pst=mk('span','pod sv-pom','');
+ stopb.title='Замолчать здесь (шлем не трогает)';pb.title='Телефон считает ноты напева за шлем (пульт «НАПЕВ»): шлему — ни памяти, ни процессора';verh.append(gb,stopb,pb,pst,st);
  if(opc.ssylka){const a=mk('a','',opc.ssylka[0]);a.href=B+opc.ssylka[1];verh.append(a)}
  const sp=mk('div','sv-lenta'),vvod=mk('div','sv-vvod'),ta=mk('textarea'),ot=mk('button','gl','Отправить');
  ta.placeholder='Напиши Плюсу… Голосом — 🎤 на клавиатуре айфона';ta.rows=2;ta.setAttribute('enterkeyhint','send');
@@ -747,6 +765,21 @@ function svyaz(root,opc){
  ot.onclick=otpravit;ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!TACH){e.preventDefault();otpravit()}});
  if(mik){let sl=null;mik.onclick=()=>{if(sl){sl.stop();return}const r=new SR();r.lang='ru-RU';r.interimResults=true;r.continuous=true;const bylo=ta.value?ta.value.replace(/\s*$/,' '):'';
   r.onresult=e=>{let x='';for(let i=0;i<e.results.length;i++)x+=e.results[i][0].transcript;ta.value=bylo+x};r.onend=()=>{sl=null;mik.classList.remove('on')};r.start();sl=r;mik.classList.add('on')}}
+// 18.12: «🧠 Помощник шлема» — телефон берёт у шлема напевы из пульта и считает ноты сам (NAPEV на странице)
+ let POM=localStorage.getItem('plusPomoshnik')==='1',pomN=0,pomCtrl=null;
+ function knopkaP(){pb.textContent=POM?'🧠 Помощник: вкл'+(pomN?' · '+pomN:''):'🧠 Помощник шлема: выкл';pb.classList.toggle('on',POM)}
+ pb.onclick=()=>{POM=!POM;localStorage.setItem('plusPomoshnik',POM?'1':'0');knopkaP();if(POM)pomCikl();else if(pomCtrl)pomCtrl.abort()};
+ async function pomCikl(){while(POM){try{pomCtrl=new AbortController();
+   const r=await fetch(B+'/api/pomoshnik/zadacha?zhdat=25',{cache:'no-store',signal:pomCtrl.signal});const z=await r.json();
+   if(z.id)await pomRabota(z)}catch(e){if(e.name==='AbortError')break;await new Promise(r=>setTimeout(r,3000))}}}
+ async function pomRabota(z){let otvet={id:z.id,ok:false};
+  try{const a=await (await fetch(B+'/f/pomoshnik/'+z.id+'.wav',{cache:'no-store'})).arrayBuffer();const [x,sr]=NAPEV.wav(a);
+   const res=NAPEV.razbor(x,sr,z.rezhim,z.bpm);otvet={id:z.id,ok:true,noty:res.noty,lad:res.lad,zametki:res.zametki};pomN++;
+   pst.textContent=(z.rezhim==='ritm'?'ударов ':'нот ')+res.noty.length+(res.lad?' · '+res.lad:'')}
+  catch(e){pst.textContent='не разобрал ('+e.message+')'}
+  try{await fetch(B+'/api/pomoshnik/otvet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(otvet)})}catch(e){}
+  knopkaP()}
+ knopkaP();if(POM)pomCikl();
  knopka();cikl();return {fokus:()=>ta.focus()}}
 '''
 
@@ -769,6 +802,108 @@ h1{font-size:18px;margin:0 0 8px}
 /*SVYAZ_CSS*/
 </style></head><body><div id="app"><h1>Плюс · Связь</h1><div id="sv" style="flex:1;min-height:0"></div></div>
 <script>'use strict';
+/*NAPEV_JS*/
 /*SVYAZ_JS*/
 svyaz(document.getElementById('sv'),{otkuda:'svyaz',ssylka:['🎚 Панель трека','/']});
 </script></body></html>'''
+
+NAPEV_JS = r'''// Разбор напева в странице (айфон-помощник и «напел в Диктофон»): то же, что napev в шлеме, но без нейросети — высота
+// голоса алгоритмом YIN, удары — по всплескам спектра. Ноты: [начало, длина (доли), MIDI, сила]; мягкое квантование 1/16
+// на 75 %. Без внешних файлов; считает сам телефон — шлему ни памяти, ни процессора.
+const NAPEV=(function(){
+ const SR=16000;
+ // звук любой частоты → 16 кГц моно (сначала срез выше 7 кГц, чтобы не было наложений)
+ function k16(x,sr){if(sr===SR)return Float32Array.from(x);
+  const fc=7000/sr,N=31,h=new Float32Array(N);let s=0;for(let i=0;i<N;i++){const t=i-(N-1)/2;h[i]=(t===0?2*fc:Math.sin(2*Math.PI*fc*t)/(Math.PI*t))*(0.54-0.46*Math.cos(2*Math.PI*i/(N-1)));s+=h[i]}
+  for(let i=0;i<N;i++)h[i]/=s;
+  const r=sr/SR,n=Math.floor(x.length/r),y=new Float32Array(n);
+  for(let i=0;i<n;i++){const c=i*r,c0=Math.floor(c);let a=0;for(let j=0;j<N;j++){const k=c0+j-(N-1)/2|0;if(k>=0&&k<x.length)a+=x[k]*h[j]}y[i]=a}
+  return y}
+ const kvant=(t,q=0.25,sila=0.75)=>t+(Math.round(t/q)*q-t)*sila;
+ function vDoli(noty,bpm,minDl){const d=bpm/60,out=[];
+  for(const [a,b,m,v] of noty){if((b-a)*d<minDl*0.6)continue;
+   out.push([Math.round(Math.max(0,kvant(a*d))*1e4)/1e4,Math.round(Math.max(minDl,kvant((b-a)*d))*1e4)/1e4,m,Math.round(Math.max(30,Math.min(120,45+v*80)))])}
+  return out}
+ const NM=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+ function lad(noty){let luch=-1,out=null;
+  for(let t0=0;t0<12;t0++)for(const minor of [false,true]){const shk=(minor?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11]).map(x=>(x+t0)%12);
+   let o=0;for(const n of noty){if(shk.includes(n[2]%12))o+=n[1];if(n[2]%12===t0)o+=0.5*n[1]}
+   if(o>luch){luch=o;out=NM[t0]+(minor?' minor':' major')}}
+  return out}
+ // YIN: высота каждые 20 мс (окно 40 мс, голос 60–1200 Гц)
+ function yin(x){const W=640,H=320,tmin=Math.floor(SR/1200),tmax=Math.ceil(SR/60),kadr=[];
+  const d=new Float32Array(tmax+1),c=new Float32Array(tmax+1);
+  for(let s=0;s+W+tmax<x.length;s+=H){let e=0;for(let j=0;j<W;j++)e+=x[s+j]*x[s+j];const rms=Math.sqrt(e/W);
+   for(let tau=1;tau<=tmax;tau++){let a=0;for(let j=0;j<W;j++){const v=x[s+j]-x[s+j+tau];a+=v*v}d[tau]=a}
+   let sum=0;c[0]=1;for(let tau=1;tau<=tmax;tau++){sum+=d[tau];c[tau]=sum>0?d[tau]*tau/sum:1}
+   let t=-1;for(let tau=tmin;tau<=tmax;tau++){if(c[tau]<0.15){while(tau+1<=tmax&&c[tau+1]<c[tau])tau++;t=tau;break}}
+   if(t<0){let mn=1e9;for(let tau=tmin;tau<=tmax;tau++)if(c[tau]<mn){mn=c[tau];t=tau}if(mn>0.3)t=-1}
+   let f=0;if(t>0){const a=t>1?c[t-1]:c[t],b=c[t],cc=t<tmax?c[t+1]:c[t],den=a-2*b+cc,sh=den?0.5*(a-cc)/den:0;f=SR/(t+(Math.abs(sh)<1?sh:0))}
+   kadr.push({t:s/SR,f,rms})}
+  return {kadr,shag:H/SR}}
+ function melodiya(x,bpm){
+  const {kadr,shag}=yin(x);if(!kadr.length)return {noty:[],zametki:['тишина']};
+  const mx=Math.max(...kadr.map(k=>k.rms))||1,n=kadr.length;
+  const raw=kadr.map(k=>(k.f>0&&k.rms>mx*0.08)?69+12*Math.log2(k.f/440):-1);
+  const m=raw.map((v,i)=>{if(v<0)return -1;const o=[];for(let j=i-1;j<=i+1;j++)if(j>=0&&j<n&&raw[j]>=0)o.push(raw[j]);o.sort((a,b)=>a-b);return o[o.length>>1]});
+  const rms=kadr.map(k=>k.rms);
+  // граница ноты: начало звучания; новый слог (громкость провалилась и снова выросла); высота сменилась на полтона и держится
+  const slog=k=>{if(k<2)return false;const lo=Math.min(rms[k-1],rms[k-2]),pr=Math.max(...rms.slice(Math.max(0,k-6),k-1));return rms[k]>lo*1.5&&lo<pr*0.55};
+  const granica=new Array(n).fill(false);
+  for(let k=0;k<n;k++){if(m[k]<0)continue;
+   if(k===0||m[k-1]<0)granica[k]=true;
+   else if(slog(k))granica[k]=true;
+   else if(Math.abs(m[k]-m[k-1])>=0.75&&k+2<n&&m[k+1]>=0&&m[k+2]>=0&&Math.abs(m[k+1]-m[k])<0.5&&Math.abs(m[k+2]-m[k])<0.5){
+    // подъезд голоса к ноте — не новая нота: смотрим, куда он идёт (держится ли прошлая высота)
+    granica[k]=true}}
+  const seg=[];let k=0;
+  while(k<n){if(m[k]<0){k++;continue}let e=k;while(e+1<n&&m[e+1]>=0&&!granica[e+1])e++;
+   if((e-k+1)*shag>=0.06){const hvost=m.slice(k+Math.floor((e-k+1)*0.4),e+1).filter(v=>v>=0).sort((a,b)=>a-b);
+    seg.push([kadr[k].t,kadr[e].t+shag,Math.round(hvost[hvost.length>>1]),Math.max(...rms.slice(k,e+1))/mx,granica[k]&&k>0&&m[k-1]>=0&&!slog(k)])}
+   k=e+1}
+  // подъезд: короткий кусок перед нотой, без нового слога — часть следующей ноты
+  const out=[];
+  for(const s of seg){const p=out[out.length-1];
+   if(p&&s[4]&&Math.abs(p[1]-s[0])<0.03&&(p[1]-p[0])<0.16&&!(p[2]===s[2])){p[1]=s[1];p[2]=s[2];p[3]=Math.max(p[3],s[3]);continue}
+   if(p&&s[4]&&p[2]===s[2]&&Math.abs(p[1]-s[0])<0.03){p[1]=s[1];continue}
+   out.push(s.slice(0,4))}
+  // ошибка на октаву (громкая музыка под голосом, призрак гармоники): нота за пределами напева — на октаву к середине
+  if(out.length>=3){const v=out.map(s=>s[2]).sort((a,b)=>a-b),med=v[v.length>>1];
+   for(const s of out){while(s[2]<med-7&&Math.abs(s[2]+12-med)<Math.abs(s[2]-med))s[2]+=12;while(s[2]>med+7&&Math.abs(s[2]-12-med)<Math.abs(s[2]-med))s[2]-=12}}
+  return {noty:vDoli(out,bpm,0.125),zametki:['айфон: YIN']}}
+ // FFT по месту (длина — степень двойки)
+ function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);
+   for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const ur=re[i+j],ui=im[i+j],vr=re[i+j+len/2]*cr-im[i+j+len/2]*ci,vi=re[i+j+len/2]*ci+im[i+j+len/2]*cr;
+    re[i+j]=ur+vr;im[i+j]=ui+vi;re[i+j+len/2]=ur-vr;im[i+j+len/2]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+ function spektr(x,s,N){const re=new Float32Array(N),im=new Float32Array(N);for(let j=0;j<N&&s+j<x.length;j++)re[j]=x[s+j]*(0.5-0.5*Math.cos(2*Math.PI*j/(N-1)));
+  fft(re,im);const m=new Float32Array(N/2);for(let k=0;k<N/2;k++)m[k]=Math.hypot(re[k],im[k]);return m}
+ function ritm(x,bpm){
+  const pad=Math.round(0.1*SR),y=new Float32Array(x.length+pad);y.set(x,pad);
+  const N=512,H=128,flux=[];let pred=null;
+  for(let s=0;s+N<y.length;s+=H){const m=spektr(y,s,N);let f=0;if(pred)for(let k=0;k<m.length;k++){const dd=m[k]-pred[k];if(dd>0)f+=dd}flux.push(f);pred=m}
+  if(!flux.length)return {noty:[],zametki:['тишина']};
+  const sr=flux.slice().sort((a,b)=>a-b),med=sr[sr.length>>1],fmax=sr[sr.length-1]||1,pik=Math.max(...y.map(Math.abs))||1;
+  const ons=[];let posl=-1e9;
+  for(let i=1;i<flux.length-1;i++){if(flux[i]<flux[i-1]||flux[i]<flux[i+1])continue;if(flux[i]<med+0.12*(fmax-med))continue;
+   if((i-posl)*H/SR<0.06)continue;let b=i;while(b>0&&flux[b-1]<flux[b])b--;ons.push(b*H);posl=i}
+  const noty=[];let pt=-1,ps=0;
+  for(const a of ons){const w=y.subarray(a,Math.min(y.length,a+Math.round(0.08*SR)));let sila=0;for(const v of w)sila=Math.max(sila,Math.abs(v));
+   if(w.length<256||sila<pik*0.12)continue;const t=(a-pad)/SR;if(t-pt<0.2&&sila<ps*0.6)continue;pt=t;ps=sila;
+   const M=spektr(w,0,2048);let sm=0,sf=0,niz=0;for(let k=0;k<M.length;k++){const f=k*SR/2048;sm+=M[k];sf+=M[k]*f;if(f<200)niz+=M[k]}
+   const cent=sf/(sm+1e-9),nz=niz/(sm+1e-9),mm=(nz>0.35||cent<700)?36:(cent>3200?42:38);
+   noty.push([Math.max(0,t),Math.max(0,t)+0.1,mm,Math.min(1,sila/pik)])}
+  const out=vDoli(noty,bpm,0.25);for(const n of out)n[1]=0.25;
+  return {noty:out,zametki:['айфон: ударов '+out.length]}}
+ function razbor(x,sr,rezhim,bpm){const y=k16(x,sr);let mx=0;for(const v of y)mx=Math.max(mx,Math.abs(v));
+  if(y.length<SR*0.3||mx<0.01)return {ok:true,noty:[],zametki:['тишина — голоса не слышно']};
+  const r=rezhim==='ritm'?ritm(y,bpm):melodiya(y,bpm);r.ok=true;r.lad=(rezhim!=='ritm'&&r.noty.length)?lad(r.noty):null;r.sek=Math.round(y.length/SR*100)/100;return r}
+ // WAV 16 бит из шлема (задача помощника) → [звук, частота]; без AudioContext — читаем байты сами
+ function wav(buf){const v=new DataView(buf);let o=12,sr=16000,ch=1,data=null;
+  while(o+8<=v.byteLength){const id=String.fromCharCode(v.getUint8(o),v.getUint8(o+1),v.getUint8(o+2),v.getUint8(o+3)),n=v.getUint32(o+4,true);
+   if(id==='fmt '){ch=v.getUint16(o+10,true);sr=v.getUint32(o+12,true)}if(id==='data'){data=[o+8,Math.min(n,v.byteLength-o-8)];break}o+=8+n+(n%2)}
+  if(!data)throw new Error('не WAV');const k=Math.floor(data[1]/2/ch),x=new Float32Array(k);
+  for(let i=0;i<k;i++){let a=0;for(let c=0;c<ch;c++)a+=v.getInt16(data[0]+(i*ch+c)*2,true);x[i]=a/ch/32768}return [x,sr]}
+ return {razbor,lad,k16,wav};
+})();
+'''
