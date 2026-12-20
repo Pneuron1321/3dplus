@@ -5,6 +5,11 @@
                                    плотность ударов; темп ещё раз — по таймингам строк (LRCLIB, без звука); звук сразу
                                    удаляется, текст не хранится — остаются числа (/root/plus-svoe/obrazcy/pasporta.json)
   obrazec spisok                 — все паспорта
+  obrazec ustrojstvo "Артист — Название" | WAV [ОТ]
+                                 — как устроен бит (Demucs по фрагменту, ~2 мин, вне эфира): кто когда играет, сетка
+                                   бочки/малого/хэтов по 16-м, перекаты, ритм и глайды 808, длина петли, смены
+                                   гармонии, место голосу; стемы и звук сразу удаляются
+  obrazec uroki                  — общее у образцов против твоего последнего трека: чему учиться
   obrazec sravnit WAV [ОТ]       — твой трек (30 с с секунды ОТ, по умолчанию — самые громкие 30 с) против образцов:
                                    что вне их диапазона и что с этим делать
 
@@ -23,7 +28,7 @@ except ImportError:
 
 PASP = os.environ.get('OBRAZEC_PASP', '/root/plus-svoe/obrazcy/pasporta.json')
 # Первые 8 — образцы Александра 20.12 (замерено в облаке по тем же фрагментам).
-SEED = json.loads(r""" {"Green Piccolo — Weirdos": {"nazvanie": "Weirdos", "artist": "Green Piccolo", "dlit": 163, "bpm": 106.6, "ton": "A# major", "ton2": "D minor", "lufs": -8.4, "sub_20_60": -1.1, "bas_60_250": -7.4, "sered_250_2k": -15.4, "verh_2_6k": -21.2, "vozduh_6_11k": -26.9, "shirina_db": -18.4, "udarov_v_sek": 3.1}, "Anuel AA — Amanece": {"nazvanie": "Amanece", "artist": "Anuel AA", "dlit": 190, "bpm": 187.9, "bpm_po_strokam": 134.5, "sovpadenie_strok": 0.22, "ton": "C# minor", "ton2": "G# minor", "lufs": -8.4, "sub_20_60": -4.9, "bas_60_250": -5.6, "sered_250_2k": -4.3, "verh_2_6k": -16.8, "vozduh_6_11k": -19.8, "shirina_db": -11.1, "udarov_v_sek": 4.3}, "Young Thug — Digits": {"nazvanie": "Digits", "artist": "Young Thug", "dlit": 176, "bpm": 132.5, "bpm_po_strokam": 64.75, "sovpadenie_strok": 0.61, "ton": "A# minor", "ton2": "F# major", "lufs": -9.2, "sub_20_60": -1.8, "bas_60_250": -8.1, "sered_250_2k": -8.5, "verh_2_6k": -14.9, "vozduh_6_11k": -17.4, "shirina_db": -14.0, "udarov_v_sek": 3.8}, "Kevin Gates — 2 Phones": {"nazvanie": "2 Phones", "artist": "Kevin Gates", "dlit": 240, "bpm": 121.6, "bpm_po_strokam": 61.5, "sovpadenie_strok": 0.61, "ton": "G minor", "ton2": "D# major", "lufs": -9.6, "sub_20_60": -3.7, "bas_60_250": -6.1, "sered_250_2k": -5.4, "verh_2_6k": -16.5, "vozduh_6_11k": -20.1, "shirina_db": -13.6, "udarov_v_sek": 5.2}, "Kodak Black — No Flockin'": {"nazvanie": "No Flockin'", "artist": "Kodak Black", "dlit": 165, "bpm": 117.5, "bpm_po_strokam": 56.0, "sovpadenie_strok": 0.34, "ton": "F minor", "ton2": "C major", "lufs": -9.1, "sub_20_60": -5.3, "bas_60_250": -3.4, "sered_250_2k": -6.7, "verh_2_6k": -18.5, "vozduh_6_11k": -18.6, "shirina_db": -7.8, "udarov_v_sek": 4.0}, "Migos — Bad and Boujee": {"nazvanie": "Bad and Boujee", "artist": "Migos", "dlit": 343, "bpm": 127.6, "bpm_po_strokam": 63.75, "sovpadenie_strok": 0.78, "ton": "D# minor", "ton2": "D# major", "lufs": -9.2, "sub_20_60": -1.3, "bas_60_250": -9.9, "sered_250_2k": -9.2, "verh_2_6k": -17.5, "vozduh_6_11k": -18.9, "shirina_db": -22.1, "udarov_v_sek": 5.5}, "Kodak Black — Roll in Peace (feat. XXXTENTACION)": {"nazvanie": "Roll in Peace (feat. XXXTENTACION)", "artist": "Kodak Black", "dlit": 213, "bpm": 139.7, "bpm_po_strokam": 70.25, "sovpadenie_strok": 0.76, "ton": "D# minor", "ton2": "D# major", "lufs": -8.2, "sub_20_60": -1.1, "bas_60_250": -9.0, "sered_250_2k": -11.9, "verh_2_6k": -17.5, "vozduh_6_11k": -20.5, "shirina_db": -14.3, "udarov_v_sek": 4.0}, "Nemzzz — GASS (feat. Travis Scott)": {"nazvanie": "GASS (feat. Travis Scott)", "artist": "Nemzzz", "dlit": 114, "bpm": 139.7, "bpm_po_strokam": 67.75, "sovpadenie_strok": 0.29, "ton": "D# minor", "ton2": "D# major", "lufs": -7.4, "sub_20_60": -2.9, "bas_60_250": -5.2, "sered_250_2k": -8.8, "verh_2_6k": -14.8, "vozduh_6_11k": -16.8, "shirina_db": -15.9, "udarov_v_sek": 5.1}} """)
+SEED = json.loads(r""" {"Migos — Bad and Boujee": {"nazvanie": "Bad and Boujee", "artist": "Migos", "dlit": 343, "bpm": 127.6, "bpm_po_strokam": 63.75, "sovpadenie_strok": 0.78, "ton": "D# minor", "ton2": "D# major", "lufs": -9.2, "sub_20_60": -1.3, "bas_60_250": -9.9, "sered_250_2k": -9.2, "verh_2_6k": -17.5, "vozduh_6_11k": -18.9, "shirina_db": -22.1, "udarov_v_sek": 5.5, "ustrojstvo": {"taktov": 15, "setka": {"bochka": "----------------", "malyj": "o-o---------x---", "het": "xxx-xox-xox-xox-"}, "perekaty_na_takt": 7.3, "het_na_takt": 12.8, "808_setka": "x---x---o---o---", "808_not_na_takt": 3.3, "808_glajdov": 23, "808_zvuchit_dolya": 1.0, "petlya_taktov": 1, "smen_garmonii_na_takt": 0.13, "karta": {"drums": "█████████████ ▓", "bass": "███████████████", "other": "█▓█▓█▓█████████", "vocals": "███████████████"}, "petlya_pod_golosom_db": -2.9, "golos_dolya": 0.76}}, "Kodak Black — Roll in Peace (feat. XXXTENTACION)": {"nazvanie": "Roll in Peace (feat. XXXTENTACION)", "artist": "Kodak Black", "dlit": 213, "bpm": 139.7, "bpm_po_strokam": 70.25, "sovpadenie_strok": 0.76, "ton": "D# minor", "ton2": "D# major", "lufs": -8.2, "sub_20_60": -1.1, "bas_60_250": -9.0, "sered_250_2k": -11.9, "verh_2_6k": -17.5, "vozduh_6_11k": -20.5, "shirina_db": -14.3, "udarov_v_sek": 4.0, "ustrojstvo": {"taktov": 17, "setka": {"bochka": "o-------o---o---", "malyj": "--------o-------", "het": "x-x-x-xox-x-xoxo"}, "perekaty_na_takt": 4.8, "het_na_takt": 12.2, "808_setka": "o-------o---o---", "808_not_na_takt": 1.9, "808_glajdov": 8, "808_zvuchit_dolya": 0.97, "petlya_taktov": 2, "smen_garmonii_na_takt": 1.47, "karta": {"drums": "█████▓███████████", "bass": "█████████████████", "other": "█████████████████", "vocals": "█████████████████"}, "petlya_pod_golosom_db": -0.7, "golos_dolya": 0.78}}, "Kevin Gates — 2 Phones": {"nazvanie": "2 Phones", "artist": "Kevin Gates", "dlit": 240, "bpm": 121.6, "bpm_po_strokam": 61.5, "sovpadenie_strok": 0.61, "ton": "G minor", "ton2": "D# major", "lufs": -9.6, "sub_20_60": -3.7, "bas_60_250": -6.1, "sered_250_2k": -5.4, "verh_2_6k": -16.5, "vozduh_6_11k": -20.1, "shirina_db": -13.6, "udarov_v_sek": 5.2, "ustrojstvo": {"taktov": 14, "setka": {"bochka": "----o-------oo--", "malyj": "--------o-------", "het": "oxxoxxxoxxxoxxxx"}, "perekaty_na_takt": 9.1, "het_na_takt": 13.0, "808_setka": "o---oo------ox--", "808_not_na_takt": 4.6, "808_glajdov": 2, "808_zvuchit_dolya": 0.88, "petlya_taktov": 4, "smen_garmonii_na_takt": 0.86, "karta": {"drums": "██████████████", "bass": "██████████████", "other": "▓▓████████████", "vocals": "██████████████"}, "petlya_pod_golosom_db": 0.1, "golos_dolya": 0.74}}, "Young Thug — Digits": {"nazvanie": "Digits", "artist": "Young Thug", "dlit": 176, "bpm": 132.5, "bpm_po_strokam": 64.75, "sovpadenie_strok": 0.61, "ton": "A# minor", "ton2": "F# major", "lufs": -9.2, "sub_20_60": -1.8, "bas_60_250": -8.1, "sered_250_2k": -8.5, "verh_2_6k": -14.9, "vozduh_6_11k": -17.4, "shirina_db": -14.0, "udarov_v_sek": 3.8, "ustrojstvo": {"taktov": 16, "setka": {"bochka": "----------------", "malyj": "--------o-------", "het": "o-o-ooo-o-ooo-x-"}, "perekaty_na_takt": 2.6, "het_na_takt": 5.8, "808_setka": "------------o---", "808_not_na_takt": 3.3, "808_glajdov": 6, "808_zvuchit_dolya": 0.95, "petlya_taktov": 4, "smen_garmonii_na_takt": 0.62, "karta": {"drums": "██████   ░   ███", "bass": "████████████████", "other": "▓▓▓▓██████████░█", "vocals": "████████████████"}, "petlya_pod_golosom_db": -1.2, "golos_dolya": 0.76}}, "Kodak Black — No Flockin'": {"nazvanie": "No Flockin'", "artist": "Kodak Black", "dlit": 165, "bpm": 117.5, "bpm_po_strokam": 56.0, "sovpadenie_strok": 0.34, "ton": "F minor", "ton2": "C major", "lufs": -9.1, "sub_20_60": -5.3, "bas_60_250": -3.4, "sered_250_2k": -6.7, "verh_2_6k": -18.5, "vozduh_6_11k": -18.6, "shirina_db": -7.8, "udarov_v_sek": 4.0, "ustrojstvo": {"taktov": 14, "setka": {"bochka": "o-o-o-------o-o-", "malyj": "--------x-------", "het": "x-x-x-x-x-xoxoxo"}, "perekaty_na_takt": 1.1, "het_na_takt": 10.7, "808_setka": "----o-----------", "808_not_na_takt": 1.1, "808_glajdov": 1, "808_zvuchit_dolya": 0.7, "petlya_taktov": 1, "smen_garmonii_na_takt": 0.36, "karta": {"drums": "██████████████", "bass": "█████████   ▓░", "other": "█████████▓▓▓▓▓", "vocals": "██████████████"}, "petlya_pod_golosom_db": -0.8, "golos_dolya": 0.8}}, "Nemzzz — GASS (feat. Travis Scott)": {"nazvanie": "GASS (feat. Travis Scott)", "artist": "Nemzzz", "dlit": 114, "bpm": 139.7, "bpm_po_strokam": 67.75, "sovpadenie_strok": 0.29, "ton": "D# minor", "ton2": "D# major", "lufs": -7.4, "sub_20_60": -2.9, "bas_60_250": -5.2, "sered_250_2k": -8.8, "verh_2_6k": -14.8, "vozduh_6_11k": -16.8, "shirina_db": -15.9, "udarov_v_sek": 5.1, "ustrojstvo": {"taktov": 17, "setka": {"bochka": "-------o--------", "malyj": "--ooo--o------o-", "het": "oxox-xxxoxoxxxox"}, "perekaty_na_takt": 9.4, "het_na_takt": 11.8, "808_setka": "----------------", "808_not_na_takt": 2.2, "808_glajdov": 7, "808_zvuchit_dolya": 0.93, "petlya_taktov": 2, "smen_garmonii_na_takt": 0.65, "karta": {"drums": "█▓███▓█████████░█", "bass": "█████████▓▓▓▓▓███", "other": "▓███████▓▓▓▓▓▓░░▓", "vocals": "█████████████████"}, "petlya_pod_golosom_db": -1.7, "golos_dolya": 0.9}}, "Anuel AA — Amanece": {"nazvanie": "Amanece", "artist": "Anuel AA", "dlit": 190, "bpm": 187.9, "bpm_po_strokam": 134.5, "sovpadenie_strok": 0.22, "ton": "C# minor", "ton2": "G# minor", "lufs": -8.4, "sub_20_60": -4.9, "bas_60_250": -5.6, "sered_250_2k": -4.3, "verh_2_6k": -16.8, "vozduh_6_11k": -19.8, "shirina_db": -11.1, "udarov_v_sek": 4.3, "ustrojstvo": {"taktov": 23, "setka": {"bochka": "x-------x-------", "malyj": "----x-------x-x-", "het": "x---x---x---x-x-"}, "perekaty_na_takt": 2.9, "het_na_takt": 5.7, "808_setka": "x---x---x-------", "808_not_na_takt": 2.8, "808_glajdov": 1, "808_zvuchit_dolya": 0.72, "petlya_taktov": 8, "smen_garmonii_na_takt": 0.26, "karta": {"drums": "███████████████████████", "bass": "█████▓█▓█▓▓▓████████░  ", "other": "███████████████████████", "vocals": "███████████████████████"}, "petlya_pod_golosom_db": -1.0, "golos_dolya": 0.95}}, "Green Piccolo — Weirdos": {"nazvanie": "Weirdos", "artist": "Green Piccolo", "dlit": 163, "bpm": 106.6, "ton": "A# major", "ton2": "D minor", "lufs": -8.4, "sub_20_60": -1.1, "bas_60_250": -7.4, "sered_250_2k": -15.4, "verh_2_6k": -21.2, "vozduh_6_11k": -26.9, "shirina_db": -18.4, "udarov_v_sek": 3.1, "ustrojstvo": {"taktov": 9, "setka": {"bochka": "---o-----------o", "malyj": "o-o-o-o-o-o-xoo-", "het": "xoxoxoxoxoxoxoxx"}, "perekaty_na_takt": 9.6, "het_na_takt": 13.7, "808_setka": "----------------", "808_not_na_takt": 2.3, "808_glajdov": 1, "808_zvuchit_dolya": 0.66, "petlya_taktov": 4, "smen_garmonii_na_takt": 0.0, "karta": {"drums": "░░░░█████", "bass": "    █████", "other": "███▓█▓█▓█", "vocals": "█▓░░░░░░░"}, "petlya_pod_golosom_db": -2.3, "golos_dolya": 0.02}}} """)
 UA = {'User-Agent': 'plus-obrazec/1.0'}
 CHISLA = [('lufs', 'громкость, LUFS'), ('sub_20_60', 'саб 20–60 Гц'), ('bas_60_250', 'бас 60–250'),
           ('sered_250_2k', 'середина 250–2к'), ('verh_2_6k', 'верх 2–6 кГц (резкость)'), ('vozduh_6_11k', 'воздух 6–11 кГц'),
@@ -112,6 +117,250 @@ def razobrat(put, ot=None, dl=30.0):
     perc = librosa.effects.percussive(m)
     out['udarov_v_sek'] = round(len(librosa.onset.onset_detect(y=perc, sr=sr, units='time')) / (len(m) / sr), 1)
     return out
+
+
+def ustrojstvo_stemov(papka, bpm, sr=22050):
+    """Как устроен бит (по стемам Demucs): кто когда играет, сетка ударных, перекаты хэтов, ритм и глайды 808,
+    длина петли и смены аккордов, место голосу. Числа и строки-сетки, звук не хранится."""
+    st = {k: librosa.load('%s/%s.wav' % (papka, k), sr=sr)[0] for k in ('drums', 'bass', 'other', 'vocals')}
+    mix = sum(st.values())
+    n = len(mix)
+    # такты: доли по ударным с известным темпом; фаза такта — где бочка чаще
+    _, beats = librosa.beat.beat_track(y=st['drums'] + 0.5 * st['bass'], sr=sr, bpm=bpm, units='time', tightness=400)
+    dolya = 60.0 / bpm
+    if len(beats) < 8:
+        beats = np.arange(0, n / sr, dolya)
+    t0 = float(beats[0])
+    shag = dolya / 4                                       # 16-я
+    # удары барабанов: класс по полосам
+    d = st['drums']
+    S = np.abs(librosa.stft(d, n_fft=1024, hop_length=256))
+    f = librosa.fft_frequencies(sr=sr, n_fft=1024)
+    def onsets(a_, b_, delta):
+        env = librosa.onset.onset_strength(S=librosa.amplitude_to_db(S[(f >= a_) & (f < b_)] + 1e-6), sr=sr, hop_length=256)
+        return librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=256, units='time', delta=delta)
+    het_on = onsets(5000, 11000, 0.05)                      # хэты — своим детектором по верху
+    nizh = onsets(30, 5000, 0.08)                           # бочка и малый — по низу и середине
+    klass = []
+    for t in nizh:
+        i0 = int(t * sr / 256); i1 = i0 + 6
+        lo, mid = S[(f >= 30) & (f < 150), i0:i1].sum(), S[(f >= 150) & (f < 5000), i0:i1].sum()
+        klass.append('bochka' if lo / (lo + mid + 1e-9) > 0.35 else 'malyj')
+    # удар по низу/середине, совпавший с хэтом и слабый в середине, — это хэт, не малый
+    on = np.concatenate([np.array(nizh), np.array(het_on)])
+    klass = np.array(klass + ['het'] * len(het_on))
+    vzyat = np.ones(len(on), bool)
+    for i, t in enumerate(on):
+        if klass[i] == 'malyj':
+            i0 = int(t * sr / 256)
+            cen = (f[:, None] * S[:, i0:i0 + 6]).sum() / (S[:, i0:i0 + 6].sum() + 1e-9)
+            if cen > 5000 and np.min(np.abs(np.array(het_on) - t)) < 0.03 if len(het_on) else False:
+                vzyat[i] = False
+    on, klass = on[vzyat], klass[vzyat]
+    n_bar = max(1, int((n / sr - t0) / (shag * 16)))
+    def setka(times):
+        poz = np.round((times - t0) / shag).astype(int)
+        poz = poz[poz >= 0]
+        c = np.bincount(poz % 16, minlength=16)[:16]
+        return c
+    kick = setka(on[klass == 'bochka'])
+    sn = setka(on[klass == 'malyj'])
+    raz_v_takt = sn.sum() / n_bar                          # малый раз в такт — половинный счёт (на 3-ю долю)
+    def ocenka(r):
+        k_, s_ = kick[(np.arange(16) + r) % 16], sn[(np.arange(16) + r) % 16]
+        return (s_[8] if raz_v_takt < 1.75 else s_[4] + s_[12]) + 0.5 * k_[0]
+    rot = max(range(0, 16, 4), key=ocenka)
+    out = {'taktov': n_bar}
+    def stroka(c):
+        c = c[(np.arange(16) + rot) % 16]
+        return ''.join('x' if v >= 0.6 * n_bar else ('o' if v >= 0.3 * n_bar else '-') for v in c)
+    out['setka'] = {k: stroka(setka(on[klass == k])) for k in ('bochka', 'malyj', 'het')}
+    het = on[klass == 'het']
+    otkl = np.abs((het - t0) / shag - np.round((het - t0) / shag))
+    out['perekaty_na_takt'] = round(float((otkl > 0.2).sum()) / n_bar, 1)        # удары мимо 16-й: триоли, 32-е
+    out['het_na_takt'] = round(len(het) / n_bar, 1)
+    # 808
+    b = st['bass']
+    bon = librosa.onset.onset_detect(y=b, sr=sr, units='time', hop_length=256, delta=0.1)
+    out['808_setka'] = stroka(setka(np.array(bon)))
+    out['808_not_na_takt'] = round(len(bon) / n_bar, 1)
+    f0, vf, _ = librosa.pyin(b, fmin=28, fmax=220, sr=sr, frame_length=4096, hop_length=512)
+    mid0 = librosa.hz_to_midi(f0)
+    hop = 512 / sr
+    glajd = 0
+    i = 0
+    while i < len(mid0) - 4:                          # глайд: 4 шага подряд в одну сторону, каждый 0,2–2 полутона
+        w = mid0[i:i + 5]
+        if all(vf[i:i + 5]) and not np.isnan(w).any():
+            dd = np.diff(w)
+            if (np.all(dd > 0) or np.all(dd < 0)) and np.all((np.abs(dd) >= 0.2) & (np.abs(dd) <= 2.0)) and abs(w[-1] - w[0]) >= 2:
+                glajd += 1; i += 8; continue
+        i += 1
+    out['808_glajdov'] = glajd
+    zv = vf.mean()
+    out['808_zvuchit_dolya'] = round(float(zv), 2)
+    # петля: аккорды и длина повтора
+    o = st['other']
+    ch = librosa.feature.chroma_cqt(y=o, sr=sr, hop_length=512)
+    bar_s = shag * 16
+    vec = []
+    for k in range(n_bar):
+        a = int((t0 + k * bar_s) * sr / 512); e = int((t0 + (k + 1) * bar_s) * sr / 512)
+        v = ch[:, a:e].mean(1); vec.append(v / (np.linalg.norm(v) + 1e-9))
+    vec = np.array(vec)
+    dlina = None
+    for lag in (1, 2, 4, 8):
+        if n_bar > lag and np.mean([vec[k] @ vec[k + lag] for k in range(n_bar - lag)]) > 0.92:
+            dlina = lag; break
+    out['petlya_taktov'] = dlina or '>8'
+    dol = []
+    for k in range(int((n / sr - t0) / dolya)):
+        a = int((t0 + k * dolya) * sr / 512); e = int((t0 + (k + 1) * dolya) * sr / 512)
+        v = ch[:, a:e].mean(1); dol.append(v / (np.linalg.norm(v) + 1e-9))
+    smen = sum(1 for k in range(1, len(dol)) if dol[k] @ dol[k - 1] < 0.8)
+    out['smen_garmonii_na_takt'] = round(smen / n_bar, 2)
+    # кто когда играет (по тактам), 0..3
+    karta = {}
+    for k_, y in st.items():
+        r = []
+        for k in range(n_bar):
+            a = int((t0 + k * bar_s) * sr); e = int((t0 + (k + 1) * bar_s) * sr)
+            r.append(np.sqrt(np.mean(y[a:e] ** 2) + 1e-12))
+        r = 20 * np.log10(np.array(r) / (max(r) + 1e-12) + 1e-9)
+        karta[k_] = ''.join('█' if v > -6 else ('▓' if v > -14 else ('░' if v > -30 else ' ')) for v in r)
+    out['karta'] = karta
+    # место голосу: петля 1–4 кГц, когда голос звучит и когда нет
+    So = np.abs(librosa.stft(o, n_fft=2048, hop_length=512)); fo = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    eo = So[(fo >= 1000) & (fo < 4000)].sum(0)
+    ev = librosa.feature.rms(y=st['vocals'], frame_length=2048, hop_length=512)[0]
+    m_ = min(len(eo), len(ev)); eo, ev = eo[:m_], ev[:m_]
+    golos = ev > 0.25 * ev.max()
+    if golos.sum() > 20 and (~golos).sum() > 20:
+        out['petlya_pod_golosom_db'] = round(float(20 * np.log10(eo[golos].mean() / (eo[~golos].mean() + 1e-9))), 1)
+    out['golos_dolya'] = round(float(golos.mean()), 2)
+    return out
+
+
+
+DEMUCS_PY = os.environ.get('OBRAZEC_DEMUCS_PY', sys.executable)
+SVOJ = os.path.join(os.path.dirname(PASP), 'svoj-poslednij.json')
+
+
+def pamyat_mb():
+    try:
+        for l in open('/proc/meminfo'):
+            if l.startswith('MemAvailable:'):
+                return int(l.split()[1]) // 1024
+    except OSError:
+        pass
+    return 99999
+
+
+def ustrojstvo(put, bpm):
+    """Demucs (htdemucs, как razbor stemy) → разбор стемов → числа. Всё временное удаляется."""
+    if pamyat_mb() < int(os.environ.get('OBRAZEC_PAMYAT_MB', 1500)):
+        raise RuntimeError('мало свободной памяти (%d МБ) — Demucs позже, не во время эфира' % pamyat_mb())
+    import shutil
+    d = tempfile.mkdtemp(prefix='.obrazec-')
+    try:
+        r = subprocess.run(['nice', '-n', '10', DEMUCS_PY, '-m', 'demucs', '-n', 'htdemucs', '-o', d, put],
+                           capture_output=True, text=True)
+        imya = os.path.splitext(os.path.basename(put))[0]
+        papka = os.path.join(d, 'htdemucs', imya)
+        if not os.path.isdir(papka):
+            raise RuntimeError('Demucs не сработал: ' + (r.stderr or '')[-200:])
+        return ustrojstvo_stemov(papka, bpm)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def temp_chislo(p):
+    t = temp_itog(p)
+    try:
+        return float(t.split()[0].rstrip('?'))
+    except (ValueError, IndexError):
+        return p.get('bpm') or 130.0
+
+
+def pechat_ustr(imya, u):
+    print('%s — %d тактов' % (imya, u['taktov']))
+    for k, nm in (('bochka', 'бочка'), ('malyj', 'малый'), ('het', 'хэты')):
+        print('  %-6s %s' % (nm, u['setka'][k]))
+    print('  808    %s · нот в такте %.1f · глайдов %d · звучит %.0f%% времени' % (
+        u['808_setka'], u['808_not_na_takt'], u['808_glajdov'], 100 * u['808_zvuchit_dolya']))
+    print('  хэтов в такте %.1f, из них перекатов (мимо 16-х) %.1f' % (u['het_na_takt'], u['perekaty_na_takt']))
+    print('  петля повторяется каждые %s такт(а); смен гармонии на такт %.2f' % (u['petlya_taktov'], u['smen_garmonii_na_takt']))
+    for k, nm in (('drums', 'барабаны'), ('bass', '808/бас'), ('other', 'петля'), ('vocals', 'голос')):
+        print('  %-9s %s' % (nm, u['karta'][k]))
+    if 'petlya_pod_golosom_db' in u:
+        print('  петля 1–4 кГц под голосом: %+.1f дБ (минус — уступает голосу)' % u['petlya_pod_golosom_db'])
+    print('  (фаза такта может сдвигаться на долю; бочка в трэпе часто в стеме 808 — тогда строка бочки пустая)')
+
+
+def ustr_komanda(a):
+    if a and os.path.exists(a[0]):
+        ot = float(a[1]) if len(a) > 1 else 0.0
+        d = tempfile.mkdtemp()
+        kus = os.path.join(d, 'svoj.wav')
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(ot), '-t', '30', '-i', a[0], kus], check=True)
+        p = razobrat(kus)
+        u = ustrojstvo(kus, p['bpm'])
+        os.remove(kus); os.rmdir(d)
+        os.makedirs(os.path.dirname(SVOJ), exist_ok=True)
+        json.dump({'put': a[0], 'ot': ot, 'bpm': p['bpm'], 'ustrojstvo': u}, open(SVOJ, 'w', encoding='utf-8'), ensure_ascii=False)
+        pechat_ustr('Твой трек (с %d с, %.1f BPM)' % (ot, p['bpm']), u)
+        return 0
+    zapros = ' '.join(a)
+    t = deezer(zapros)
+    if not t:
+        print('Фрагмента нет: %s' % zapros)
+        return 1
+    P = pasporta()
+    imya = t['artist']['name'] + ' — ' + t['title']
+    p = P.get(imya)
+    if not p:
+        odin(zapros)
+        p = pasporta().get(imya, {})
+    d = tempfile.mkdtemp()
+    put = os.path.join(d, 'obrazec.mp3')
+    try:
+        open(put, 'wb').write(get(t['preview']))
+        u = ustrojstvo(put, temp_chislo(p))
+    finally:
+        if os.path.exists(put):
+            os.remove(put)
+        os.rmdir(d)
+    p = dict(p); p['ustrojstvo'] = u
+    sohranit(imya, p)
+    pechat_ustr(imya, u)
+    return 0
+
+
+def uroki():
+    U = [(k, p['ustrojstvo']) for k, p in pasporta().items() if p.get('ustrojstvo')]
+    if not U:
+        print('Ещё нет разобранных образцов: obrazec ustrojstvo "Артист — Название"')
+        return
+    try:
+        moj = json.load(open(SVOJ, encoding='utf-8'))['ustrojstvo']
+    except (OSError, ValueError, KeyError):
+        moj = None
+    print('Устройство %d образцов (медиана · разброс)%s:' % (len(U), ' против твоего последнего трека' if moj else ''))
+    for k, nm in (('het_na_takt', 'хэтов в такте'), ('perekaty_na_takt', 'перекатов в такте'),
+                  ('808_not_na_takt', 'нот 808 в такте'), ('808_glajdov', 'глайдов 808 за 30 с'),
+                  ('smen_garmonii_na_takt', 'смен гармонии на такт'), ('petlya_pod_golosom_db', 'петля под голосом, дБ')):
+        v = [u[k] for _, u in U if isinstance(u.get(k), (int, float))]
+        if not v:
+            continue
+        s_ = '  %-24s %6.1f · %.1f…%.1f' % (nm, float(np.median(v)), min(v), max(v))
+        if moj and isinstance(moj.get(k), (int, float)):
+            s_ += '   у тебя %.1f%s' % (moj[k], '  ← ВНЕ' if not min(v) <= moj[k] <= max(v) else '')
+        print(s_)
+    dl = [u['petlya_taktov'] for _, u in U]
+    print('  петля повторяется: ' + ', '.join(str(x) for x in dl) + (' · у тебя %s' % moj['petlya_taktov'] if moj else ''))
+    print('Сетки малого у образцов:')
+    for k, u in U:
+        print('  %-40s %s' % (k[:40], u['setka']['malyj']))
 
 
 def pasporta():
@@ -206,6 +455,13 @@ if __name__ == '__main__':
     elif a[0] == 'spisok':
         for imya, p in pasporta().items():
             print('%-48s %s · %s · %.1f LUFS' % (imya[:48], temp_itog(p), p.get('ton'), p.get('lufs', 0)))
+    elif a[0] == 'ustrojstvo' and len(a) > 1:
+        try:
+            sys.exit(ustr_komanda(a[1:]))
+        except RuntimeError as e:
+            print(e); sys.exit(1)
+    elif a[0] == 'uroki':
+        uroki()
     elif a[0] == 'sravnit' and len(a) > 1:
         sravnit(a[1], float(a[2]) if len(a) > 2 else None)
     else:
