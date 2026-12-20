@@ -1307,6 +1307,27 @@ def zoom(kind):
         say(otv or 'Кадр не получился.')
 
 
+def klip_strazh():
+    """20.12 (Александр: «сохраняет клип, если услышит даже 2 кс»): после `efir klip kalibr` клип решают уши — столько
+    «кс», сколько он сказал при калибровке, в одной фразе (plus-lib klip_strazh_shag); сохранил — сказать, как обычно."""
+    sost = {}
+    U = EAR[:-len('/ear')] if EAR.endswith('/ear') else EAR
+    while True:
+        time.sleep(0.4)
+        m = PlusLib.modul()
+        if m is None or not hasattr(m, 'klip_strazh_shag'):
+            continue
+        try:
+            r = m.klip_strazh_shag(U, sost)
+        except Exception as e:
+            print(time.strftime('%H:%M:%S'), 'клип-страж:', type(e).__name__, e, flush=True)
+            time.sleep(5)
+            continue
+        if r is not None:
+            print(time.strftime('%H:%M:%S'), 'клип по калибровке', flush=True)
+            klip_gotov(r)
+
+
 def v_uho_kratko(tekst):
     """Короткое сообщение моста — Александру в ухо (очередь голоса, дорожка .uho)."""
     try:
@@ -3568,6 +3589,7 @@ def main():
     podyom = 0.0       # когда подняли после убийства
     chat = Chat(plus_alive)
     chat.start()
+    threading.Thread(target=klip_strazh, daemon=True).start()   # 20.12: клип по его откалиброванной фразе
     ChatKick(chat).start()                # 29.10: чаты Kick и YouTube — туда же
     ChatYoutube(chat).start()
     while True:
