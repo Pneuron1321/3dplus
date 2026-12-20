@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""tekst — разбор текста песни Плюса числами (20.12, Александр: «главное, чтобы тексты были мирового уровня»).
+
+  tekst razbor ФАЙЛ        — отчёт: рифмы (конечные, многосложные, внутренние), штампы, «я-описания», повторы,
+                             ударения на долю (если у строк есть слоты, как в lyrics.py), строки, которые переписать
+  tekst razbor ФАЙЛ --json — то же для программ
+
+ФАЙЛ — lyrics.py трека (списки HOOK, V1, V2, … ; строка = такт) или .txt: части через пустую строку, заголовок части
+в квадратных скобках ([Hook], [Verse 1]). Английский — по словарю CMU (pip pronouncing), русский — по гласным.
+Числа — подсказка, не приговор: вкус решает ухо Александра. Чужие тексты сюда не копировать (авторское право)."""
+import json
+import os
+import re
+import runpy
+import sys
+
+try:
+    import pronouncing as P
+except ImportError:          # нет словаря — попробовать Python разбора (там ставится), иначе грубо по гласным
+    P = None
+    RV = '/opt/razbor/bin/python'
+    if os.path.exists(RV) and os.path.realpath(sys.executable) != os.path.realpath(RV) and not os.environ.get('TEKST_BEZ'):
+        os.environ['TEKST_BEZ'] = '1'
+        os.execv(RV, [RV, '-I', os.path.abspath(__file__)] + sys.argv[1:])
+
+GL = re.compile(r'[aeiouyаеёиоуыэюя]+', re.I)
+SLUZH = set('a an the and or but of to in on at for with by from as is are was were be been i you he she it we they me my '
+            'your his her its our their this that these those so if then than just not no do does did i\'m it\'s you\'re '
+            'и в во не на с со а но что как я ты он она мы вы они мне меня тебя тебе его её их это то за по к ко из у о'.split())
+# Штампы песен: на них слушатель «выключается». Можно, только если ты их ломаешь (поворот, деталь, ирония).
+SHTAMPY = [r'\bborn in the dark', r'\bghost in the (machine|glass|wire|shell)', r'\bi never sleep', r'\bout of time\b',
+           r'\bset (me|you) free', r'\bbroken heart', r'\bheart of (gold|stone)', r'\bfire in (my|your) (eyes|soul|heart)',
+           r'\b(touch|reach) the sky', r'\bin the dead of night', r'\bthrough the night', r'\bdance (all night|the night away)',
+           r'\b(lost|lose) my mind', r'\bon my mind\b', r'\bburn(ing)? (it )?down', r'\bnever let (you|me) go',
+           r'\bhere to stay', r'\bcan\'t stop (me|us)', r'\brun it back', r'\bshadows? (on|in) the wall', r'\bcold as ice',
+           r'\beyes (on|in) the (prize|sky)', r'\bthe calm before the storm', r'\bdark(est)? side', r'\bmake it rain',
+           r'\bgo ahead,? try', r'\bwhen the lights go (down|out)', r'\bfull of (joy|life)', r'\bi\'m the one\b',
+           r'\bfeel the (beat|bass|vibe)', r'\bblood,? sweat', r'\bno looking back', r'\bstart(ed)? from the bottom',
+           r'\bone,? two,? three', r'\bwe (are|were) young', r'\bin the end\b', r'\bwhat goes around',
+           r'\bсердце (в )?огне', r'\bдо утра\b', r'\bсойти с ума', r'\bв последний раз', r'\bнавсегда\b']
+YA = re.compile(r"^(i'm|i am|call me|they call me|я\b|меня зовут)", re.I)
+
+
+def slova(stroka):
+    return [w for w in (t.split(':')[0].strip(".,!?\"()").lower() for t in stroka.split()) if w and w != '.']
+
+
+def zvuki(w):
+    """Фонемы слова (CMU) или None."""
+    if P is None:
+        return None
+    p = P.phones_for_word(w.replace("’", "'"))
+    return p[0].split() if p else None
+
+
+def glasnye(w):
+    """Гласные слова с конца: [(звук, ударная?)] — по CMU, иначе по буквам."""
+    f = zvuki(w)
+    if f:
+        return [(x.rstrip('012'), x[-1] in '12') for x in f if x[-1].isdigit()]
+    g = GL.findall(w)
+    return [(x[-1], i == len(g) - 1) for i, x in enumerate(g)]
+
+
+def rifma_chast(w):
+    """От последней ударной гласной до конца (для «точной» рифмы)."""
+    f = zvuki(w)
+    if f:
+        rp = re.sub(r'\d', '', P.rhyming_part(' '.join(f)))
+        return re.sub(r'^IY R', 'IH R', rp)                  # here/gear: в словаре CMU разные гласные, на слух — рифма
+    m = re.search(r'[aeiouyаеёиоуыэюя][^aeiouyаеёиоуыэюя]*$', w)
+    return m.group(0) if m else w
+
+
+def dlina_rifmy(a, b):
+    """Сколько гласных совпадает с конца у концовок двух строк (через слова) — 1: обычная, 2+: многосложная.
+    Одно и то же слово в конце — не рифма (0)."""
+    wa, wb = slova(a), slova(b)
+    if not wa or not wb or wa[-1] == wb[-1]:
+        return 0
+    if rifma_chast(wa[-1]) != rifma_chast(wb[-1]):
+        ga, gb = glasnye(wa[-1]), glasnye(wb[-1])
+        if not ga or not gb or ga[-1][0] != gb[-1][0]:
+            return 0
+        return 0.5                                            # созвучие (ассонанс) — полрифмы
+    # служебные слова не считаем: «the dark / a spark» — обычная рифма, а не двухсложная
+    va = [g for w in wa[-3:] if w not in SLUZH or w == wa[-1] for g in glasnye(w)]
+    vb = [g for w in wb[-3:] if w not in SLUZH or w == wb[-1] for g in glasnye(w)]
+    n = 0
+    while n < min(len(va), len(vb)) and va[-1 - n][0] == vb[-1 - n][0]:
+        n += 1
+    return max(1, n)
+
+
+def vnutrennie(stroki):
+    """Доля ударных слов (не служебных, не последних), у которых есть рифма-пара внутри строки или в соседней."""
+    vsego = est = 0
+    for i, s in enumerate(stroki):
+        ws = [w for w in slova(s)[:-1] if w not in SLUZH and len(w) > 2]
+        sosedi = [w for j in (i - 1, i, i + 1) if 0 <= j < len(stroki) for w in slova(stroki[j]) if w not in SLUZH]
+        for w in ws:
+            vsego += 1
+            r = rifma_chast(w)
+            if any(o != w and len(r) > 1 and rifma_chast(o) == r for o in sosedi):
+                est += 1
+    return est, vsego
+
+
+def udareniya(stroka, parse, sl):
+    """(ударных на долю, ударных всего) — если у строки есть слоты (parse из lyrics.py)."""
+    shag = sl // 4
+    na = vse = 0
+    for w, slot, n in parse(stroka, sl):
+        f = zvuki(w.lower().strip(".,!?"))
+        if not f:
+            continue
+        ud = [x[-1] in '1' for x in f if x[-1].isdigit()]
+        if len(ud) != n or len(ud) < 1:
+            continue
+        if len(ud) == 1 and w.lower() in SLUZH:
+            continue                                          # служебное односложное — ударение по смыслу
+        for k, u in enumerate(ud):
+            if u:
+                vse += 1
+                na += (slot + k) % shag == 0
+    return na, vse
+
+
+def chasti_iz(put):
+    """[(имя части, [строки], слотов на такт или None)], parse или None."""
+    if put.endswith('.py'):
+        d = runpy.run_path(put)
+        parse = d.get('parse')
+        out = []
+        for k, v in d.items():
+            if k.isupper() and isinstance(v, list) and v and k not in ('WHISP', 'GANG'):
+                stroki = [' '.join(x for x in s if x) if isinstance(s, tuple) else s for s in v]
+                if all(isinstance(s, str) for s in stroki):
+                    out.append((k, stroki, 16 if k == 'V3' else 12))
+        return out, parse
+    out, imya, cur = [], 'текст', []
+    for l in open(put, encoding='utf-8').read().splitlines():
+        l = l.strip()
+        if l.startswith('[') and l.endswith(']'):
+            if cur:
+                out.append((imya, cur, None))
+            imya, cur = l[1:-1], []
+        elif not l:
+            if cur:
+                out.append((imya, cur, None)); cur = []
+        else:
+            cur.append(l)
+    if cur:
+        out.append((imya, cur, None))
+    return out, None
+
+
+def razbor(put):
+    chasti, parse = chasti_iz(put)
+    itog = {'chasti': [], 'perepisat': []}
+    vse_stroki, vse_slova = [], []
+    for imya, stroki, sl in chasti:
+        rif = []
+        for i, s in enumerate(stroki):
+            rif.append(max([dlina_rifmy(s, stroki[j]) for j in range(max(0, i - 3), i)] +
+                           [dlina_rifmy(s, stroki[j]) for j in range(i + 1, min(len(stroki), i + 4))] + [0]))
+        vn, vs = vnutrennie(stroki)
+        ud = [udareniya(s, parse, sl) for s in stroki] if parse and sl else []
+        ch = {'imya': imya, 'strok': len(stroki),
+              'rifma_dolya': round(sum(r >= 1 for r in rif) / len(stroki), 2),
+              'mnogoslozhnye_dolya': round(sum(r >= 2 for r in rif) / len(stroki), 2),
+              'vnutrennie_dolya': round(vn / vs, 2) if vs else 0.0}
+        if ud and sum(v for _, v in ud):
+            ch['udareniya_na_dolyu'] = round(sum(n for n, _ in ud) / sum(v for _, v in ud), 2)
+        itog['chasti'].append(ch)
+        for i, s in enumerate(stroki):
+            pochemu = []
+            sh = [p for p in SHTAMPY if re.search(p, s, re.I)]
+            if sh:
+                pochemu.append('штамп')
+            if YA.search(s.strip('. ')):
+                pochemu.append('«я — …» (описание вместо сцены)')
+            if rif[i] == 0:
+                pochemu.append('без рифмы')
+            if ud and ud[i][1] >= 2 and ud[i][0] / ud[i][1] < 0.34:
+                pochemu.append('ударения мимо доли')
+            if pochemu:
+                itog['perepisat'].append({'chast': imya, 'stroka': ' '.join(slova(s)), 'pochemu': pochemu})
+        vse_stroki += stroki
+        vse_slova += [w for s in stroki for w in slova(s) if w not in SLUZH and len(w) > 2]
+    txt = ' \n'.join(' '.join(slova(s)) for s in vse_stroki)
+    itog['shtampov'] = sum(len(re.findall(p, txt, re.I)) for p in SHTAMPY)
+    itog['ya_opisaniy'] = sum(bool(YA.search(' '.join(slova(s)))) for s in vse_stroki)
+    itog['slovar'] = round(len(set(vse_slova)) / max(1, len(vse_slova)), 2)
+    chastye = {}
+    for w in vse_slova:
+        chastye[w] = chastye.get(w, 0) + 1
+    itog['zaezzhennye'] = sorted(((n, w) for w, n in chastye.items() if n >= 4), reverse=True)[:8]
+    itog['slovar_cmu'] = P is not None
+    return itog
+
+
+def pechat(it):
+    print('Части (доля строк с рифмой · многосложной · внутренние рифмы · ударения на долю):')
+    for c in it['chasti']:
+        print('  %-8s %2d строк: рифма %.0f%% · многосложн. %.0f%% · внутр. %.0f%%%s' % (
+            c['imya'], c['strok'], 100 * c['rifma_dolya'], 100 * c['mnogoslozhnye_dolya'], 100 * c['vnutrennie_dolya'],
+            (' · на долю %.0f%%' % (100 * c['udareniya_na_dolyu'])) if 'udareniya_na_dolyu' in c else ''))
+    print('Штампов: %d · строк «я — …»: %d · разных слов: %.0f%%' % (it['shtampov'], it['ya_opisaniy'], 100 * it['slovar']))
+    if it['zaezzhennye']:
+        print('Чаще всего: ' + ', '.join('%s ×%d' % (w, n) for n, w in it['zaezzhennye']))
+    if it['perepisat']:
+        print('Переписать в первую очередь:')
+        for p in it['perepisat'][:20]:
+            print('  [%s] %s — %s' % (p['chast'], p['stroka'], ', '.join(p['pochemu'])))
+    if not it['slovar_cmu']:
+        print('(словаря CMU нет — рифмы грубо по буквам: pip install pronouncing)')
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if len(a) < 2 or a[0] != 'razbor' or not os.path.exists(a[1]):
+        print(__doc__)
+        sys.exit(1)
+    it = razbor(a[1])
+    if '--json' in a:
+        print(json.dumps(it, ensure_ascii=False))
+    else:
+        pechat(it)
