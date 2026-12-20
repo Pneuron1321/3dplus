@@ -70,6 +70,10 @@ CHIST_GOLOSA = ('ya', 'g1', 'g2', 'g3')     # игре — только черн
 CHIST_RPM = float(os.environ.get('SINHRON_CHIST_RPM', 6))
 CHIST_ASH = float(os.environ.get('SINHRON_CHIST_ASH', 1800))
 CHIST_DEN_MIN = 300     # у полной модели на сегодня меньше — чистовиков нет (это и слух Плюса)
+# 20.12 (sluh.log 18.12: с 17:39 до ночи лимит Groq исчерпан у обеих моделей, 27 фраз Александра ушли черновиком Vosk):
+# дневной лимит запросов делят субтитры и уши. Меньше этого остатка — субтитры молчат, запросы — ушам. Раз в час — проба.
+REZERV_USHAM = int(os.environ.get('SINHRON_REZERV', 150))
+REZERV_PROBA = float(os.environ.get('SINHRON_REZERV_PROBA', 3600))   # с: через сколько одна проба — не обновился ли лимит
 POROG_TIHIH = 0.12     # «тихих» кусков меньше — музыка, не речь (только игра)
 ZHDAT_PEREVOD = 1.2    # перевод — пачкой: ждём столько с первой фразы
 IGRA_DOLYA = 1 / 3     # игре — не больше трети запросов и секунд звука
@@ -271,6 +275,7 @@ class Sinhron:
         self.igra_shag = 0                    # какая по счёту пауза
         self.igra_pauza_do = 0.0
         self.skazano = set()                  # о чём уже сказано в ухо
+        self.rezerv_s = 0.0                   # когда субтитры отдали остаток лимита ушам (20.12)
         self.pauza_do = 0.0                   # 429 — ждать до
         self.ostalos_den = None               # запросов Whisper на сегодня (из ответа Groq)
         self.ostalos_perevod = None
@@ -332,6 +337,21 @@ class Sinhron:
             while True:
                 now = time.time()
                 self.ochered = [f for f in self.ochered if self._svezhaya(f, now)]
+                if self.ostalos_den is not None and self.ostalos_den < REZERV_USHAM:
+                    if not self.rezerv_s:
+                        self.rezerv_s = now
+                    if now - self.rezerv_s > REZERV_PROBA:    # час молчали — лимит мог обновиться: одна проба
+                        self.rezerv_s, self.ostalos_den = now, None
+                    else:
+                        if self.ochered:
+                            self.schet['rezerv'] = self.schet.get('rezerv', 0) + len(self.ochered)
+                            self.ochered = []
+                        if 'rezerv' not in self.skazano:
+                            self.skazano.add('rezerv')
+                            v_uho('Субтитры: у Groq на сегодня осталось %d запросов — берегу их для ушей, субтитры '
+                                  'молчат до обновления лимита.' % self.ostalos_den)
+                        self.lock.wait(5 * SEK)
+                        continue
                 malo = self.ostalos_den is not None and self.ostalos_den < 200
                 ochen_malo = self.ostalos_den is not None and self.ostalos_den < 60
                 shum = now < self.igra_pauza_do

@@ -1713,6 +1713,24 @@ def mmss(sek):
     return '%d:%02d' % (int(sek) // 60, int(sek) % 60)
 
 
+def chernovik(e, wav, rech_f, vosk):
+    """18.12: Whisper не ответил, а черновик Vosk есть — Плюсу уходит черновик с пометкой, звук — в poteri."""
+    put = ''
+    try:
+        dd = os.path.join(POTERI_DIR, time.strftime('%Y-%m-%d'))
+        os.makedirs(dd, exist_ok=True)
+        put = os.path.join(dd, '%s-%s.wav' % (time.strftime('%H%M%S'), e['id']))
+        shutil.copy(wav, put)
+    except (OSError, TypeError):
+        put = wav or ''
+    pochemu = sluh_oshibka[0] or 'слух не ответил'
+    fraza_zapis(e, 'chernovik', zvuk=put, pochemu=pochemu, vosk=vosk, rech=rech_f)
+    print(time.strftime('%H:%M:%S'), 'фраза %s — черновиком (%s)' % (e['id'], pochemu), flush=True)
+    if len(vosk.split()) <= 3:
+        return vosk                     # короткая команда — без пометки, иначе её не узнать
+    return vosk + ' [черновик Vosk, слова могут быть искажены: %s]' % pochemu
+
+
 def poterya(e, wav, rech_f, vosk, dosluh, lead):
     """Whisper не ответил. Короткая — «повтори» (повторить быстрее, чем ждать); длинная (монолог не повторишь) —
     уши дослушивают сами: опоздавший ответ слуха или ещё раз через 20 с; дослышанное — Плюсу с пометкой."""
@@ -1760,6 +1778,7 @@ def povtory_tik(sluh, now=None):
             fraza_zapis(e, 'doslyshana', whisper=w)
             print(time.strftime('%H:%M:%S'), 'дослышал фразу %s: %s' % (e['id'], w[:80]), flush=True)
             if golosom(('(дослышал кусок %s твоей фразы %s) %s' % (e['_kusok'], vr, w)) if e.get('_kusok') else
+                       ('(точный текст твоей фразы %s — раньше ушёл черновик Vosk) %s' % (vr, w)) if e.get('_chernovik') else
                        '(дослышал твою фразу %s — она была раньше прошлых) %s' % (vr, w)):
                 metka('vpisal', e['id'])
         elif n + 1 < len(DOSLUH_CHEREZ):                      # 20.12: лимит Groq — на часы, а не на минуту: 20 с … 10 мин
@@ -1858,8 +1877,12 @@ def handle(e, sluh):
         fraza_zapis(e, 'uslyshana', vosk=t, whisper=w, rech=rech_f, via=sluh.via, sek=sek)
         if w is None and rech_f >= 0.8 and not chek and sluh.zhiv():
             # 04.12: Whisper не ответил — не слать молча мусор Vosk («а как близ плюс кубик обе»)
-            poterya(e, wav, rech_f, t, dosluh, lead)
-            return
+            if len(t.split()) < 2:
+                poterya(e, wav, rech_f, t, dosluh, lead)
+                return
+            t = chernovik(e, wav, rech_f, t)
+            if sluh.dolgo or rech_f >= 2.0:          # 20.12: черновик — сейчас, точный текст — когда Groq отпустит
+                POVTORY.append([time.time() + DOSLUH_CHEREZ[0], dict(e, _dosluh=dosluh, _lead=lead, _chernovik=1), wav, rech_f, 0])
         if w is None and t and not chek and not sluh.zhiv() and len(t.split()) > 3:
             t = '(черновик Vosk: Whisper не работает, слова могут быть искажены) ' + t
         propali = list(getattr(sluh, 'propali', []) or []) if w else []

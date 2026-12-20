@@ -10,7 +10,7 @@
    с английским) — язык НИКОГДА не навязывается всей фразе: навязанный язык Whisper переводит;
  - кусок, где Whisper назвал третий язык (болгарский, украинский…), — распознаётся и по-русски, и
    по-английски, берётся уверенный (avg_logprob);
- - местная модель — только для фраз до LOCAL_MAKS с: длинное на процессоре шлема идёт минутами.
+ - местная модель — только без ключа Groq: на процессоре шлема речь идёт минутами (с ключом — черновик Vosk и дослух).
 Есть ключ Groq (/root/.groq-key или GROQ_API_KEY,
 кладёт `kluch`) — фраза идёт в облако: Whisper
 large-v3, ~1 с, точность диктовки. Нет ключа,
@@ -40,7 +40,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 LANGS = ('ru', 'en')
-KUSOK_MAKS = float(os.environ.get('SLUH_KUSOK', 28))     # с: длиннее — режем по паузам
+KUSOK_MAKS = float(os.environ.get('SLUH_KUSOK', 240))    # с: длиннее — режем по паузам (Плюс 18.12: по 28 с длинная
+                                                         # фраза тратила 4–7 запросов, а дневной лимит запросов — главный)
 KUSOK_OT = 15.0                                         # паузу ищем с этой секунды куска
 LOCAL_MAKS = float(os.environ.get('SLUH_LOCAL_MAKS', 20))
 GROQ = os.environ.get(
@@ -262,14 +263,15 @@ def kuski(raw, rate, maks=None):
 
 
 def szhat(wavb):
-    """(данные, имя, mime): opus 24 кбит/с через ffmpeg, если есть; иначе WAV как есть."""
+    """(данные, имя, mime): mp3 32 кбит/с через ffmpeg (Плюс 18.12: opus 3 мин речи жал 17+ с и не успевал); иначе WAV."""
     ff = shutil.which('ffmpeg')
     if ff:
         try:
-            r = subprocess.run([ff, '-nostdin', '-v', 'error', '-f', 'wav', '-i', '-', '-ac', '1', '-c:a', 'libopus',
-                                '-b:a', '24k', '-f', 'ogg', '-'], input=wavb, capture_output=True, timeout=20)
+            r = subprocess.run([ff, '-nostdin', '-v', 'error', '-f', 'wav', '-i', '-', '-ac', '1', '-c:a', 'libmp3lame',
+                                '-b:a', '32k', '-compression_level', '9', '-f', 'mp3', '-'], input=wavb, capture_output=True,
+                               timeout=20 + len(wavb) / 320000.0)
             if r.returncode == 0 and len(r.stdout) > 100:
-                return r.stdout, 'fraza.ogg', 'audio/ogg'
+                return r.stdout, 'fraza.mp3', 'audio/mpeg'
         except Exception as e:
             log('ffmpeg:', type(e).__name__, e)
     return wavb, 'fraza.wav', 'audio/wav'
@@ -365,7 +367,6 @@ def zapros(line):
     return None, line, None
 
 
-LOCAL_SKOROST = float(os.environ.get('SLUH_LOCAL_SKOROST', 2.5))   # местно: столько секунд работы на секунду речи
 
 
 def otvet(path, do=None):
@@ -379,12 +380,13 @@ def otvet(path, do=None):
         if r['propali']:
             out['propali'] = r['propali']                     # уши дослушают эти куски отдельно
         return out
-    ost = (do - time.time()) if do else 1e9
-    if r is None or (sek <= LOCAL_MAKS and ost > sek * LOCAL_SKOROST):
-        text, lang = hear(path)                               # облака нет (или отказ) — местно, если успеваем
+    if r is None:                                             # ключа нет — всё местно, как раньше. Ключ есть — местно
+        text, lang = hear(path)                               # не ждём (Плюс 18.12: 9 с речи шли 65 с в эфире): уши
+                                                              # отдают черновик Vosk, точный текст — дослушают
         return {'text': text, 'lang': lang, 'via': 'local', 'sek': round(sek, 1)}
+    limit = all(svobodna(m) > 0 for m in MODELI)
     return {'text': '', 'via': 'net', 'sek': round(sek, 1), 'dolgo': True, 'propali': [[0.0, round(sek, 2)]],
-            'error': 'облако не ответило (лимит?), а местно %.0f с речи не успеть' % sek}
+            'error': ('лимит Groq' if limit else 'облако не ответило') + ', %.0f с звука' % sek}
 
 
 if __name__ == '__main__':

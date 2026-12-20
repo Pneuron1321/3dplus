@@ -465,10 +465,18 @@ class Povodok:
             okno = self.okna.get(v, [])
             if not x['yadro'] and self.tesno >= TESNO_SHAGOV and okno and sum(okno) / len(okno) >= POROG / 2:
                 x['yadro'] = True
-                v_uho('Эфиру тесно, а тяжёлая работа помощника всё ещё грузит шлем: %s, около %d процентов ядра. '
-                      'Посадил её на одно ядро — доделает медленнее, а игре и эфиру просторнее. Скажи Плюсу «пусть '
-                      'работает в полную» — отпущу.' % (x['imya'] + (' (%s)' % x['sostav'] if x['sostav'] else ''),
-                                                       sum(okno) / len(okno)))
+                # 18.12, Александр: длинное объяснение каждый раз слушать незачем — два слова и не чаще раза в полчаса
+                metka = POVODOK + '.skazano'
+                try:
+                    davno = time.time() - os.path.getmtime(metka) > 1800
+                except OSError:
+                    davno = True
+                if davno:
+                    v_uho('Тесно, притормозил себя.')
+                    try:
+                        open(metka, 'w').close()
+                    except OSError:
+                        pass
             for p in poderevo(v, kor):                # и новые дети (следующий curl) — так же
                 prizhat(p, {self.yadro} if x['yadro'] else self.dva)
         self.zapisat()
