@@ -108,9 +108,15 @@ class LiveStranica(
         zriteli.incrementAndGet()
         ist.dobavit(o)
         o.start()
+        // 2.8.36: ушедшего зрителя видно по концу его потока (read = -1), а не только по сбою записи — иначе, пока
+        // кадров нет (очередь пуста), отправщик ушедшего висел (и стенд то проходил, то нет)
+        val vh = c.getInputStream()
+        c.soTimeout = KAK_TAM_MS.toInt()
         try {
-            while (k.alive && rabotaet && potok() === ist && !c.isClosed) son(KAK_TAM_MS)
-        } catch (e: InterruptedException) {
+            while (k.alive && rabotaet && potok() === ist && !c.isClosed) {
+                val r = try { vh.read() } catch (e: java.net.SocketTimeoutException) { 0 } catch (e: IOException) { -1 }
+                if (r < 0) break
+            }
         } finally {
             ist.ubrat(o)
             o.stop()
