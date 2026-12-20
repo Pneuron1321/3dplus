@@ -48,6 +48,10 @@ KLIP_SLOVA = {'скс', 'кс', 'клик', 'клип'}          # так гра
 KLIP_KALIBR = os.environ.get('KLIP_KALIBR', '/root/.klip-kalibr.json')
 GOLOS_Q = os.environ.get('GOLOS_Q', '/tmp/golos/q')
 NAZAD_MS = 45000                                      # фраза клипа, сказанная вместе с просьбой, — до 45 с назад
+KLIP_SNYAT = KLIP_KALIBR + '.snyat'                  # «сними калибровку» — вшитое правило само не возвращается
+# 20.12: его фраза уже услышана в шлеме (15:38:30, «кс кс кс кс кс») — правило вшито, калибровать не нужно
+KLIP_VSHITO = {'fraza': 'кс кс кс кс кс', 'uverennost': [0.76, 0.6, 0.67, 0.91, 0.69], 'min_slov': 4, 'porog': 0.5,
+               'bylo': {'slovo': 'oba', 'porog': 0.45, 'varianty': 'vse'}, 'kogda': '20.12 15:38 (вшито)'}
 
 
 def v_uho(tekst):
@@ -92,6 +96,10 @@ def klip_kalibr(U, a):
             os.remove(KLIP_KALIBR)
         except OSError:
             pass
+        try:
+            open(KLIP_SNYAT, 'w').close()
+        except OSError:
+            pass
         return 0, ['Калибровка клипа снята — клип снова по правилам моста.']
     r = zapros(U, '/ear/klip', 5)
     if r is None:
@@ -130,6 +138,10 @@ def klip_kalibr(U, a):
         v_uho('Калибровка клипа: фразу клипа не услышал, оставил как было.')
         return 1, ['Фразу клипа не услышал — оставил как было.']
     zapros(U, '/ear/klip?slovo=sks&porog=0.95&varianty=strogo', 5)     # мост сам почти не ловит — решают уши
+    try:
+        os.remove(KLIP_SNYAT)
+    except OSError:
+        pass
     pravilo.update(bylo=bylo, kogda=time.strftime('%d.%m %H:%M'))
     try:
         json.dump(pravilo, open(KLIP_KALIBR, 'w'), ensure_ascii=False)
@@ -148,7 +160,16 @@ def klip_strazh_shag(U, sost):
     try:
         pr = json.load(open(KLIP_KALIBR))
     except (OSError, ValueError):
-        return None
+        if os.path.exists(KLIP_SNYAT):
+            return None
+        # вшитое правило: мост — «почти не ловит» (удалось — только тогда файл; моста нет — попробуем на следующем шаге)
+        if zapros(U, '/ear/klip?slovo=sks&porog=0.95&varianty=strogo', 3) is None:
+            return None
+        pr = dict(KLIP_VSHITO)
+        try:
+            json.dump(pr, open(KLIP_KALIBR, 'w'), ensure_ascii=False)
+        except OSError:
+            pass
     r = zapros(U, '/ear/slyshal', 3)
     itogi = ((razobrat(r[1]) or {}).get('itogi') or []) if r else []
     if 'ms' not in sost:                                  # первый шаг — старое не трогаем
