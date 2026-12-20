@@ -10,8 +10,10 @@
                                    бочки/малого/хэтов по 16-м, перекаты, ритм и глайды 808, длина петли, смены
                                    гармонии, место голосу; стемы и звук сразу удаляются
   obrazec uroki                  — общее у образцов против твоего последнего трека: чему учиться
-  obrazec popravit WAV [ОТ]      — баланс в диапазон образцов: полосы вне их диапазона — к краю (внутри — его вкус,
-                                   не трогаем), громче всех — тише; рядом файл …-popravleno.wav — сравнить вслепую
+  obrazec popravit WAV [ОТ] [polnostyu]
+                                 — баланс к диапазону образцов: полосы вне их диапазона — полпути к краю (polnostyu —
+                                   до края; внутри — его вкус), громче всех — тише; рядом …-popravleno.wav — только
+                                   вариантом B вслепую
   obrazec sravnit WAV [ОТ]       — твой трек (30 с с секунды ОТ, по умолчанию — самые громкие 30 с) против образцов:
                                    что вне их диапазона и что с этим делать
 
@@ -436,9 +438,10 @@ def doli_polos(x, sr):
     return {k: float(10 * np.log10(S[(fr >= a) & (fr < b)].sum() / tot + 1e-12)) for k, a, b in POLOSY}
 
 
-def popravit(put, vyhod=None, ot=None):
-    """20.12: баланс трека — в диапазон образцов. Полоса вне диапазона образцов — к его краю (на 1 дБ внутрь); в
-    диапазоне — не трогаем: это его вкус. Плавный эквалайзер с линейной фазой, 3 прохода; громче всех образцов — тише
+def popravit(put, vyhod=None, ot=None, dolya=0.5):
+    """20.12: баланс трека — к диапазону образцов. Полоса вне диапазона — на [dolya] пути к его краю (по умолчанию
+    полпути: 20.12 полная правка, −5 дБ верха, на динамике айфона звучала глуше — Александр выбрал исходник);
+    в диапазоне — не трогаем: это его вкус. Плавный эквалайзер с линейной фазой, 3 прохода; громче всех образцов — тише
     до их верхнего края. Ответ — (куда записан, что поменял)."""
     import soundfile as sf
     import scipy.signal as ss
@@ -453,15 +456,20 @@ def popravit(put, vyhod=None, ot=None):
     analiz = x[:, int(ot * sr):int((ot + 30) * sr)]
     sdelano = []
     gain = {k: 0.0 for k, _, _ in POLOSY}
+    d0 = doli_polos(analiz, sr)
+    cel = {}
+    for k, _, _ in POLOSY:
+        lo, hi = gran[k]
+        if d0[k] > hi:
+            cel[k] = d0[k] + ((hi - 1.0) - d0[k]) * dolya
+        elif d0[k] < lo:
+            cel[k] = d0[k] + ((lo + 1.0) - d0[k]) * dolya
     for _ in range(3):
         d = doli_polos(analiz if not sdelano else y_an, sr)
         izm = False
-        for k, _, _ in POLOSY:
-            lo, hi = gran[k]
-            if d[k] > hi:
-                gain[k] += (hi - 1.0) - d[k]; izm = True
-            elif d[k] < lo:
-                gain[k] += (lo + 1.0) - d[k]; izm = True
+        for k, c in cel.items():
+            if abs(d[k] - c) > 0.3:
+                gain[k] += c - d[k]; izm = True
         if not izm:
             break
         # кривая: точки в центрах полос (лог-частота), края — 0 дБ
@@ -542,7 +550,9 @@ if __name__ == '__main__':
     elif a[0] == 'uroki':
         uroki()
     elif a[0] == 'popravit' and len(a) > 1:
-        v, chto = popravit(a[1], ot=float(a[2]) if len(a) > 2 else None)
+        pol = 'polnostyu' in a
+        a = [x for x in a if x != 'polnostyu']
+        v, chto = popravit(a[1], ot=float(a[2]) if len(a) > 2 else None, dolya=1.0 if pol else 0.5)
         print('Записал: %s — %s. Сравни ухом с исходным (вслепую), решает ухо Александра.' % (
             v, ', '.join(chto) if chto else 'всё уже в диапазоне образцов, не трогал'))
     elif a[0] == 'sravnit' and len(a) > 1:

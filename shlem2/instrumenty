@@ -11,6 +11,7 @@
     import importlib.machinery, shutil
     I = importlib.machinery.SourceFileLoader('instrumenty', shutil.which('instrumenty')).load_module()
     I.zamenit(M)                      # M = msynth: piano и strings — записанные, громкость ноты как у твоего синтеза
+    I.zamenit_udarnye(M)              # kick/snare/clap/hat — звуки с полки звукотеки (сначала наполни её CC0)
     # или точечно: I.piano(m, dur, vel), I.strings(m, dur, vel, att, rel, bright)
 """
 import os, re, sys, glob, urllib.request
@@ -154,6 +155,58 @@ def zamenit(M, chto=('piano', 'strings')):
             return (y * (_rms(_s(*a, **k)) / (_rms(y) + 1e-9))).astype(np.float32)
         setattr(M, imya, obertka)
     return M
+
+
+# ---- 20.12: записанные барабаны с полки звукотеки (zvukoteka: Freesound CC0, паки) вместо формул ----
+POLKI = os.environ.get('ZVUKOTEKA_POLKI', '/root/zvukoteka')
+UDAR = {'kick': 'bochka', 'snare': 'malyj', 'clap': 'hlopok', 'hat': 'het'}
+
+
+def s_polki(vid):
+    """Пути звуков полки этого вида (bochka, malyj, hlopok, het, otkr, perk, bas…)."""
+    import json
+    try:
+        p = json.load(open(os.path.join(POLKI, 'polka.json')))
+    except (OSError, ValueError):
+        return []
+    return [os.path.join(POLKI, z['fayl']) for z in p if z.get('vid') == vid and z.get('fayl')
+            and os.path.exists(os.path.join(POLKI, z['fayl']))]
+
+
+def zamenit_udarnye(M, chto=('kick', 'snare', 'clap', 'hat'), seed=0):
+    """Подменить в msynth удары записанными с полки. Каждый вызов — один из звуков этого вида по очереди (живее, чем
+    один и тот же), громкость — как у прежнего синтеза. Открытый хэт — вид «otkr». Нет звуков вида на полке — остаётся
+    синтез (ответ скажет, что подменено). pitch — высота (пересэмплирование), decay — короче хвост."""
+    import itertools
+    sdelano = []
+    for imya in chto:
+        staryj = getattr(M, imya)
+        vidy = {'hat': ('het', 'otkr')}.get(imya, (UDAR[imya],))
+        puti = {v: s_polki(v) for v in vidy}
+        if not puti[vidy[0]]:
+            continue
+        krug = {v: itertools.cycle(sorted(p)[seed % max(1, len(p)):] + sorted(p)[:seed % max(1, len(p))]) for v, p in puti.items() if p}
+
+        def obertka(*a, _s=staryj, _imya=imya, _krug=krug, **k):
+            ref = _s(*a, **k)
+            otkr = _imya == 'hat' and (k.get('open_') or (a and a[0] is True))
+            v = 'otkr' if otkr and 'otkr' in _krug else ('het' if _imya == 'hat' else UDAR[_imya])
+            x = _zagr(next(_krug[v])).mean(0)
+            pitch = k.get('pitch', 1.0)
+            if pitch and abs(pitch - 1.0) > 1e-3:
+                x = _sdvig(x[None], 12 * np.log2(pitch), int(len(x) / pitch))[0]
+            n = len(ref) if ref.ndim == 1 else ref.shape[-1]
+            y = np.zeros(n, np.float32)
+            y[:min(n, len(x))] = x[:n]
+            t = np.arange(n) / SR
+            dec = k.get('decay')
+            if dec:
+                y *= np.exp(-t / (dec * 3))
+            y *= np.clip((n / SR - t) / 0.005, 0, 1)
+            return (y * (_rms(ref) / (_rms(y) + 1e-9))).astype(np.float32)
+        setattr(M, imya, obertka)
+        sdelano.append('%s ← %s (%d зв.)' % (imya, '/'.join(vidy), sum(len(p) for p in puti.values())))
+    return sdelano
 
 
 if __name__ == '__main__':

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""bit — кирпичи трэп-бита для render.py Плюса (20.12): то, что показал разбор 8 образцов Александра (obrazec uroki),
+одной строкой, а не случайностью. Только рисунки (шаги и сила удара), звук — твой (msynth, instrumenty, полка).
+Это опора, не рамка: меняй, ломай нарочно, бери не всё.
+
+Шаг — 16-я доля (0…15 в такте, дробные — перекаты: 32-е и триоли). В render.py: tt(bar, step).
+
+    import importlib.machinery, shutil
+    B = importlib.machinery.SourceFileLoader('bit', shutil.which('bit')).load_module()
+    for st, sila in B.hety(bar, seed=bar):          T.add(M.hat(), tt(bar, st), g=sila)
+    for st, sila in B.malyj(polovina=True):         T.add(M.snare(), tt(bar, st), g=sila)
+    for st, dl, glajd in B.bas808(bar, korni):      ... нота корня, длина dl шагов, glajd — к следующей ноте (полутона)
+    if B.igraet('hats', chast, bar - nachalo):      ...  # вычитание: что звучит в этой части
+
+  bit primer   — один такт каждого кирпича текстом"""
+import random
+import sys
+
+# ---------- хэты: восьмые/16-е, сила по долям, перекаты в конце фраз ----------
+
+
+def hety(bar, gustota=0.4, perekat_kazhdye=2, seed=0, sila=(1.0, 0.55, 0.75, 0.5)):
+    """Хэты такта: [(шаг, сила)]. Восьмые всегда, 16-е между ними — с вероятностью [gustota] (0 — только восьмые,
+    1 — все 16-е). В каждом [perekat_kazhdye]-м такте на последней доле — перекат: триоль или 32-е (образцы: ~12
+    ударов в такте, перекаты частые). seed — свой рисунок на такт, без механики."""
+    r = random.Random(seed * 7919 + bar)
+    out = []
+    for st in range(16):
+        if st % 2 == 0 or r.random() < gustota:
+            out.append((float(st), sila[st % 4] * r.uniform(0.85, 1.0)))
+    if perekat_kazhdye and bar % perekat_kazhdye == perekat_kazhdye - 1:
+        nach = r.choice((12, 13, 14))
+        vid = r.choice(('triol', '32', 'triol'))
+        out = [x for x in out if x[0] < nach]
+        if vid == 'triol':                              # триоль восьмыми на последней доле: 3 удара на 4 шага
+            dt = 4 / 3 if nach == 12 else (16 - nach) / 3
+            out += [(nach + i * dt, 0.6 + 0.12 * i) for i in range(3)]
+        else:                                           # 32-е: по 2 на шаг, нарастают
+            n = int((16 - nach) * 2)
+            out += [(nach + i * 0.5, 0.45 + 0.5 * i / max(1, n - 1)) for i in range(n)]
+    return sorted(out)
+
+
+# ---------- малый: половинный счёт ----------
+
+
+def malyj(polovina=True, prizrak=False, seed=0):
+    """Малый/хлопок такта: половинный счёт — раз в такт на 3-ю долю (шаг 8; 5 из 8 образцов), иначе 2-я и 4-я
+    (4, 12). prizrak — тихий призрачный удар перед долей."""
+    out = [(8.0, 1.0)] if polovina else [(4.0, 1.0), (12.0, 1.0)]
+    if prizrak:
+        r = random.Random(seed)
+        out.append((float(r.choice((6, 7, 15))), 0.3))
+    return sorted(out)
+
+
+# ---------- бочка, уступающая 808 ----------
+
+
+def bochka(bar, risunok=(0, 10), bas=None):
+    """Бочка такта: редкая, в синкопу. bas — шаги 808 этого такта: где 808 бьёт без бочки рядом — бочку не добавляем
+    (808 и есть удар); где обе — бочка тише (не спорят в низе)."""
+    out = []
+    for st in risunok:
+        sila = 1.0
+        if bas is not None and any(abs(st - b) < 1 for b in bas):
+            sila = 0.7
+        out.append((float(st), sila))
+    return out
+
+
+# ---------- 808: скупо, длинно, с глайдами и паузами ----------
+
+
+def bas808(bar, korni, risunok=(0, 7, 10), pauza_kazhdye=4, glajd_kazhdye=2, seed=0):
+    """808 такта: [(шаг, длина в шагах, корень midi, глайд полутонов к следующей ноте или 0)]. Скупо (~2,5 ноты в
+    такте у образцов), длинно; каждый [glajd_kazhdye]-й такт — глайд в последнюю ноту; каждый [pauza_kazhdye]-й —
+    пауза на последнюю долю (вдох перед следующей фразой). korni — корень такта (число) или список по шагам."""
+    r = random.Random(seed * 104729 + bar)
+    shagi = list(risunok)
+    if pauza_kazhdye and bar % pauza_kazhdye == pauza_kazhdye - 1:
+        shagi = [s for s in shagi if s < 12]
+    out = []
+    for i, st in enumerate(shagi):
+        konec = shagi[i + 1] if i + 1 < len(shagi) else (12 if pauza_kazhdye and bar % pauza_kazhdye == pauza_kazhdye - 1 else 16)
+        koren = korni if isinstance(korni, (int, float)) else korni[min(i, len(korni) - 1)]
+        glajd = 0
+        if glajd_kazhdye and bar % glajd_kazhdye == glajd_kazhdye - 1 and i == len(shagi) - 1:
+            glajd = r.choice((-12, -5, 2, 3, 5, 7, 12))
+        out.append((float(st), float(konec - st), int(koren), glajd))
+    return out
+
+
+# ---------- части вычитанием ----------
+
+SLOI = ('petlya', 'kontra', 'hats', 'malyj', 'bochka', '808', 'pad', 'fx')
+CHASTI = {
+    'intro': {'petlya'},                                                  # петля одна (через фильтр — твоё решение)
+    'hook': set(SLOI),                                                    # всё лучшее — в хуке
+    'kuplet': set(SLOI) - {'kontra', 'pad'},                              # тот же бит минус слой — место голосу
+    'kuplet2': set(SLOI) - {'pad'},                                       # второй куплет приносит новое (контра)
+    'bridzh': {'petlya', 'pad', 'fx', '808'},                             # без барабанов — смена взгляда
+    'outro': {'petlya', 'fx'},
+}
+
+
+def igraet(sloj, chast, takt_v_chasti=0, dlina_chasti=8):
+    """Звучит ли слой в этой части. Плюс «вдох»: последние полтакта перед концом части без 808 и бочки — переход
+    (образцы: у половины за 30 с что-то выпадает)."""
+    if sloj not in CHASTI.get(chast, set(SLOI)):
+        return False
+    if sloj in ('808', 'bochka') and takt_v_chasti == dlina_chasti - 1 and chast in ('hook', 'kuplet', 'kuplet2'):
+        return 'polovina'                                 # только первая половина такта
+    return True
+
+
+def primer():
+    print('хэты (такт 1, перекат):', [(round(s, 2), round(v, 2)) for s, v in hety(1)])
+    print('малый (половинный):', malyj())
+    print('808 (такт 1, глайд):', bas808(1, 31))
+    print('808 (такт 3, пауза):', bas808(3, 31))
+    print('бочка рядом с 808:', bochka(0, bas=[s for s, *_ in bas808(0, 31)]))
+    print('куплет: ', [s for s in SLOI if igraet(s, 'kuplet')])
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['primer']:
+        primer()
+    else:
+        print(__doc__)
