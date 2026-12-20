@@ -42,6 +42,96 @@ def razobrat(telo):
     return d if isinstance(d, dict) else None
 
 
+# ---------- клип: калибровка по одной фразе (20.12, без сборки моста) ----------
+
+KLIP_SLOVA = {'скс', 'кс', 'клик', 'клип'}          # так грамматика ушей слышит «кс-кс-кс» и «клип клип» (triggers.json)
+KLIP_KALIBR = os.environ.get('KLIP_KALIBR', '/root/.klip-kalibr.json')
+GOLOS_Q = os.environ.get('GOLOS_Q', '/tmp/golos/q')
+
+
+def v_uho(tekst):
+    """Александру в ухо (очередь голоса, дорожка .uho — не в эфир)."""
+    try:
+        os.makedirs(GOLOS_Q, exist_ok=True)
+        put = os.path.join(GOLOS_Q, '%d.uho' % time.time_ns())
+        with open(put + '.tmp', 'w') as f:
+            f.write(tekst)
+        os.replace(put + '.tmp', put)
+    except OSError:
+        pass
+
+
+def kalibr_pravilo(t, confs):
+    """Итог грамматики с его фразой → настройки моста: какое слово клипа, порог. None — фразы клипа в итоге нет."""
+    sl = t.split()
+    c = list(confs) + [1.0] * (len(sl) - len(confs))
+    moi = [(w, x) for w, x in zip(sl, c) if w in KLIP_SLOVA and w != 'клик']
+    if not moi:
+        return None
+    ks = any(w in ('скс', 'кс') for w, _ in moi)
+    kl = sum(1 for w, _ in moi if w == 'клип') >= 2
+    slovo = 'oba' if ks and kl else ('sks' if ks else ('klip' if kl else None))
+    if slovo is None:
+        return None
+    porog = round(min(0.95, max(0.5, min(x for _, x in moi) - 0.10)), 2)
+    return {'fraza': t, 'uverennost': [round(x, 2) for _, x in moi], 'slovo': slovo, 'porog': porog}
+
+
+def klip_kalibr(U, a):
+    """efir klip kalibr — Александр ОДИН раз говорит фразу клипа: уши моста слушают как обычно (проба — клип не
+    сохраняется), берём, как они её услышали, и ставим: слово клипа (только его вариант), порог по его уверенности,
+    «строго» (без «всех вариантов» — они копились из обычной речи). kalibr sbros — как было до калибровки."""
+    if a[:1] == ['sbros']:
+        try:
+            bylo = json.load(open(KLIP_KALIBR)).get('bylo') or {}
+        except (OSError, ValueError):
+            bylo = {}
+        q = '?slovo=%s&porog=%s&varianty=%s' % (bylo.get('slovo', 'oba'), bylo.get('porog') or 'net', bylo.get('varianty', 'strogo'))
+        r = zapros(U, '/ear/klip' + q, 5)
+        if r is None:
+            return 1, [MOLCHIT]
+        try:
+            os.remove(KLIP_KALIBR)
+        except OSError:
+            pass
+        return 0, ['Калибровка клипа снята — как было до неё.']
+    r = zapros(U, '/ear/klip', 5)
+    if r is None:
+        return 1, [MOLCHIT]
+    d = razobrat(r[1]) or {}
+    if 'varianty' not in d:
+        return 1, ['Калибровка клипа — с моста 2.8.26; этот старее.']
+    bylo = {'slovo': d.get('slovo'), 'porog': d.get('porog'), 'varianty': d.get('varianty')}
+    t0 = int(time.time() * 1000)
+    zapros(U, '/ear/klip?proba=2', 5)                    # пока калибруем — клип не сохраняется, только сигнал
+    v_uho('Калибровка клипа: скажи фразу клипа один раз.')
+    pravilo = None
+    konec = time.time() + float(os.environ.get('KLIP_KALIBR_SEK', 60))
+    while time.time() < konec and pravilo is None:
+        time.sleep(0.5)
+        r = zapros(U, '/ear/slyshal', 5)
+        for i in ((razobrat(r[1]) or {}).get('itogi') or []) if r else []:
+            if i.get('ms', 0) > t0:
+                pravilo = kalibr_pravilo(i.get('t', ''), i.get('c') or [])
+                if pravilo:
+                    break
+    zapros(U, '/ear/klip?proba=0', 5)
+    if pravilo is None:
+        v_uho('Калибровка клипа: фразу клипа не услышал, оставил как было.')
+        return 1, ['Фразу клипа за минуту не услышал — оставил как было.']
+    zapros(U, '/ear/klip?slovo=%s&porog=%s&varianty=strogo' % (pravilo['slovo'], pravilo['porog']), 5)
+    pravilo.update(bylo=bylo, kogda=time.strftime('%d.%m %H:%M'))
+    try:
+        json.dump(pravilo, open(KLIP_KALIBR, 'w'), ensure_ascii=False)
+    except OSError:
+        pass
+    v_uho('Запомнил фразу клипа. Теперь клип строже — по твоему голосу.')
+    return 0, ['Калибровка клипа: уши услышали «%s» (%s). Поставил: слово клипа — %s, порог %s, варианты — строго. '
+               'Снять — efir klip kalibr sbros.' % (pravilo['fraza'], ' '.join('%.2f' % x for x in pravilo['uverennost']),
+                                                     {'sks': '«кс-кс-кс»', 'klip': '«клип клип»', 'oba': 'оба'}[pravilo['slovo']],
+                                                     ('%g' % pravilo['porog']).replace('.', ','))]
+
+
 # ---------- kadr: глаза ----------
 
 def kadr(a, out=None):
@@ -399,6 +489,8 @@ def efir(a):
             k, out = 0, ['Клип по голосу — %s мин. Тихие клипы %s.' % (
                 ('%g' % (s_ / 60)).replace('.', ','), 'включены: о сохранении молчу, сигнал есть'
                 if d.get('tiho') else 'выключены: уши говорят, что сохранили')]
+    elif c == 'klip' and len(a) > 1 and a[1] == 'kalibr':
+        k, out = klip_kalibr(U, a[2:])
     elif c == 'klip' and len(a) > 1 and a[1] in ('slovo', 'slyshal', 'primanki', 'proba', 'porog', 'varianty'):
         # 2.8.17: слово клипа; 2.8.19: oba (по умолчанию: «кс-кс-кс» и «клип клип») | sks | klip; slyshal — что слышат
         # уши; 2.8.18: primanki vkl|vykl — приманки правила «кс-кс-кс» («скажи», «скорее»…)
