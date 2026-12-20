@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""obrazec — паспорт трека-образца без mp3 (20.12, 3икскскс: docs/KOZYRI-3IKS-OBRAZCY.md в quest-claude).
+
+  obrazec "Артист — Название"    — официальный 30-с фрагмент (Deezer) → темп, тональность, громкость, спектр, ширина,
+                                   плотность ударов; темп ещё раз — по таймингам строк (LRCLIB, без звука); звук сразу
+                                   удаляется, текст не хранится — остаются числа (/root/plus-svoe/obrazcy/pasporta.json)
+  obrazec spisok                 — все паспорта
+  obrazec sravnit WAV [ОТ]       — твой трек (30 с с секунды ОТ, по умолчанию — самые громкие 30 с) против образцов:
+                                   что вне их диапазона и что с этим делать
+
+Образец — планка звука, не шаблон: мелодии и строки не берём. Тяжёлое — не во время эфира.
+Темп: «звук» — по ударам фрагмента; «строки» — по началам строк (×2 — счёт трэпа); совпали ±2 % — надёжно."""
+import json, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+try:
+    import numpy as np
+    import librosa
+except ImportError:
+    RV = '/opt/razbor/bin/python'
+    if os.path.exists(RV) and os.path.realpath(sys.executable) != os.path.realpath(RV) and not os.environ.get('OBRAZEC_BEZ'):
+        os.environ['OBRAZEC_BEZ'] = '1'
+        os.execv(RV, [RV, '-I', os.path.abspath(__file__)] + sys.argv[1:])
+    print('нужен librosa: razbor ustanovka'); sys.exit(1)
+
+PASP = os.environ.get('OBRAZEC_PASP', '/root/plus-svoe/obrazcy/pasporta.json')
+# Первые 8 — образцы Александра 20.12 (замерено в облаке по тем же фрагментам).
+SEED = json.loads(r""" {"Green Piccolo — Weirdos": {"nazvanie": "Weirdos", "artist": "Green Piccolo", "dlit": 163, "bpm": 106.6, "ton": "A# major", "ton2": "D minor", "lufs": -8.4, "sub_20_60": -1.1, "bas_60_250": -7.4, "sered_250_2k": -15.4, "verh_2_6k": -21.2, "vozduh_6_11k": -26.9, "shirina_db": -18.4, "udarov_v_sek": 3.1}, "Anuel AA — Amanece": {"nazvanie": "Amanece", "artist": "Anuel AA", "dlit": 190, "bpm": 187.9, "bpm_po_strokam": 134.5, "sovpadenie_strok": 0.22, "ton": "C# minor", "ton2": "G# minor", "lufs": -8.4, "sub_20_60": -4.9, "bas_60_250": -5.6, "sered_250_2k": -4.3, "verh_2_6k": -16.8, "vozduh_6_11k": -19.8, "shirina_db": -11.1, "udarov_v_sek": 4.3}, "Young Thug — Digits": {"nazvanie": "Digits", "artist": "Young Thug", "dlit": 176, "bpm": 132.5, "bpm_po_strokam": 64.75, "sovpadenie_strok": 0.61, "ton": "A# minor", "ton2": "F# major", "lufs": -9.2, "sub_20_60": -1.8, "bas_60_250": -8.1, "sered_250_2k": -8.5, "verh_2_6k": -14.9, "vozduh_6_11k": -17.4, "shirina_db": -14.0, "udarov_v_sek": 3.8}, "Kevin Gates — 2 Phones": {"nazvanie": "2 Phones", "artist": "Kevin Gates", "dlit": 240, "bpm": 121.6, "bpm_po_strokam": 61.5, "sovpadenie_strok": 0.61, "ton": "G minor", "ton2": "D# major", "lufs": -9.6, "sub_20_60": -3.7, "bas_60_250": -6.1, "sered_250_2k": -5.4, "verh_2_6k": -16.5, "vozduh_6_11k": -20.1, "shirina_db": -13.6, "udarov_v_sek": 5.2}, "Kodak Black — No Flockin'": {"nazvanie": "No Flockin'", "artist": "Kodak Black", "dlit": 165, "bpm": 117.5, "bpm_po_strokam": 56.0, "sovpadenie_strok": 0.34, "ton": "F minor", "ton2": "C major", "lufs": -9.1, "sub_20_60": -5.3, "bas_60_250": -3.4, "sered_250_2k": -6.7, "verh_2_6k": -18.5, "vozduh_6_11k": -18.6, "shirina_db": -7.8, "udarov_v_sek": 4.0}, "Migos — Bad and Boujee": {"nazvanie": "Bad and Boujee", "artist": "Migos", "dlit": 343, "bpm": 127.6, "bpm_po_strokam": 63.75, "sovpadenie_strok": 0.78, "ton": "D# minor", "ton2": "D# major", "lufs": -9.2, "sub_20_60": -1.3, "bas_60_250": -9.9, "sered_250_2k": -9.2, "verh_2_6k": -17.5, "vozduh_6_11k": -18.9, "shirina_db": -22.1, "udarov_v_sek": 5.5}, "Kodak Black — Roll in Peace (feat. XXXTENTACION)": {"nazvanie": "Roll in Peace (feat. XXXTENTACION)", "artist": "Kodak Black", "dlit": 213, "bpm": 139.7, "bpm_po_strokam": 70.25, "sovpadenie_strok": 0.76, "ton": "D# minor", "ton2": "D# major", "lufs": -8.2, "sub_20_60": -1.1, "bas_60_250": -9.0, "sered_250_2k": -11.9, "verh_2_6k": -17.5, "vozduh_6_11k": -20.5, "shirina_db": -14.3, "udarov_v_sek": 4.0}, "Nemzzz — GASS (feat. Travis Scott)": {"nazvanie": "GASS (feat. Travis Scott)", "artist": "Nemzzz", "dlit": 114, "bpm": 139.7, "bpm_po_strokam": 67.75, "sovpadenie_strok": 0.29, "ton": "D# minor", "ton2": "D# major", "lufs": -7.4, "sub_20_60": -2.9, "bas_60_250": -5.2, "sered_250_2k": -8.8, "verh_2_6k": -14.8, "vozduh_6_11k": -16.8, "shirina_db": -15.9, "udarov_v_sek": 5.1}} """)
+UA = {'User-Agent': 'plus-obrazec/1.0'}
+CHISLA = [('lufs', 'громкость, LUFS'), ('sub_20_60', 'саб 20–60 Гц'), ('bas_60_250', 'бас 60–250'),
+          ('sered_250_2k', 'середина 250–2к'), ('verh_2_6k', 'верх 2–6 кГц (резкость)'), ('vozduh_6_11k', 'воздух 6–11 кГц'),
+          ('shirina_db', 'ширина (сторона/середина)'), ('udarov_v_sek', 'ударов в секунду')]
+SOVET = {('verh_2_6k', 1): 'резко: хэты, малый, синты тише или темнее — полка −3…−6 дБ около 3–5 кГц',
+         ('verh_2_6k', -1): 'глухо: верх 2–6 кГц поднять (малый, атака хэтов, голос)',
+         ('vozduh_6_11k', 1): 'шипит: воздух 6–11 кГц приглушить', ('vozduh_6_11k', -1): 'темно: воздух 6–11 кГц добавить',
+         ('sub_20_60', -1): 'мало саба: 808 ниже и длиннее', ('sub_20_60', 1): 'саба слишком много: 808 тише или выше',
+         ('bas_60_250', 1): 'гудит низ-середина: срез 150–250 Гц у пэдов и петли', ('bas_60_250', -1): 'тонко: тело 808 и бочки',
+         ('sered_250_2k', 1): 'середина густая: петлю проще, место голосу', ('sered_250_2k', -1): 'пусто в середине: петля или голос громче',
+         ('lufs', -1): 'тише релизов: громкость мастера', ('lufs', 1): 'громче релизов: лимитер мягче',
+         ('shirina_db', 1): 'шире релизов: низ, бочка и голос — в центр', ('shirina_db', -1): 'уже релизов: петля или пэд шире',
+         ('udarov_v_sek', 1): 'много ударов: проще барабаны', ('udarov_v_sek', -1): 'мало ударов: хэты гуще, перекаты'}
+KK_MAJ = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+KK_MIN = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+NOTY = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+
+
+def get(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
+        return r.read()
+
+
+def deezer(zapros):
+    a, _, t = zapros.partition('—')
+    qs = ['artist:"%s" track:"%s"' % (a.strip(), t.strip())] if t else []
+    for q in qs + [zapros.replace('—', ' ')]:
+        d = json.loads(get('https://api.deezer.com/search?' + urllib.parse.urlencode({'q': q, 'limit': 5}))).get('data') or []
+        d = [x for x in d if x.get('preview')]
+        if d:
+            return d[0]
+    return None
+
+
+def lrclib(artist, title, dur):
+    for url in ('https://lrclib.net/api/get?' + urllib.parse.urlencode({'artist_name': artist, 'track_name': title, 'duration': dur}),):
+        try:
+            d = json.loads(get(url))
+            if d.get('syncedLyrics'):
+                return [int(m.group(1)) * 60 + float(m.group(2)) for m in re.finditer(r'\[(\d+):(\d+\.\d+)\]', d['syncedLyrics'])]
+        except Exception:
+            pass
+    return None
+
+
+def temp_po_strokam(t):
+    """(BPM, совпадение): строки начинаются на сетке тактов трэпа; BPM здесь — «медленный» счёт (×2 — счёт трэпа)."""
+    dt = np.diff(sorted(t))
+    dt = dt[(dt > 0.8) & (dt < 12)]
+    if len(dt) < 6:
+        return None, 0.0
+    best = (None, -9.0)
+    for bpm in np.arange(55, 100, 0.25):
+        s = float(np.mean(np.cos(2 * np.pi * dt / (120.0 / bpm))))
+        if s > best[1]:
+            best = (float(bpm), s)
+    return best
+
+
+def razobrat(put, ot=None, dl=30.0):
+    x, sr = librosa.load(put, sr=22050, mono=False, offset=ot or 0.0, duration=dl if ot is not None else None)
+    m = x.mean(0) if x.ndim > 1 else x
+    out = {}
+    oe = librosa.onset.onset_strength(y=m, sr=sr, hop_length=128)
+    out['bpm'] = round(float(np.atleast_1d(librosa.feature.tempo(onset_envelope=oe, sr=sr, hop_length=128, start_bpm=130))[0]), 1)
+    ch = librosa.feature.chroma_cqt(y=librosa.effects.harmonic(m), sr=sr).mean(1)
+    sc = sorted([(np.corrcoef(np.roll(KK_MAJ, i), ch)[0, 1], NOTY[i] + ' major') for i in range(12)] +
+                [(np.corrcoef(np.roll(KK_MIN, i), ch)[0, 1], NOTY[i] + ' minor') for i in range(12)], reverse=True)
+    out['ton'], out['ton2'] = sc[0][1], sc[1][1]
+    with tempfile.NamedTemporaryFile(suffix='.wav') as f:
+        import soundfile as sf
+        sf.write(f.name, (x.T if x.ndim > 1 else x), sr)
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', f.name, '-af', 'ebur128', '-f', 'null', '-'],
+                           capture_output=True, text=True).stderr
+    li = re.findall(r'I:\s+(-?[\d.]+) LUFS', r)
+    if li:
+        out['lufs'] = float(li[-1])
+    S = np.abs(librosa.stft(m, n_fft=4096)) ** 2
+    fr = librosa.fft_frequencies(sr=sr, n_fft=4096)
+    tot = S.sum()
+    for k, a, b in (('sub_20_60', 20, 60), ('bas_60_250', 60, 250), ('sered_250_2k', 250, 2000), ('verh_2_6k', 2000, 6000),
+                    ('vozduh_6_11k', 6000, 11000)):
+        out[k] = round(float(10 * np.log10(S[(fr >= a) & (fr < b)].sum() / tot + 1e-12)), 1)
+    if x.ndim > 1:
+        out['shirina_db'] = round(float(20 * np.log10(np.std((x[0] - x[1]) / 2) / np.std((x[0] + x[1]) / 2) + 1e-9)), 1)
+    perc = librosa.effects.percussive(m)
+    out['udarov_v_sek'] = round(len(librosa.onset.onset_detect(y=perc, sr=sr, units='time')) / (len(m) / sr), 1)
+    return out
+
+
+def pasporta():
+    d = dict(SEED)
+    try:
+        d.update(json.load(open(PASP, encoding='utf-8')))
+    except (OSError, ValueError):
+        pass
+    return d
+
+
+def sohranit(imya, p):
+    try:
+        d = json.load(open(PASP, encoding='utf-8'))
+    except (OSError, ValueError):
+        d = {}
+    d[imya] = p
+    os.makedirs(os.path.dirname(PASP), exist_ok=True)
+    with open(PASP + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(PASP + '.tmp', PASP)
+
+
+def temp_itog(p):
+    b, s, c = p.get('bpm'), p.get('bpm_po_strokam'), p.get('sovpadenie_strok') or 0
+    if b and s and c >= 0.5:
+        for k in (2, 1, 3):
+            if abs(b - s * k) / b <= 0.02:
+                return '%.1f (звук и строки сошлись)' % ((b + s * k) / 2)
+        return '%.1f? (строки: %.1f — уточнить ухом)' % (b, s * 2)
+    return '%.1f (только по звуку)' % b if b else '?'
+
+
+def odin(zapros):
+    t = deezer(zapros)
+    if not t:
+        print('Фрагмента нет: %s' % zapros)
+        return 1
+    d = tempfile.mkdtemp()
+    put = os.path.join(d, 'f.mp3')
+    try:
+        open(put, 'wb').write(get(t['preview']))
+        p = razobrat(put)
+    finally:
+        for f in os.listdir(d):
+            os.remove(os.path.join(d, f))           # звук образца не храним
+        os.rmdir(d)
+    p.update(nazvanie=t['title'], artist=t['artist']['name'], dlit=t['duration'])
+    lt = lrclib(t['artist']['name'], t['title'], t['duration'])
+    if lt:
+        b, s = temp_po_strokam(lt)
+        if b:
+            p.update(bpm_po_strokam=round(b, 2), sovpadenie_strok=round(s, 2))
+    imya = p['artist'] + ' — ' + p['nazvanie']
+    sohranit(imya, p)
+    print('%s: темп %s · %s (или %s) · %.1f LUFS · верх 2–6к %.1f · ширина %.1f дБ' % (
+        imya, temp_itog(p), p['ton'], p['ton2'], p.get('lufs', 0), p['verh_2_6k'], p.get('shirina_db', 0)))
+    return 0
+
+
+def sravnit(put, ot=None):
+    if ot is None:                                   # самые громкие 30 с
+        y, sr = librosa.load(put, sr=11025)
+        e = np.convolve(y ** 2, np.ones(sr), 'valid')[::sr]
+        n = 30
+        ot = float(np.argmax(np.convolve(e, np.ones(n), 'valid'))) if len(e) > n else 0.0
+    moj = razobrat(put, ot, 30.0)
+    P = list(pasporta().values())
+    print('Твой трек (с %d с): %.1f BPM · %s · против %d образцов' % (ot, moj['bpm'], moj['ton'], len(P)))
+    otkl = []
+    for k, imya in CHISLA:
+        v = [p[k] for p in P if k in p]
+        if k not in moj or not v:
+            continue
+        lo, hi, med = min(v), max(v), float(np.median(v))
+        zn = 1 if moj[k] > hi else (-1 if moj[k] < lo else 0)
+        print('  %-26s %7.1f   образцы %6.1f (%.1f…%.1f)%s' % (imya, moj[k], med, lo, hi, '  ← ВНЕ' if zn else ''))
+        if zn:
+            otkl.append((abs(moj[k] - (hi if zn > 0 else lo)), k, zn))
+    if otkl:
+        print('Главное:')
+        for _, k, zn in sorted(otkl, reverse=True)[:3]:
+            print('  — ' + SOVET.get((k, zn), k))
+    else:
+        print('Все числа в диапазоне образцов — дальше решает ухо.')
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help'):
+        print(__doc__)
+    elif a[0] == 'spisok':
+        for imya, p in pasporta().items():
+            print('%-48s %s · %s · %.1f LUFS' % (imya[:48], temp_itog(p), p.get('ton'), p.get('lufs', 0)))
+    elif a[0] == 'sravnit' and len(a) > 1:
+        sravnit(a[1], float(a[2]) if len(a) > 2 else None)
+    else:
+        sys.exit(odin(' '.join(a)))
