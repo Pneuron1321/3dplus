@@ -47,6 +47,7 @@ def razobrat(telo):
 KLIP_SLOVA = {'скс', 'кс', 'клик', 'клип'}          # так грамматика ушей слышит «кс-кс-кс» и «клип клип» (triggers.json)
 KLIP_KALIBR = os.environ.get('KLIP_KALIBR', '/root/.klip-kalibr.json')
 GOLOS_Q = os.environ.get('GOLOS_Q', '/tmp/golos/q')
+NAZAD_MS = 45000                                      # фраза клипа, сказанная вместе с просьбой, — до 45 с назад
 
 
 def v_uho(tekst):
@@ -103,10 +104,21 @@ def klip_kalibr(U, a):
         return 1, ['Калибровка клипа — с моста 2.8.26; этот старее.']
     bylo = {'slovo': d.get('slovo'), 'porog': d.get('porog'), 'varianty': d.get('varianty')}
     t0 = int(time.time() * 1000)
-    zapros(U, '/ear/klip?proba=2', 5)                    # пока калибруем — клип не сохраняется, только сигнал
-    v_uho('Калибровка клипа: скажи фразу клипа один раз.')
     pravilo = None
-    konec = time.time() + float(os.environ.get('KLIP_KALIBR_SEK', 60))
+    # 20.12 (первая проба в шлеме): он сказал «калибровка клипа. Кс-кс-кс» одной фразой — «кс» прозвучало раньше, чем
+    # калибровка начала слушать. Сначала — назад: его «кс-кс-кс» за последние 45 с (только «кс»: «клип» звучит в
+    # самой просьбе «калибровка клипа» — уши слышат его как «клип клип»)
+    r = zapros(U, '/ear/slyshal', 5)
+    for i in reversed(((razobrat(r[1]) or {}).get('itogi') or []) if r else []):
+        if t0 - i.get('ms', 0) <= NAZAD_MS and any(w in ('скс', 'кс') for w in i.get('t', '').split()):
+            pravilo = kalibr_pravilo(' '.join(w for w in i.get('t', '').split() if w != 'клип'), [
+                c for w, c in zip(i.get('t', '').split(), i.get('c') or []) if w != 'клип'])
+            if pravilo:
+                break
+    if pravilo is None:
+        zapros(U, '/ear/klip?proba=2', 5)                # пока калибруем — клип не сохраняется, только сигнал
+        v_uho('Калибровка клипа: скажи фразу клипа один раз.')
+    konec = time.time() + (float(os.environ.get('KLIP_KALIBR_SEK', 60)) if pravilo is None else 0)
     while time.time() < konec and pravilo is None:
         time.sleep(0.5)
         r = zapros(U, '/ear/slyshal', 5)
