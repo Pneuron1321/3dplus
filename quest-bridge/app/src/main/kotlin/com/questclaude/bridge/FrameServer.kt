@@ -766,9 +766,14 @@ class FrameServer(
                     }
                     val mp3 = ByteArray(got) { chars[it].code.toByte() }   // ISO-8859-1: символ = байт
                     c.soTimeout = 0                                         // играет, сколько длится
-                    Hub.ktoGovorit = query["kto"]                          // 2.8.8: «ved» — соведущая, не Плюс
-                    val end = try { g.play(mp3, when (query["mode"]) { "uho" -> "uho"; "efir" -> "efir"; "oba" -> "oba"; else -> "vsluh" }) }
+                    val kto = query["kto"]
+                    val nd = Hub.naedine
+                    // 2.8.36: голос Плюса выключен — не играем («done»: голос не ищет обходной путь); «наедине» — в ухо
+                    val end = if (nd.molchat(kto)) "done" else {
+                        Hub.ktoGovorit = kto                               // 2.8.8: «ved» — соведущая, не Плюс
+                        try { g.play(mp3, nd.rezhim(when (query["mode"]) { "uho" -> "uho"; "efir" -> "efir"; "oba" -> "oba"; else -> "vsluh" }, kto)) }
                         finally { Hub.ktoGovorit = null }
+                    }
                     reply(out, 200, "application/json", "{\"end\":\"$end\"}".toByteArray())
                 }
             }
@@ -860,6 +865,12 @@ class FrameServer(
                     else -> f.status()
                 }.toByteArray(Charsets.UTF_8))
             }
+            "/ear/naedine", "/say/golos" -> {      // 2.8.36: Плюс сам: «наедине» (v=1|0) и голос Плюса (golos=1|0)
+                val j = if (path == "/say/golos") Hub.naedine.upr(null, query["v"]) else Hub.naedine.upr(query["v"], query["golos"])
+                if (path == "/say/golos" && !Hub.naedine.golosPlusa) say?.stop()     // выключили — замолкает сразу
+                Pamyat.zapis("наедине/голос: $j")
+                reply(out, 200, "application/json", j.toByteArray())
+            }
             "/say/stop" -> {
                 say?.stop()
                 reply(out, if (say == null) 404 else 200, "application/json", "{\"ok\":${say != null}}".toByteArray())
@@ -875,7 +886,8 @@ class FrameServer(
                 val g = say
                 if (g == null) reply(out, 404, "text/plain", "no voice".toByteArray())
                 else reply(out, 200, "application/json",
-                    "{\"playing\":${g.playing},\"govorit\":${g.govorit},\"rezhimy\":$REZHIMY}".toByteArray())
+                    ("{\"playing\":${g.playing},\"govorit\":${g.govorit},\"rezhimy\":$REZHIMY," +
+                        "\"naedine\":${Hub.naedine.vkl},\"golos_plusa\":${Hub.naedine.golosPlusa}}").toByteArray())
             }
             "/klipy", "/klipy/otkryt", "/klipy/zakryt" -> {
                 val k = klipy()

@@ -35,8 +35,8 @@ class Ear(private val keep: Int = 20, private val keepAudio: Int = 3) {
      *  мало; быстро отправить — «копи копи». */
     @Volatile var pauseSec = 10f
         private set
-    /** Самая длинная фраза, с: 45 обрывало рассказ. */
-    @Volatile var maxSec = 180f
+    /** Самая длинная фраза, с: 45 обрывало рассказ; 2.8.36 — 10 минут (Александр упирался в 3). */
+    @Volatile var maxSec = MAX_SEC
         private set
 
     /** Когда уши Termux (ushi) последний раз сказали, что Claude Плюса жив (tmux «plus»). */
@@ -57,7 +57,7 @@ class Ear(private val keep: Int = 20, private val keepAudio: Int = 3) {
     /** Настройка с /ear/set; значения зажимаются в разумные пределы. */
     fun set(pause: Float?, max: Float?, dosluhSec: Float? = null, dosluhDb: Int? = null) {
         if (pause != null && !pause.isNaN()) pauseSec = pause.coerceIn(0.5f, 15f)
-        if (max != null && !max.isNaN()) maxSec = max.coerceIn(5f, 300f)
+        if (max != null && !max.isNaN()) maxSec = max.coerceIn(5f, MAX_SEC)
         dosluh.set(dosluhSec, dosluhDb)
     }
 
@@ -111,6 +111,8 @@ class Ear(private val keep: Int = 20, private val keepAudio: Int = 3) {
     companion object {
         /** Сколько итогов грамматики помнить для /ear/slyshal. */
         const val SLYSHAL = 30
+        /** 2.8.36: самая длинная фраза, с (и предел /ear/set?max=). */
+        const val MAX_SEC = 600f
 
         /** WAV-файл из PCM 16 бит моно. */
         fun wav(pcm: ByteArray, rate: Int = 16000): ByteArray {

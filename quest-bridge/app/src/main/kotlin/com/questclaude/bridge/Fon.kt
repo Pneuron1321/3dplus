@@ -259,8 +259,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
         if (n !in 0 until SvoiPady.PADOV) return "{\"ok\":false,\"oshibka\":\"пэд — 1…7\",${svoiPady.json().drop(1)}"
         val t: String = when {
             telo != null && telo.size >= 2 -> svoiPady.postavit(n, SvoiPady.izBajt(telo))?.let { "пэд ${n + 1}: свой звук, ${"%.1f".format(Locale.ROOT, it)} с" } ?: "пэд ${n + 1}: тишина — не поставил"
-            q["zapis"] == "1" -> if (svoiPady.nachat(n, Hub.micTapy)) "пэд ${n + 1}: пишу с микрофона" else "уже пишу"
-            q["zapis"] == "0" -> svoiPady.konchit(Hub.micTapy)?.let { (k, s) -> "пэд ${k + 1}: записан, ${"%.1f".format(Locale.ROOT, s)} с" } ?: "записи нет (тихо)"
+            q["zapis"] == "1" -> if (svoiPady.nachat(n, Hub.micChisto)) "пэд ${n + 1}: пишу с микрофона" else "уже пишу"
+            q["zapis"] == "0" -> svoiPady.konchit(Hub.micChisto)?.let { (k, s) -> "пэд ${k + 1}: записан, ${"%.1f".format(Locale.ROOT, s)} с" } ?: "записи нет (тихо)"
             q["sbros"] == "1" -> if (svoiPady.sbros(n)) "пэд ${n + 1}: снова как был" else "пэд ${n + 1}: и так свой не стоял"
             q["deka"] != null -> {
                 val d = DekaTreki.nomerDeki(q["deka"]) ?: return "{\"ok\":false,\"oshibka\":\"дека — a, b, c или d\"}"

@@ -579,7 +579,7 @@ class DjPanel(ctx: Context, private val mikser: Int = -1) : View(ctx), DjPult.De
         /** 2.8.35: напев — щелчки отсчёта из звуков пульта, музыка тише — «ТИШЕ» пульта, микрофон — уши. */
         @Volatile var NAPEV_TIK: ((Boolean) -> Unit)? = null
         val NAPEV: Napev by lazy {
-            Napev(tik = { NAPEV_TIK?.invoke(it) }, tishe = { da -> Hub.fon?.miks?.dj?.tishe = da }).also { Hub.micTapy.addIfAbsent(it.tap) }
+            Napev(tik = { NAPEV_TIK?.invoke(it) }, tishe = { da -> Hub.fon?.miks?.dj?.tishe = da }).also { Hub.micChisto.addIfAbsent(it.tap) }
         }
         fun vygruzitPozzhe() { OTLOZHENO.removeCallbacks(VYGRUZIT); OTLOZHENO.postDelayed(VYGRUZIT, VYGRUZIT_CHEREZ_MS) }
 

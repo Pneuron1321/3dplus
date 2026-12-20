@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var oknoShtorka: OknoShtorka
     private lateinit var klipShtorka: KlipShtorka
     private val ssylki = mutableListOf<Ssylka>()          // 2.8.31: полные ссылки с кнопкой «КОПИРОВАТЬ»
+    private val nadpisi = mutableListOf<() -> Unit>()     // 2.8.36: кнопки, которые Плюс может переключить сам
     private lateinit var status: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -51,6 +52,7 @@ class MainActivity : Activity() {
             oknoShtorka.narisovat()
             klipShtorka.narisovat()
             ssylki.forEach { it.obnovit() }
+            nadpisi.forEach { it() }
             ui.postDelayed(this, 1000)
         }
     }
@@ -58,6 +60,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Hub.zakryt = false                               // 2.8.14: открыли снова — снова всё как обычно
+        Hub.naedineIz(filesDir)                          // 2.8.36: кнопки «наедине» и «голос Плюса» — с запомненным
         noSleep()
         status = TextView(this).apply { textSize = 20f }
         fun button(text: String, action: () -> Unit) = Button(this).apply {
@@ -70,6 +73,17 @@ class MainActivity : Activity() {
             setPadding(40, 40, 40, 40)
             addView(status)
             addView(button("ВСЁ СРАЗУ: глаза, уши, Плюс") { allInOne = true; noEyes = false; askPermissions() })
+            // 2.8.36 (Александр 19.12): «плюс плюс» — тебя нет в эфире до «копи-копи», ответ Плюса — только в ухо
+            val ndK = button(Naedine.nadpisNaedine(Hub.naedine.vkl)) { Hub.naedine.upr("pereklyuchit", null) }
+            nadpisi += { Naedine.nadpisNaedine(Hub.naedine.vkl).let { if (ndK.text != it) ndK.text = it } }
+            addView(ndK)
+            // 2.8.36: голос Плюса — в любом режиме (и «наедине»); телефон и соведущая — свои
+            val gK = button(Naedine.nadpisGolos(Hub.naedine.golosPlusa)) {
+                Hub.naedine.upr(null, "pereklyuchit")
+                if (!Hub.naedine.golosPlusa) Hub.say?.stop()
+            }
+            nadpisi += { Naedine.nadpisGolos(Hub.naedine.golosPlusa).let { if (gK.text != it) gK.text = it } }
+            addView(gK)
             // 2.8.0: шторка эфира — галочки Twitch, Kick, YouTube и «начать / закончить»
             efirShtorka = EfirShtorka(this@MainActivity) { t -> efirStatus = t }.also { it.vstavit(this) }
             // 2.8.31: ссылка для TikTok LIVE Studio (источник «Ссылка») — полная, по IP, с кнопкой «КОПИРОВАТЬ»

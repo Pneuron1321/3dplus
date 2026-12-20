@@ -44,6 +44,7 @@ ANGL = os.environ.get('USHI_ANGL', '/root/.ushi-angl')  # режим «англ�
 ANGL_MIN = float(os.environ.get('USHI_ANGL_MIN', 30))   # без английского столько минут — режим выключается сам
 FRAZY_MIN = 30          # звук фраз в /tmp/frazy — последние 30 минут (не меньше 10 файлов)
 KOROTKAYA = 15.0        # с: потерянную короткую — «повтори», длинную — дослушиваем сами
+FRAZA_MAKS_SEK = int(os.environ.get('USHI_FRAZA_MAKS', 600))   # 20.12: самая длинная фраза (Александр упирался в 3 мин)
 # «копи копи» в конце фразы (как «приём» в рации):
 # приложение уже отправило фразу, слова Плюсу не нужны.
 # Два слова подряд в конце срезаем всегда (в речи так не
@@ -996,7 +997,7 @@ class Sluh:
     def __init__(self):
         self.p, self.ready, self.via = None, False, ''
         self.lock = threading.Lock()
-        self.dolgo, self.oshibka = False, None
+        self.dolgo, self.oshibka, self.propali = False, None, []
         self.buf = b''
         if os.path.exists(self.PY) and \
                 os.path.exists(self.SCRIPT):
@@ -1038,13 +1039,15 @@ class Sluh:
         """Текст фразы или None (не ответил). 04.12: ответ несёт номер фразы — опоздавший ответ прошлой фразы
         не выдаётся за эту (вечером 04.12 после четырёх None все тексты сдвинулись на 4 фразы: 19:20–19:36);
         ждём по длине звука, а не 25 с на всё."""
-        self.dolgo, self.oshibka = False, None
+        self.dolgo, self.oshibka, self.propali = False, None, []
         if not wav or not self.zhiv():
             return None
         timeout = timeout or 25.0 + 0.6 * sek
         try:
             with self.lock:
-                self.p.stdin.write((json.dumps({'id': uid, 'wav': wav}) if uid is not None else wav) + '\n')
+                # 20.12: срок — слух бросает то, что уши уже не ждут (был затор: новые фразы стояли за старой)
+                self.p.stdin.write((json.dumps({'id': uid, 'wav': wav, 'do': time.time() + timeout - 2})
+                                    if uid is not None else wav) + '\n')
                 self.p.stdin.flush()
                 konec = time.time() + timeout
                 while True:
@@ -1060,6 +1063,7 @@ class Sluh:
                         continue
                     self.via = d.get('via', '')
                     self.dolgo, self.oshibka = bool(d.get('dolgo')), d.get('error')
+                    self.propali = d.get('propali') or []
                     if self.oshibka and not d.get('text'):
                         return None        # слух не смог — это потеря, а не «ничего не сказано»
                     return d.get('text', '').strip()
@@ -1684,6 +1688,29 @@ def fraza_zapis(e, status, **dop):
 
 
 POVTORY = []        # потерянные длинные фразы: [когда, событие, звук, речь с, попытка]
+DOSLUH_CHEREZ = (20, 60, 180, 600)    # с: когда дослушивать потерянное (Groq отказывает «лимит» на минуты)
+
+
+def vyrezat_kusok(wav, ot, do, uid):
+    """Кусок фразы [ot, do] с (с запасом 0,3 с) → свой WAV в poteri/ — дослушать только его."""
+    import wave
+    try:
+        dd = os.path.join(POTERI_DIR, time.strftime('%Y-%m-%d'))
+        os.makedirs(dd, exist_ok=True)
+        put = os.path.join(dd, '%s-%s-%d.wav' % (time.strftime('%H%M%S'), uid, int(ot)))
+        with wave.open(wav) as w:
+            sr = w.getframerate()
+            w.setpos(max(0, int((ot - 0.3) * sr)))
+            kadry = w.readframes(int((do - ot + 0.6) * sr))
+            with wave.open(put, 'wb') as o:
+                o.setnchannels(w.getnchannels()); o.setsampwidth(w.getsampwidth()); o.setframerate(sr); o.writeframes(kadry)
+        return put
+    except (OSError, EOFError, wave.Error):
+        return None
+
+
+def mmss(sek):
+    return '%d:%02d' % (int(sek) // 60, int(sek) % 60)
 
 
 def poterya(e, wav, rech_f, vosk, dosluh, lead):
@@ -1705,7 +1732,7 @@ def poterya(e, wav, rech_f, vosk, dosluh, lead):
         say('Не расслышал, повтори.')
     else:
         say('Длинную фразу дослушиваю.')
-        POVTORY.append([time.time() + 20, dict(e, _dosluh=dosluh, _lead=lead), put, rech_f, 0])
+        POVTORY.append([time.time() + DOSLUH_CHEREZ[0], dict(e, _dosluh=dosluh, _lead=lead), put, rech_f, 0])
 
 
 sluh_oshibka = [None]
@@ -1719,7 +1746,7 @@ def povtory_tik(sluh, now=None):
         if now < kogda:
             continue
         POVTORY.remove(p)
-        w = POZDNIE.pop(e['id'], None)
+        w = POZDNIE.pop(e['id'], None) if not e.get('_kusok') else None   # опоздавший ответ — целой фразе, не куску
         if not w:
             try:
                 sek = max(0.0, (os.path.getsize(put) - 44) / 32000.0)
@@ -1732,10 +1759,11 @@ def povtory_tik(sluh, now=None):
             vr = time.strftime('%H:%M', time.localtime((e.get('ms') or 0) / 1000.0 or now))
             fraza_zapis(e, 'doslyshana', whisper=w)
             print(time.strftime('%H:%M:%S'), 'дослышал фразу %s: %s' % (e['id'], w[:80]), flush=True)
-            if golosom('(дослышал твою фразу %s — она была раньше прошлых) %s' % (vr, w)):
+            if golosom(('(дослышал кусок %s твоей фразы %s) %s' % (e['_kusok'], vr, w)) if e.get('_kusok') else
+                       '(дослышал твою фразу %s — она была раньше прошлых) %s' % (vr, w)):
                 metka('vpisal', e['id'])
-        elif n == 0:
-            POVTORY.append([now + 40, e, put, rech_f, 1])
+        elif n + 1 < len(DOSLUH_CHEREZ):                      # 20.12: лимит Groq — на часы, а не на минуту: 20 с … 10 мин
+            POVTORY.append([now + DOSLUH_CHEREZ[n + 1], e, put, rech_f, n + 1])
         else:
             fraza_zapis(e, 'ne_doslyshana')
             say('Длинную фразу так и не дослышал. Её звук сохранён, Плюс найдёт: ushi poteri.')
@@ -1834,10 +1862,18 @@ def handle(e, sluh):
             return
         if w is None and t and not chek and not sluh.zhiv() and len(t.split()) > 3:
             t = '(черновик Vosk: Whisper не работает, слова могут быть искажены) ' + t
+        propali = list(getattr(sluh, 'propali', []) or []) if w else []
         if w:
             syroy = w
             w = (KAPI if e.get('stop') else KAPI2).sub('', w)
             w = bez_vyzova(w, lead)
+        if w and propali:                    # 20.12: часть фразы не распозналась — остальное сразу, кусок дослушаем
+            w = w + ' (не расслышал кусок %s — дослушаю и пришлю)' % ', '.join('%s–%s' % (mmss(a), mmss(b)) for a, b in propali)
+            for a, b in propali:
+                kp = vyrezat_kusok(wav, a, b, e['id'])
+                if kp:
+                    POVTORY.append([time.time() + DOSLUH_CHEREZ[0], dict(e, _lead=0, _kusok='%s–%s' % (mmss(a), mmss(b))), kp, b - a, 0])
+            print(time.strftime('%H:%M:%S'), 'фраза %s: не распознаны куски %s — дослушаю' % (e['id'], propali), flush=True)
         if dosluh and (rech_f < 0.4 or
                        not w and len(t.split()) < 2):
             # без вызова шум и игра похожи на речь —
@@ -3481,6 +3517,10 @@ def main():
     except OSError:
         pass
     open('/tmp/ushi.pid', 'w').write(str(os.getpid()))
+    try:                                       # 20.12: предел длины фразы — 10 мин (мост старше 2.8.36 сам зажмёт до 5)
+        urllib.request.urlopen(EAR + '/set?max=%d' % FRAZA_MAKS_SEK, timeout=3).read()
+    except Exception:
+        pass
     sluh = Sluh()
     last = None
     st, alive = stamp(), plus_alive()

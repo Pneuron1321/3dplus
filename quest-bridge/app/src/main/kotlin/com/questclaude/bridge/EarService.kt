@@ -102,6 +102,7 @@ class EarService : Service() {
         Pamyat.zapis("уши: включены")
         KlipSlovo.zagruzit(filesDir)                      // 2.8.17: слово клипа; 2.8.19: обе команды по умолчанию
         KlipNastroyki.zagruzit(filesDir)                  // 2.8.19: длина клипа и тихий режим
+        Hub.naedineIz(filesDir)                           // 2.8.36: «наедине» и голос Плюса — как оставил
         try {
             if (Hub.say == null) Hub.say = Golos(cacheDir)
             if (Hub.fon == null) Hub.fon = Fon(cacheDir, java.io.File(filesDir, "fon-nastroyki"))
@@ -212,8 +213,10 @@ class EarService : Service() {
                 val n = rec.read(b, 0, b.size)
                 if (n <= 0) { Thread.sleep(10); continue }
                 val c = b.copyOf(n)
-                Hub.micTap?.invoke(c, n)                 // эфир: голос Александра — без задержки
-                for (t in Hub.micTapy) t(c, n)           // 2.5.0: гости (их смесь) и субтитры (Rech «ya»)
+                val ce = Hub.naedine.efir(c, n)          // 2.8.36: «наедине» — фраза Плюсу не в эфир (тишина, без задержки)
+                Hub.micTap?.invoke(ce, n)                // эфир: голос Александра — без задержки
+                for (t in Hub.micTapy) t(ce, n)          // 2.5.0: гости (их смесь) и субтитры (Rech «ya»)
+                for (t in Hub.micChisto) t(c, n)         // 2.8.36: напев и свой пэд — микрофон как есть
                 val k = Kus(c, Dosluh.seychas())         // время — для секунды после ответа
                 if (!ochered.offer(k)) { ochered.poll(); ochered.offer(k) }   // распознавание отстало на 30 с
             }
@@ -224,6 +227,7 @@ class EarService : Service() {
 
         /** Короткая команда в начале фразы — исполнить сразу, фразу закрыть. */
         fun command(cmd: Triggers.Hit) {
+            Hub.naedine.konec()                          // 2.8.36: фраза закрыта командой — микрофон снова в эфире
             phrase?.forEach { it.second.close() }
             phrase = null
             ears.forEach { fresh(it, triggers, kolco.total) }
@@ -423,6 +427,7 @@ class EarService : Service() {
                     when {
                         h.action == "wake" || h.action == Triggers.CHEK || h.action == Triggers.JOY -> {
                             Hub.say?.stop()                  // голос через приложение — замолкает сразу
+                            if (Hub.naedine.nachalo(Hub.ear.maxSec)) status = "Уши: наедине — тебя нет в эфире до «копи-копи»."
                             val wake = Hub.ear.post("wake")          // Ава замолкает; момент — для плёнки
                             Hub.lastWakeMs = wake.ms
                             beep(Signal.Kind.WAKE)
@@ -517,6 +522,7 @@ class EarService : Service() {
                         val byStop = stopped || t != raw          // «копи копи» было — Termux срежет и у Whisper
                         p.forEach { it.second.close() }
                         phrase = null
+                        Hub.naedine.konec()                   // 2.8.36: фраза кончилась — микрофон снова в эфире
                         ears.forEach { fresh(it, triggers, kolco.total) }
                         Hub.ear.state = "listening"
                         // Фразу отдаём и с аудио: Whisper в Termux распознаёт точнее Vosk.
@@ -541,6 +547,7 @@ class EarService : Service() {
                 }
             }
         } finally {
+            Hub.naedine.konec()                            // 2.8.36: уши выключились посреди фразы — микрофон в эфир
             slushat.set(false)
             chitatel.join(1000)                            // read ждёт не дольше куска (0,1 с)
             rec.stop()

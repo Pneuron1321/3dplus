@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -114,11 +115,64 @@ def log(*a):
           file=sys.stderr, flush=True)
 
 
-def groq(data, key, lang=None, imya='fraza.wav', mime='audio/wav', timeout=8.0):
-    """Облако: (текст, язык, уверенность). Ключ не печатаем никогда."""
+class Limit(Exception):
+    """Groq ответил «лимит» (429): сколько ждать (с, из Retry-After) и что за предел (запросов/звука в час/день)."""
+    def __init__(self, sek, chto):
+        super().__init__(chto)
+        self.sek, self.chto = sek, chto
+
+
+# 20.12 (Александр: длинные сообщения теряются, «и даже новое не доходит»): модели Groq по очереди — у каждой свой
+# лимит; свой счётчик запросов (бесплатно 20 в минуту) и «отказ до» по Retry-After, общий для слуха и субтитров.
+MODELI = [os.environ.get('SLUH_GROQ_MODEL', 'whisper-large-v3'), os.environ.get('SLUH_GROQ_ZAPAS', 'whisper-large-v3-turbo')]
+RPM_PREDEL = int(os.environ.get('SLUH_RPM', 17))
+OTKAZ_F = os.environ.get('SLUH_OTKAZ', '/tmp/groq-otkaz.json')     # {модель: до когда} — видит и sinhron
+ZANYAT_F = os.environ.get('SLUH_ZANYAT', '/tmp/sluh-zanyat')       # слух работает — чистовики субтитров ждут
+_zamok = threading.Lock()
+_zaprosy = {}
+
+
+def otkazy():
+    try:
+        return {k: float(v) for k, v in json.load(open(OTKAZ_F)).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def otkaz(model, sek, chto=''):
+    with _zamok:
+        o = otkazy()
+        o[model] = max(o.get(model, 0.0), time.time() + max(1.0, sek))
+        try:
+            with open(OTKAZ_F + '.tmp', 'w') as f:
+                json.dump(o, f)
+            os.replace(OTKAZ_F + '.tmp', OTKAZ_F)
+        except OSError:
+            pass
+    log('groq %s: лимит (%s) — не беру %.0f с' % (model, chto[:80], sek))
+
+
+def svobodna(model, now=None):
+    """0 — можно сейчас; иначе через сколько секунд освободится (отказ Groq или свой счётчик запросов)."""
+    now = now or time.time()
+    with _zamok:
+        z = [t for t in _zaprosy.get(model, []) if now - t < 60]
+        _zaprosy[model] = z
+        po_schetu = (z[0] + 60 - now) if len(z) >= RPM_PREDEL else 0.0
+    return max(0.0, otkazy().get(model, 0.0) - now, po_schetu)
+
+
+def zapros_ushel(model):
+    with _zamok:
+        _zaprosy.setdefault(model, []).append(time.time())
+
+
+def groq(data, key, lang=None, imya='fraza.wav', mime='audio/wav', timeout=8.0, model=None):
+    """Облако: (текст, язык, уверенность). Ключ не печатаем никогда. 429 — Limit(сколько ждать, что за предел)."""
     b = uuid.uuid4().hex
-    f = {'model': os.environ.get(
-             'SLUH_GROQ_MODEL', 'whisper-large-v3'),
+    model = model or MODELI[0]
+    zapros_ushel(model)
+    f = {'model': model,
          'response_format': 'verbose_json',
          'temperature': '0'}
     if lang:
@@ -138,8 +192,21 @@ def groq(data, key, lang=None, imya='fraza.wav', mime='audio/wav', timeout=8.0):
         'User-Agent': 'sluh/1.0',
         'Content-Type':
             'multipart/form-data; boundary=' + b})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        d = json.loads(r.read().decode('utf-8'))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            try:
+                sek = float(e.headers.get('retry-after') or 0)
+            except (TypeError, ValueError):
+                sek = 0.0
+            try:
+                chto = json.loads(e.read().decode('utf-8', 'replace')).get('error', {}).get('message', '')
+            except (ValueError, AttributeError, OSError):
+                chto = ''
+            raise Limit(sek or 20.0, chto)
+        raise
     lang = (d.get('language') or '').lower()
     return d.get('text', '').strip(), NAMES.get(lang, lang), uverennost(d.get('segments') or [])
 
@@ -208,51 +275,72 @@ def szhat(wavb):
     return wavb, 'fraza.wav', 'audio/wav'
 
 
-def kusok_oblako(key, raw, rate):
+def kusok_oblako(key, raw, rate, model=None):
     """Кусок в облако: (текст, язык). Третий язык — оба варианта (ru, en), уверенный; навязать один —
     Whisper переведёт (04.12: английская речь пришла русским и украинским переводом)."""
     sek = len(raw) / 2.0 / rate
     data, imya, mime = szhat(wav_bajty(raw, rate))
     t = 8.0 + sek * 0.25 + len(data) / 40000.0          # 40 КБ/с — медленный Wi-Fi шлема
-    text, lang, lp = groq(data, key, None, imya, mime, t)
+    text, lang, lp = groq(data, key, None, imya, mime, t, model)
     if text and lang not in LANGS:
-        varianty = [groq(data, key, l, imya, mime, t) for l in LANGS]
+        varianty = [groq(data, key, l, imya, mime, t, model) for l in LANGS]
         log('язык «%s» — ru %.2f, en %.2f' % (lang, varianty[0][2], varianty[1][2]))
         text, lang, lp = max(varianty, key=lambda v: v[2])
     return text, lang
 
 
-def oblako(raw, rate):
-    """(text, lang, кусков) из облака или None — тогда локально (короткое) или ошибка."""
+def oblako(raw, rate, do=None):
+    """Облако по кускам: {'text', 'lang', 'kuski', 'propali': [[от, до] с]} или None (ключа нет). Кусок не прошёл —
+    остальные НЕ выбрасываются (было: один отказ — вся трёхминутная фраза пропадала). Отказ «лимит» — ждём, сколько
+    сказал Groq, а пока ждём — вторая модель; срок фразы вышел — кусок в «пропали» (уши дослушают его отдельно)."""
     key = groq_key()
     if not key:
         return None
+    do = do or (time.time() + 25.0 + len(raw) / 2.0 / rate * 0.6)
     gr = kuski(raw, rate)
     chasti = [raw[a * 2:b * 2] for a, b in gr]
 
     def odin(ch):
-        for popytka in (0, 1):                          # сеть мигнула — ещё раз
+        popytok = 0
+        while popytok < 6:
+            now = time.time()
+            zhdat = {m: svobodna(m, now) for m in MODELI}
+            m = min(MODELI, key=lambda x: (zhdat[x], MODELI.index(x)))
+            sek_ch = len(ch) / 2.0 / rate
+            if now + zhdat[m] + 4 + sek_ch * 0.25 > do:
+                return None                                   # не успеть до срока — кусок дослушают потом
+            if zhdat[m] > 0:
+                time.sleep(zhdat[m])
+            popytok += 1
             try:
-                return kusok_oblako(key, ch, rate)
+                return kusok_oblako(key, ch, rate, m)
+            except Limit as e:
+                otkaz(m, e.sek, e.chto)
             except urllib.error.HTTPError as e:
-                why = {401: 'ключ не принят', 429: 'лимит',
-                       403: 'отказ (страна?)'}.get(e.code, '')
+                why = {401: 'ключ не принят', 403: 'отказ (страна?)'}.get(e.code, '')
                 log('groq HTTP', e.code, why)
                 if e.code in (401, 403):
                     return None
+                time.sleep(0.5)
             except Exception as e:
                 log('groq:', type(e).__name__, e)
-            time.sleep(0.5)
+                time.sleep(0.5)
         return None
+    try:
+        open(ZANYAT_F, 'w').write(str(time.time()))
+    except OSError:
+        pass
     with ThreadPoolExecutor(max_workers=3) as ex:
         res = list(ex.map(odin, chasti))
-    if any(r is None for r in res):
-        return None
-    text = ' '.join(r[0] for r in res if r[0]).strip()
+    propali = [[round(a / rate, 2), round(b / rate, 2)] for (a, b), r_ in zip(gr, res) if r_ is None]
+    text = ' '.join((r_[0] if r_ else '…') for r_ in res).strip()
+    if all(r_ is None for r_ in res):
+        text = ''
     dl = {}
-    for r in res:
-        dl[r[1]] = dl.get(r[1], 0) + len(r[0])
-    return text, (max(dl, key=dl.get) if dl else ''), len(res)
+    for r_ in res:
+        if r_:
+            dl[r_[1]] = dl.get(r_[1], 0) + len(r_[0])
+    return {'text': text, 'lang': (max(dl, key=dl.get) if dl else ''), 'kuski': len(res), 'propali': propali}
 
 
 def hear(path):
@@ -269,26 +357,34 @@ def hear(path):
 
 
 def zapros(line):
-    """Строка stdin → (id или None, путь)."""
+    """Строка stdin → (id или None, путь, срок или None): срок — до когда уши ждут ответ (20.12)."""
     line = line.strip()
     if line.startswith('{'):
         d = json.loads(line)
-        return d.get('id'), d.get('wav', '')
-    return None, line
+        return d.get('id'), d.get('wav', ''), d.get('do')
+    return None, line, None
 
 
-def otvet(path):
+LOCAL_SKOROST = float(os.environ.get('SLUH_LOCAL_SKOROST', 2.5))   # местно: столько секунд работы на секунду речи
+
+
+def otvet(path, do=None):
     raw, rate = pcm(path)
     sek = len(raw) / 2.0 / rate
-    r = oblako(raw, rate)
-    if r:
-        return {'text': r[0], 'lang': r[1], 'via': 'groq', 'kuski': r[2], 'sek': round(sek, 1)}
-    if sek > LOCAL_MAKS and groq_key():   # облако есть, но не ответило: на процессоре шлема — минуты, честно «не успел»
-                                          # (без ключа — всё местно, как раньше)
-        return {'text': '', 'via': 'net', 'sek': round(sek, 1), 'dolgo': True,
-                'error': 'облако не ответило, а местно %.0f с речи распознавать минуты' % sek}
-    text, lang = hear(path)
-    return {'text': text, 'lang': lang, 'via': 'local', 'sek': round(sek, 1)}
+    if do and time.time() > do:                               # уши уже не ждут — не держать очередь (был затор)
+        return {'text': '', 'via': 'net', 'sek': round(sek, 1), 'opozdal': True, 'error': 'ответ уже не ждут'}
+    r = oblako(raw, rate, do)
+    if r and r['text']:
+        out = {'text': r['text'], 'lang': r['lang'], 'via': 'groq', 'kuski': r['kuski'], 'sek': round(sek, 1)}
+        if r['propali']:
+            out['propali'] = r['propali']                     # уши дослушают эти куски отдельно
+        return out
+    ost = (do - time.time()) if do else 1e9
+    if r is None or (sek <= LOCAL_MAKS and ost > sek * LOCAL_SKOROST):
+        text, lang = hear(path)                               # облака нет (или отказ) — местно, если успеваем
+        return {'text': text, 'lang': lang, 'via': 'local', 'sek': round(sek, 1)}
+    return {'text': '', 'via': 'net', 'sek': round(sek, 1), 'dolgo': True, 'propali': [[0.0, round(sek, 2)]],
+            'error': 'облако не ответило (лимит?), а местно %.0f с речи не успеть' % sek}
 
 
 if __name__ == '__main__':
@@ -300,8 +396,8 @@ if __name__ == '__main__':
             continue
         uid, path = None, ''
         try:
-            uid, path = zapros(line)
-            out = otvet(path)
+            uid, path, do = zapros(line)
+            out = otvet(path, do)
         except Exception as e:
             print('sluh: %s: %r' % (path, e),
                   file=sys.stderr, flush=True)

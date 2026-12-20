@@ -167,6 +167,25 @@ def ash():
         return float(os.environ.get('SINHRON_ASH', ASH))
 
 
+SLUH_ZANYAT = os.environ.get('SINHRON_SLUH_ZANYAT', '/tmp/sluh-zanyat')
+GROQ_OTKAZ = os.environ.get('SINHRON_GROQ_OTKAZ', '/tmp/groq-otkaz.json')
+
+
+def slukh_zanyat(now=None):
+    """Слух Плюса распознаёт сообщение (последние 90 с) или полная модель Groq в отказе «лимит» — чистовики ждут:
+    они на той же модели, и Александр важнее субтитров (20.12: длинные сообщения терялись)."""
+    now = now or time.time()
+    try:
+        if now - os.path.getmtime(SLUH_ZANYAT) < 90:
+            return True
+    except OSError:
+        pass
+    try:
+        return float(json.load(open(GROQ_OTKAZ)).get(MODEL_POLNAYA, 0)) > now
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def v_uho(tekst):
     """Голосом только Александру (голос-демон, дорожка .uho: не в эфир, без субтитров)."""
     try:
@@ -510,6 +529,8 @@ class Sinhron:
         if now < self.chist_pauza_do or self.chist_korzina < 1 or self.chist_zvuk < cena:
             return False
         if self.ostalos_polnaya is not None and self.ostalos_polnaya < CHIST_DEN_MIN:
+            return False
+        if slukh_zanyat(now):                      # 20.12: слух Плюса работает или полная модель в отказе — ему важнее
             return False
         self.chist_korzina -= 1
         self.chist_zvuk -= cena

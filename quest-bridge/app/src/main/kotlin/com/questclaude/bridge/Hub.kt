@@ -35,6 +35,16 @@ object Hub {
     @Volatile var micTap: ((ShortArray, Int) -> Unit)? = null
     /** Ещё слушатели микрофона (2.5.0): гости (их смесь), субтитры (Rech «ya»). Кусок — свой, можно хранить. */
     val micTapy = java.util.concurrent.CopyOnWriteArrayList<(ShortArray, Int) -> Unit>()
+    /** 2.8.36: слушатели микрофона как есть, и в «наедине» тоже (напев, запись своего пэда) — не эфир. */
+    val micChisto = java.util.concurrent.CopyOnWriteArrayList<(ShortArray, Int) -> Unit>()
+    /** 2.8.36: режим «наедине» и голос Плюса вкл/выкл (Naedine); запомненное — из папки приложения (naedineIz). */
+    @Volatile var naedine = Naedine()
+    private var naedineF: java.io.File? = null
+    @Synchronized fun naedineIz(dir: java.io.File) {
+        if (naedineF != null) return
+        naedineF = java.io.File(dir, "naedine.json")
+        naedine = Naedine(naedineF)
+    }
     /** Гости эфира (/gosti…): ставит служба глаз, пока жива. */
     @Volatile var gosti: FrameServer.GostiUpr? = null
     /** Смесь гостей — эфир кладёт в неё фон и берёт гостей в свой звук (2.5.0); ставит Gosti, пока комната открыта. */

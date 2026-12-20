@@ -498,13 +498,13 @@ class FrameServerTest {
 
     @Test fun earSettings() {
         val d = ",\"dosluh\":1.0,\"db\":38}"                    // секунда после ответа: по умолчанию 1 с, −38 дБ
-        assertEquals("{\"pause\":10.0,\"max\":180.0$d", String(get("/ear/set").body))   // Александр: 2 с мало, 45 с мало
+        assertEquals("{\"pause\":10.0,\"max\":600.0$d", String(get("/ear/set").body))   // Александр: 2 с мало, 45 с, 3 мин мало
         assertEquals("{\"pause\":2.5,\"max\":20.0$d", String(get("/ear/set?pause=2.5&max=20").body))
         assertEquals("{\"pause\":15.0,\"max\":5.0$d", String(get("/ear/set?pause=99&max=1").body))
-        assertEquals("{\"pause\":15.0,\"max\":300.0$d", String(get("/ear/set?max=600").body))
-        assertEquals("{\"pause\":15.0,\"max\":300.0$d", String(get("/ear/set?pause=abc&max=NaN").body))
-        assertEquals("{\"pause\":15.0,\"max\":300.0,\"dosluh\":0.0,\"db\":30}", String(get("/ear/set?dosluh=0&db=30").body))
-        assertEquals("{\"pause\":15.0,\"max\":300.0,\"dosluh\":3.0,\"db\":60}", String(get("/ear/set?dosluh=9&db=99").body))
+        assertEquals("{\"pause\":15.0,\"max\":600.0$d", String(get("/ear/set?max=900").body))
+        assertEquals("{\"pause\":15.0,\"max\":600.0$d", String(get("/ear/set?pause=abc&max=NaN").body))
+        assertEquals("{\"pause\":15.0,\"max\":600.0,\"dosluh\":0.0,\"db\":30}", String(get("/ear/set?dosluh=0&db=30").body))
+        assertEquals("{\"pause\":15.0,\"max\":600.0,\"dosluh\":3.0,\"db\":60}", String(get("/ear/set?dosluh=9&db=99").body))
         ear.post("text", "посмотри", ByteArray(2), stop = true)
         assertTrue(String(get("/ear?after=0").body, Charsets.UTF_8).contains(",\"stop\":true,"))
         assertEquals(2.5f, Ear().apply { set(2.5f, null) }.pauseSec)
@@ -544,8 +544,8 @@ class FrameServerTest {
     }
 
     @Test fun sayPlaysAndStops() {
-        assertEquals("{\"playing\":false,\"govorit\":false,\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\"]}",
-            String(get("/say/status").body))
+        assertEquals("{\"playing\":false,\"govorit\":false,\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\"]," +
+            "\"naedine\":false,\"golos_plusa\":true}", String(get("/say/status").body))
         val mp3 = ByteArray(70_000) { (it % 251).toByte() }
         val c = URI("http://127.0.0.1:$port/say?mode=uho").toURL().openConnection() as HttpURLConnection
         c.requestMethod = "POST"
@@ -568,6 +568,39 @@ class FrameServerTest {
         assertEquals("{\"end\":\"stopped\"}", f.get(2, TimeUnit.SECONDS))
         assertEquals("vsluh", voice.got.last().second)
         pool.shutdown()
+    }
+
+    private fun skazat(q: String): String {
+        val c = URI("http://127.0.0.1:$port/say$q").toURL().openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.readTimeout = 3000
+        c.outputStream.use { it.write(ByteArray(10)) }
+        return String(c.inputStream.readBytes())
+    }
+
+    /** 2.8.36: «наедине» — ответ Плюса только в ухо (соведущая — как просили); голос Плюса выкл — мост не играет. */
+    @Test fun naedineIGolosPlusa() {
+        val bylo = Hub.naedine
+        Hub.naedine = Naedine()
+        try {
+            assertEquals("{\"naedine\":true,\"golos_plusa\":true,\"mikrofon_v_efire\":true}", String(get("/ear/naedine?v=1").body))
+            assertTrue(String(get("/say/status").body).contains("\"naedine\":true,\"golos_plusa\":true"))
+            skazat("?mode=oba")
+            assertEquals("uho", voice.got.last().second)
+            skazat("?mode=oba&kto=ved")
+            assertEquals("oba", voice.got.last().second)
+            val n = voice.got.size
+            assertTrue(String(get("/say/golos?v=0").body).contains("\"golos_plusa\":false"))
+            assertEquals("{\"end\":\"done\"}", skazat("?mode=uho"))      // «done» — голос не ищет обхода
+            assertEquals(n, voice.got.size)                                    // и не играл
+            skazat("?kto=ved")
+            assertEquals(n + 1, voice.got.size)                                // соведущая — своя
+            get("/ear/naedine?v=pereklyuchit")
+            get("/say/golos?v=1")
+            assertTrue(String(get("/say/status").body).contains("\"naedine\":false,\"golos_plusa\":true"))
+            assertTrue(String(get("/ear/set?max=1000").body).contains("\"max\":600.0"))
+        } finally { Hub.naedine = bylo }
     }
 
     /** Голос только в эфир (ответ донатеру): режим доходит до голоса как "efir". */
