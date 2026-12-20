@@ -10,6 +10,8 @@
                                    бочки/малого/хэтов по 16-м, перекаты, ритм и глайды 808, длина петли, смены
                                    гармонии, место голосу; стемы и звук сразу удаляются
   obrazec uroki                  — общее у образцов против твоего последнего трека: чему учиться
+  obrazec popravit WAV [ОТ]      — баланс в диапазон образцов: полосы вне их диапазона — к краю (внутри — его вкус,
+                                   не трогаем), громче всех — тише; рядом файл …-popravleno.wav — сравнить вслепую
   obrazec sravnit WAV [ОТ]       — твой трек (30 с с секунды ОТ, по умолчанию — самые громкие 30 с) против образцов:
                                    что вне их диапазона и что с этим делать
 
@@ -421,6 +423,83 @@ def odin(zapros):
     return 0
 
 
+POLOSY = (('sub_20_60', 20, 60), ('bas_60_250', 60, 250), ('sered_250_2k', 250, 2000), ('verh_2_6k', 2000, 6000),
+          ('vozduh_6_11k', 6000, 11000))
+
+
+def doli_polos(x, sr):
+    """Доли полос в энергии (дБ) — так же, как razobrat (моно, n_fft 4096)."""
+    m = x.mean(0) if x.ndim > 1 else x
+    S = np.abs(librosa.stft(m, n_fft=4096)) ** 2
+    fr = librosa.fft_frequencies(sr=sr, n_fft=4096)
+    tot = S.sum()
+    return {k: float(10 * np.log10(S[(fr >= a) & (fr < b)].sum() / tot + 1e-12)) for k, a, b in POLOSY}
+
+
+def popravit(put, vyhod=None, ot=None):
+    """20.12: баланс трека — в диапазон образцов. Полоса вне диапазона образцов — к его краю (на 1 дБ внутрь); в
+    диапазоне — не трогаем: это его вкус. Плавный эквалайзер с линейной фазой, 3 прохода; громче всех образцов — тише
+    до их верхнего края. Ответ — (куда записан, что поменял)."""
+    import soundfile as sf
+    import scipy.signal as ss
+    x, sr = sf.read(put, dtype='float32', always_2d=True)
+    x = x.T
+    P = list(pasporta().values())
+    gran = {k: (min(p[k] for p in P if k in p), max(p[k] for p in P if k in p)) for k, _, _ in POLOSY}
+    if ot is None:                                     # как sravnit: самые громкие 30 с
+        m = x.mean(0)
+        e = np.convolve(m[::4] ** 2, np.ones(sr // 4), 'valid')[::sr // 4]
+        ot = float(np.argmax(np.convolve(e, np.ones(30), 'valid'))) if len(e) > 30 else 0.0
+    analiz = x[:, int(ot * sr):int((ot + 30) * sr)]
+    sdelano = []
+    gain = {k: 0.0 for k, _, _ in POLOSY}
+    for _ in range(3):
+        d = doli_polos(analiz if not sdelano else y_an, sr)
+        izm = False
+        for k, _, _ in POLOSY:
+            lo, hi = gran[k]
+            if d[k] > hi:
+                gain[k] += (hi - 1.0) - d[k]; izm = True
+            elif d[k] < lo:
+                gain[k] += (lo + 1.0) - d[k]; izm = True
+        if not izm:
+            break
+        # кривая: точки в центрах полос (лог-частота), края — 0 дБ
+        tochki = [(0.0, gain['sub_20_60'])]
+        for k, a, b in POLOSY:                             # полоса — ровно своим усилением, переходы между полосами
+            tochki += [(a * 1.12, gain[k]), (b / 1.12, gain[k])]
+        tochki += [(sr / 2, gain['vozduh_6_11k'])]
+        f = np.array([t[0] for t in tochki]) / (sr / 2)
+        g = 10 ** (np.array([t[1] for t in tochki]) / 20)
+        fir = ss.firwin2(4097, np.clip(f, 0, 1), g)
+        y = np.stack([ss.fftconvolve(c, fir, mode='same') for c in x]).astype(np.float32)
+        y_an = y[:, int(ot * sr):int((ot + 30) * sr)]
+        sdelano = [k for k in gain if abs(gain[k]) > 0.05]
+    if not sdelano:
+        y = x
+    # громкость: громче всех образцов — до их верхнего края
+    lufs_max = max(p['lufs'] for p in P if 'lufs' in p)
+    with tempfile.NamedTemporaryFile(suffix='.wav') as t:
+        sf.write(t.name, y.T, sr)
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', t.name, '-af', 'ebur128', '-f', 'null', '-'],
+                           capture_output=True, text=True).stderr
+    li = re.findall(r'I:\s+(-?[\d.]+) LUFS', r)
+    tishe = 0.0
+    if li and float(li[-1]) > lufs_max:
+        tishe = lufs_max - float(li[-1])
+        y = y * 10 ** (tishe / 20)
+    pik = float(np.abs(y).max())
+    if pik > 0.989:                                    # не выше −0,1 дБ
+        y = y * (0.989 / pik)
+    vyhod = vyhod or re.sub(r'(\.\w+)$', r'-popravleno\1', put)
+    sf.write(vyhod, y.T, sr, subtype='PCM_24')
+    chto = ['%s %+.1f дБ' % ({'sub_20_60': 'саб', 'bas_60_250': 'бас', 'sered_250_2k': 'середина',
+                               'verh_2_6k': 'верх 2–6к', 'vozduh_6_11k': 'воздух'}[k], gain[k]) for k in sdelano]
+    if tishe:
+        chto.append('громкость %+.1f дБ' % tishe)
+    return vyhod, chto
+
+
 def sravnit(put, ot=None):
     if ot is None:                                   # самые громкие 30 с
         y, sr = librosa.load(put, sr=11025)
@@ -462,6 +541,10 @@ if __name__ == '__main__':
             print(e); sys.exit(1)
     elif a[0] == 'uroki':
         uroki()
+    elif a[0] == 'popravit' and len(a) > 1:
+        v, chto = popravit(a[1], ot=float(a[2]) if len(a) > 2 else None)
+        print('Записал: %s — %s. Сравни ухом с исходным (вслепую), решает ухо Александра.' % (
+            v, ', '.join(chto) if chto else 'всё уже в диапазоне образцов, не трогал'))
     elif a[0] == 'sravnit' and len(a) > 1:
         sravnit(a[1], float(a[2]) if len(a) > 2 else None)
     else:

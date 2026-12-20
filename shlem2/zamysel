@@ -78,6 +78,20 @@ TEMY = ['3 часа ночи, эфир, тысяча незнакомцев см
         'утро после эфира: тишина громче музыки', 'путь: откуда ты и куда тянешь']
 
 
+# 20.12 (Александр: «чтобы он не был зациклен: звуки, которых раньше не брал, библиотеки, которых не использовал,
+# построить трек так, как раньше не строил»): в каждом замысле — одно НОВОЕ, которого не было в прошлых треках
+NOVOE = ['звук: полевая запись (улица, дождь, шаги, механика) с Freesound — как ритм или фон',
+         'звук: его голос — чопы, напев, шёпот (не синтез речи)', 'звук: гитара или бас-гитара (сэмплы, CC0)',
+         'звук: калимба / маримба / вибрафон — петля', 'звук: перегруженный орган или Rhodes',
+         'звук: сэмпл-пак продюсера (royalty-free) — то, чего нет в твоих инструментах',
+         'библиотека: Faust/DawDreamer — свой синт или эффект (колесо для шлема есть)',
+         'библиотека: pedalboard / свои эффекты — тейп, бит-краш, гранулярный ревер',
+         'приём: гранулярная нарезка одного звука в петлю', 'приём: реверс + тейп-стоп как переход',
+         'приём: модуляция тональности в бридже', 'приём: полиритм 3 против 4 в хэтах',
+         'форма: без классического припева — хук-фраза повторяется в куплете', 'форма: трек 90 с, без интро',
+         'форма: бит-свитч — вторая половина в другом темпе', 'форма: начать с голоса без бита (а капелла 4 такта)']
+
+
 def istoriya():
     try:
         return [json.loads(l) for l in open(ISTORIYA, encoding='utf-8') if l.strip()]
@@ -102,7 +116,9 @@ def zamysel(stil=None, rng=random, bylo=None):
         dal = max(min(abs(t - x) for x in tempy) for t in vse_t)
         var_t = [t for t in vse_t if min(abs(t - x) for x in tempy) == dal]
     petli = [p for p in PETLI if p not in [b.get('petlya') for b in nedavno]] or PETLI
-    return dict(stil=stil, imya=k['imya'], temp=rng.choice(var_t), ton=ton.split()[0], lad=' '.join(ton.split()[1:]),
+    bylo_novoe = [b.get('novoe') for b in bylo]
+    novoe = rng.choice([n for n in NOVOE if n not in bylo_novoe] or NOVOE)
+    return dict(stil=stil, imya=k['imya'], temp=rng.choice(var_t), ton=ton.split()[0], lad=' '.join(ton.split()[1:]), novoe=novoe,
                 petlya=rng.choice(petli), forma=rng.choice(FORMY), povorot=rng.choice(POVOROTY), tema=rng.choice(TEMY),
                 obrazcy=k['obrazcy'], glavnoe=k['glavnoe'], golos=k['golos'], lovushka=k['lovushka'])
 
@@ -112,6 +128,7 @@ def pechat(z, n=None):
     print('   петля: %s' % z['petlya'])
     print('   форма: %s · поворот: %s' % (z['forma'], z['povorot']))
     print('   тема хука: %s' % z['tema'])
+    print('   НОВОЕ (чего ещё не было): %s' % z['novoe'])
     print('   главное в стиле: %s' % z['glavnoe'])
     print('   голос Александра: %s · ловушка: %s' % (z['golos'], z['lovushka']))
 
@@ -126,9 +143,10 @@ if __name__ == '__main__':
         for b in istoriya()[-10:]:
             print(time.strftime('%d.%m', time.localtime(b.get('t', 0))), b.get('stil'), b.get('temp'), b.get('ton'), b.get('petlya'))
     elif a[:1] == ['vzyal'] and len(a) > 1:
-        sl = ' '.join(a[1:]).split(None, 3)
+        tekst, _, nov = ' '.join(a[1:]).partition(' novoe ')   # zamysel vzyal "СТИЛЬ ТЕМП ТОН ПЕТЛЯ" novoe "что нового"
+        sl = tekst.split(None, 3)
         z = {'t': time.time(), 'stil': sl[0] if sl else '', 'temp': int(sl[1]) if len(sl) > 1 and sl[1].isdigit() else None,
-             'ton': sl[2] if len(sl) > 2 else '', 'petlya': sl[3] if len(sl) > 3 else ''}
+             'ton': sl[2] if len(sl) > 2 else '', 'petlya': sl[3] if len(sl) > 3 else '', 'novoe': nov}
         os.makedirs(os.path.dirname(ISTORIYA), exist_ok=True)
         with open(ISTORIYA, 'a', encoding='utf-8') as f:
             f.write(json.dumps(z, ensure_ascii=False) + '\n')
