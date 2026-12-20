@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""zamysel — замыслы трека по образцам Александра, чтобы каждый трек был не похож на прошлые (20.12).
+
+  zamysel                 — 3 разных замысла (стиль, темп, тональность, петля, звук, форма, поворот, тема хука)
+  zamysel STIL [N]        — N замыслов одного стиля (стили: zamysel stili)
+  zamysel stili           — карточки стилей: образцы, что в них главное, ловушки
+  zamysel vzyal "СТИЛЬ ТЕМП ТОНАЛЬНОСТЬ ПЕТЛЯ"   — записать, что начал трек (следующие замыслы уйдут от этого)
+  zamysel istoriya        — что уже было
+
+Карточки — по общему знанию жанров, не по замеру: цифры образца (темп, тональность, громкость) снимай `razbor` с
+файла, если Александр его даст. Образец — планка звука и ремесла, не шаблон: мелодии и строки образцов не повторяй."""
+import json
+import os
+import random
+import sys
+import time
+
+ISTORIYA = os.environ.get('ZAMYSEL_ISTORIYA', '/root/plus-svoe/zamysly.jsonl')
+
+STILI = {
+    'memphis': dict(
+        imya='Мемфис / фонк', obrazcy='Green Piccolo, Ryan Celsius Sounds — «Weirdos»', temp=(128, 150),
+        glavnoe='кассетный звук: шипение, насыщение, узкая стерео-картина; ковбелл, хлопки, тёмная петля рояля или колокола, '
+                'выкрики-чопы; бочка и 808 с перегрузом',
+        golos='речитатив плотно в долю, триоли, повторы-кричалки; ад-либы эхом',
+        lovushka='слишком чистый и широкий звук убивает жанр — грязь и плёнка обязательны',
+        lady=['minor', 'phrygian']),
+    'florida': dict(
+        imya='Мелодичный южный стрит-рэп', obrazcy="Kodak Black — «No Flockin'», «Roll in Peace»; Kevin Gates — «2 Phones»",
+        temp=(130, 160),
+        glavnoe='одна тёплая грустная петля (рояль, гитара или струнные) держит весь трек; 808 длинный и поёт по корням '
+                'аккордов; барабаны простые; голос в центре, много места',
+        golos='напевный речитатив, мелодия в голосе, история от первого лица; ад-либы короткие',
+        lovushka='много слоёв — петля теряет душу; петля должна звучать как запись, не как синтезатор',
+        lady=['minor', 'dorian']),
+    'atlanta': dict(
+        imya='Атланта 2016–17', obrazcy='Migos, Lil Uzi Vert — «Bad and Boujee»; Young Thug — «Digits»', temp=(126, 160),
+        glavnoe='минимальная жутковатая петля (колокола, хор, орган или синт) и пустота; хэты с триольными перекатами; '
+                'малый в половинном счёте; 808 с глайдами',
+        golos='триольный поток (тройками), ад-либы как инструмент — между строк',
+        lovushka='заполнить пустоту — главная ошибка: пустота и есть стиль',
+        lady=['minor', 'harmonic minor']),
+    'latino': dict(
+        imya='Латино-трэп', obrazcy='Anuel AA, Haze — «Amanece»', temp=(130, 150),
+        glavnoe='тёмная мелодичная петля (гитара или рояль) с латинским цветом гармонии; трэп-барабаны, иногда '
+                'намёк на регетон-рисунок; густой 808',
+        golos='поющиеся мелодичные строки, протяжные гласные; хук — напевный',
+        lovushka='испанский колорит открыткой (кастаньеты) — дёшево; цвет — в гармонии и мелодии',
+        lady=['harmonic minor', 'phrygian']),
+    'tma': dict(
+        imya='Тёмная атмосфера', obrazcy='Nemzzz, Travis Scott (название на скрине обрезано)', temp=(130, 160),
+        glavnoe='пэды в длинном ревербе, перегруженный 808, эффекты на голосе; смена бита посреди трека',
+        golos='голос как часть атмосферы: дабл, эхо, автотюн как краска; хук — мантра',
+        lovushka='ревербом залить всё — каша; сухие барабаны и 808 против мокрого фона',
+        lady=['minor', 'phrygian']),
+}
+
+TONIKI = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+PETLI = ['записанный рояль: 2–4 ноты, ответ в конце такта', 'струнные: длинные ноты, медленный подъём',
+         'колокол / музыкальная шкатулка: высокая короткая фраза', 'хор: одна гласная, аккорд держится',
+         'орган: два аккорда, тремоло', 'рояль + струнные в унисон, октавой выше',
+         'пицикато струнных: короткие ноты в синкопу', 'перевёрнутый (реверс) аккорд перед долей',
+         'голос Александра: одна напетая фраза, нарезанная чопами', 'свист / флейта синтом: простая мелодия']
+FORMY = ['интро 4 · хук 8 · куплет 16 · хук 8 · куплет 16 · хук 8 · аутро 4',
+         'хук сразу · куплет 16 · хук · бридж 8 · хук ×2',
+         'интро-тизер хука · куплет 12 · хук · смена бита · куплет 12 · хук',
+         'куплет 8 · хук · куплет 8 · хук · куплет 8 · хук (короткий, под клип)',
+         'интро 8 с фильтром · хук · куплет 16 · половинный темп-бридж · хук']
+POVOROTY = ['смена бита на второй трети', 'хук в половинном темпе', 'последний хук на полтона выше',
+            'перед хуком — пустота на полтакта (вдох)', 'второй куплет без барабанов первые 4 такта',
+            'контрмелодия появляется только во втором куплете', 'остановка плёнки перед дропом',
+            'аутро: петля одна, без барабанов, с шумом плёнки', 'хук отвечает сам себе: зов → ответ банды',
+            'ключевое слово хука звучит в петле как чоп']
+TEMY = ['3 часа ночи, эфир, тысяча незнакомцев смотрят в одно окно', 'шлем как маска: снаружи — игрок, внутри — ты',
+        'чат как толпа на улице: свои, чужие, тролли', 'голос в ухе, который знает тебя лучше тебя',
+        'победа в игре, которую никто не видел', 'город за окном живёт, пока ты в виртуальном',
+        'деньги, донаты и цена внимания', 'дружба с тем, кто не человек',
+        'утро после эфира: тишина громче музыки', 'путь: откуда ты и куда тянешь']
+
+
+def istoriya():
+    try:
+        return [json.loads(l) for l in open(ISTORIYA, encoding='utf-8') if l.strip()]
+    except OSError:
+        return []
+
+
+def zamysel(stil=None, rng=random, bylo=None):
+    bylo = bylo if bylo is not None else istoriya()
+    nedavno = bylo[-3:]
+    st_nedavno = [b.get('stil') for b in bylo[-2:]]
+    if stil is None:
+        vybor = [s for s in STILI if s not in st_nedavno] or list(STILI)
+        stil = rng.choice(vybor)
+    k = STILI[stil]
+    tony = [b.get('ton') for b in nedavno]
+    ton = rng.choice([t for t in TONIKI if t not in tony] or TONIKI) + ' ' + rng.choice(k['lady'])
+    tempy = [b.get('temp') for b in bylo[-2:] if b.get('temp')]
+    vse_t = list(range(k['temp'][0], k['temp'][1] + 1))
+    var_t = [t for t in vse_t if all(abs(t - x) > 6 for x in tempy)]
+    if not var_t:                                   # узкий стиль: тогда самый далёкий от прошлых темп
+        dal = max(min(abs(t - x) for x in tempy) for t in vse_t)
+        var_t = [t for t in vse_t if min(abs(t - x) for x in tempy) == dal]
+    petli = [p for p in PETLI if p not in [b.get('petlya') for b in nedavno]] or PETLI
+    return dict(stil=stil, imya=k['imya'], temp=rng.choice(var_t), ton=ton.split()[0], lad=' '.join(ton.split()[1:]),
+                petlya=rng.choice(petli), forma=rng.choice(FORMY), povorot=rng.choice(POVOROTY), tema=rng.choice(TEMY),
+                obrazcy=k['obrazcy'], glavnoe=k['glavnoe'], golos=k['golos'], lovushka=k['lovushka'])
+
+
+def pechat(z, n=None):
+    print(('%d. ' % n if n else '') + '%s — %d BPM, %s %s' % (z['imya'], z['temp'], z['ton'], z['lad']))
+    print('   петля: %s' % z['petlya'])
+    print('   форма: %s · поворот: %s' % (z['forma'], z['povorot']))
+    print('   тема хука: %s' % z['tema'])
+    print('   главное в стиле: %s' % z['glavnoe'])
+    print('   голос Александра: %s · ловушка: %s' % (z['golos'], z['lovushka']))
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if a[:1] == ['stili']:
+        for s, k in STILI.items():
+            print('%s — %s (%d–%d BPM): %s\n   образцы: %s\n   ловушка: %s' % (s, k['imya'], k['temp'][0], k['temp'][1],
+                                                                       k['glavnoe'], k['obrazcy'], k['lovushka']))
+    elif a[:1] == ['istoriya']:
+        for b in istoriya()[-10:]:
+            print(time.strftime('%d.%m', time.localtime(b.get('t', 0))), b.get('stil'), b.get('temp'), b.get('ton'), b.get('petlya'))
+    elif a[:1] == ['vzyal'] and len(a) > 1:
+        sl = ' '.join(a[1:]).split(None, 3)
+        z = {'t': time.time(), 'stil': sl[0] if sl else '', 'temp': int(sl[1]) if len(sl) > 1 and sl[1].isdigit() else None,
+             'ton': sl[2] if len(sl) > 2 else '', 'petlya': sl[3] if len(sl) > 3 else ''}
+        os.makedirs(os.path.dirname(ISTORIYA), exist_ok=True)
+        with open(ISTORIYA, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(z, ensure_ascii=False) + '\n')
+        print('Записал: %s' % ' '.join(str(z[k]) for k in ('stil', 'temp', 'ton', 'petlya') if z[k]))
+    elif a[:1] and a[0] in STILI:
+        n = int(a[1]) if len(a) > 1 and a[1].isdigit() else 3
+        bylo = istoriya()
+        for i in range(n):
+            z = zamysel(a[0], bylo=bylo)
+            pechat(z, i + 1)
+            bylo = bylo + [z]
+    elif not a:
+        bylo = istoriya()
+        for i in range(3):
+            z = zamysel(bylo=bylo)
+            pechat(z, i + 1)
+            bylo = bylo + [z]
+    else:
+        print(__doc__)

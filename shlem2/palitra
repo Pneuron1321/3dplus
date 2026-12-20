@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""palitra — ПАЛИТРА ИНСТРУМЕНТОВ (16.12, Александр: «палитра — это надо нам, это всегда круто»): 128 инструментов General
+MIDI и ударные — банк MuseScore General (MIT; рояль, струнные, медь, деревянные, хоры, гитары, синты, этника, эффекты),
+звук считает fluidsynth в шлеме, без сети. Для своих треков: партия нотами → WAV 48 кГц, 24 бит → в дирижёр, деки,
+пэд, на полку. Лицензия звука — MIT (паспорт пишет «MuseScore General»).
+
+  palitra [spisok] [СЛОВО]    — инструменты: номер, имя, группа (СЛОВО — по-русски или по-английски: струнные, choir, 808…)
+  palitra igraj ИНСТР НОТЫ [bpm 120] [sila 100] [imya ИМЯ] [pad N] [uho] [polka] — сыграть: ИНСТР — номер 1–128, имя или
+                              «udarnye»; НОТЫ — через пробел, нота:доли (A3:1 C4:0.5 E4:2), аккорд — через «+» (A3+C4+E4:4),
+                              пауза — «r:1». Готово — /root/plus-svoe/zvuki/palitra/…wav; uho — ему в ухо, pad N — в пэд,
+                              polka — на полку звукотеки
+  palitra midi ФАЙЛ.mid [ВЫХОД.wav] — любой MIDI (твой рендер пишет партии MIDI) → WAV этим банком
+  palitra ustanovka           — что стоит; строка установки (Александр, «!»)
+Ударные (udarnye): ноты — номера GM (36 бочка, 38 малый, 42 закр. хэт, 46 откр., 49 тарелка) или имена: bochka malyj het otkr
+tarelka hlopok tom.
+"""
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+BANK = os.environ.get('PALITRA_BANK', '')
+BANKI = ['/usr/share/sounds/sf3/MuseScore_General_Full.sf3', '/usr/share/sounds/sf3/MuseScore_General_HQ.sf3',
+         '/usr/share/sounds/sf3/MuseScore_General.sf3', '/usr/share/sounds/sf3/MuseScore_General_Lite.sf3',
+         '/usr/share/sounds/sf2/FluidR3_GM.sf2']
+KUDA = os.environ.get('PALITRA_KUDA', '/root/plus-svoe/zvuki/palitra')
+TUT = os.path.dirname(os.path.abspath(__file__))
+ZVUKOTEKA = os.environ.get('PALITRA_ZVUKOTEKA', os.path.join(TUT, 'zvukoteka'))
+DJ = os.environ.get('PALITRA_DJ', os.path.join(TUT, 'dj'))
+MOST = os.environ.get('PALITRA_MOST', 'http://127.0.0.1:8766')
+USTANOVKA = '! apt install -y fluidsynth musescore-general-soundfont'
+TPQ = 480
+
+GM = ['Acoustic Grand Piano', 'Bright Acoustic Piano', 'Electric Grand Piano', 'Honky-tonk Piano', 'Electric Piano 1',
+      'Electric Piano 2', 'Harpsichord', 'Clavinet', 'Celesta', 'Glockenspiel', 'Music Box', 'Vibraphone', 'Marimba',
+      'Xylophone', 'Tubular Bells', 'Dulcimer', 'Drawbar Organ', 'Percussive Organ', 'Rock Organ', 'Church Organ',
+      'Reed Organ', 'Accordion', 'Harmonica', 'Tango Accordion', 'Acoustic Guitar (nylon)', 'Acoustic Guitar (steel)',
+      'Electric Guitar (jazz)', 'Electric Guitar (clean)', 'Electric Guitar (muted)', 'Overdriven Guitar',
+      'Distortion Guitar', 'Guitar Harmonics', 'Acoustic Bass', 'Electric Bass (finger)', 'Electric Bass (pick)',
+      'Fretless Bass', 'Slap Bass 1', 'Slap Bass 2', 'Synth Bass 1', 'Synth Bass 2', 'Violin', 'Viola', 'Cello',
+      'Contrabass', 'Tremolo Strings', 'Pizzicato Strings', 'Orchestral Harp', 'Timpani', 'String Ensemble 1',
+      'String Ensemble 2', 'Synth Strings 1', 'Synth Strings 2', 'Choir Aahs', 'Voice Oohs', 'Synth Choir',
+      'Orchestra Hit', 'Trumpet', 'Trombone', 'Tuba', 'Muted Trumpet', 'French Horn', 'Brass Section', 'Synth Brass 1',
+      'Synth Brass 2', 'Soprano Sax', 'Alto Sax', 'Tenor Sax', 'Baritone Sax', 'Oboe', 'English Horn', 'Bassoon',
+      'Clarinet', 'Piccolo', 'Flute', 'Recorder', 'Pan Flute', 'Blown Bottle', 'Shakuhachi', 'Whistle', 'Ocarina',
+      'Lead 1 (square)', 'Lead 2 (sawtooth)', 'Lead 3 (calliope)', 'Lead 4 (chiff)', 'Lead 5 (charang)',
+      'Lead 6 (voice)', 'Lead 7 (fifths)', 'Lead 8 (bass + lead)', 'Pad 1 (new age)', 'Pad 2 (warm)',
+      'Pad 3 (polysynth)', 'Pad 4 (choir)', 'Pad 5 (bowed)', 'Pad 6 (metallic)', 'Pad 7 (halo)', 'Pad 8 (sweep)',
+      'FX 1 (rain)', 'FX 2 (soundtrack)', 'FX 3 (crystal)', 'FX 4 (atmosphere)', 'FX 5 (brightness)', 'FX 6 (goblins)',
+      'FX 7 (echoes)', 'FX 8 (sci-fi)', 'Sitar', 'Banjo', 'Shamisen', 'Koto', 'Kalimba', 'Bagpipe', 'Fiddle', 'Shanai',
+      'Tinkle Bell', 'Agogo', 'Steel Drums', 'Woodblock', 'Taiko Drum', 'Melodic Tom', 'Synth Drum', 'Reverse Cymbal',
+      'Guitar Fret Noise', 'Breath Noise', 'Seashore', 'Bird Tweet', 'Telephone Ring', 'Helicopter', 'Applause', 'Gunshot']
+GRUPPY = ['клавишные (рояль, пиано)', 'хроматические перкуссии (колокольчики, маримба)', 'органы и гармони', 'гитары',
+          'басы', 'струнные (скрипка, виолончель)', 'ансамбли (струнные, хоры)', 'медь (труба, валторна)',
+          'тростевые (саксофон, гобой, кларнет)', 'флейты', 'синт-лиды', 'синт-пэды', 'синт-эффекты', 'этника',
+          'перкуссия', 'звуковые эффекты']
+SLOVA = {'рояль': 'piano', 'пиано': 'piano', 'пианино': 'piano', 'скрипка': 'violin', 'альт': 'viola', 'виолончель': 'cello',
+         'контрабас': 'contrabass', 'струнные': 'string', 'хор': 'choir', 'голос': 'voice', 'труба': 'trumpet',
+         'тромбон': 'trombone', 'туба': 'tuba', 'валторна': 'horn', 'медь': 'brass', 'саксофон': 'sax', 'гобой': 'oboe',
+         'фагот': 'bassoon', 'кларнет': 'clarinet', 'флейта': 'flute', 'гитара': 'guitar', 'бас': 'bass', 'орган': 'organ',
+         'аккордеон': 'accordion', 'арфа': 'harp', 'литавры': 'timpani', 'колокола': 'bells', 'колокольчики': 'glockenspiel',
+         'маримба': 'marimba', 'ксилофон': 'xylophone', 'синт': 'synth', 'пэд': 'pad', 'лид': 'lead', 'ситар': 'sitar',
+         'банджо': 'banjo', 'кото': 'koto', 'калимба': 'kalimba', 'волынка': 'bagpipe', 'свисток': 'whistle',
+         'дождь': 'rain', 'море': 'seashore', 'птица': 'bird', 'аплодисменты': 'applause', 'вертолёт': 'helicopter'}
+UDARNYE = {'bochka': 36, 'malyj': 38, 'hlopok': 39, 'het': 42, 'otkr': 46, 'tom': 45, 'tarelka': 49, 'rajd': 51}
+NOTY = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11, 'H': 11}
+
+
+def bank():
+    for b in ([BANK] if BANK else []) + BANKI:
+        if b and os.path.exists(b):
+            return b
+    return ''
+
+
+def nota(t):
+    """«A3», «C#4», «Eb2», «60» → номер MIDI."""
+    if re.fullmatch(r'\d{1,3}', t):
+        return max(0, min(127, int(t)))
+    if t.lower() in UDARNYE:
+        return UDARNYE[t.lower()]
+    m = re.fullmatch(r'([A-Ha-h])([#b]?)(-?\d)', t)
+    if not m:
+        raise ValueError('нота «%s» — как A3, C#4, Eb2 или номер' % t)
+    n = NOTY[m.group(1).upper()] + (1 if m.group(2) == '#' else -1 if m.group(2) == 'b' else 0)
+    return max(0, min(127, (int(m.group(3)) + 1) * 12 + n))
+
+
+def instrument(t):
+    """Номер (0–127) или None для ударных; t — номер 1–128, «udarnye» или слово из имени."""
+    t = t.strip().lower()
+    if t in ('udarnye', 'ударные', 'drums', 'baraban', 'барабаны'):
+        return None
+    if t.isdigit() and 1 <= int(t) <= 128:
+        return int(t) - 1
+    t = SLOVA.get(t, t)
+    for i, n in enumerate(GM):
+        if t in n.lower():
+            return i
+    raise ValueError('инструмент «%s» не знаю — palitra spisok' % t)
+
+
+def razobrat_noty(slova):
+    """«A3:1 C4+E4:2 r:1» → [(ноты, доли)]."""
+    out = []
+    for w in slova:
+        nt, _, dl = w.partition(':')
+        d = float(dl.replace(',', '.')) if dl else 1.0
+        out.append(([] if nt.lower() in ('r', 'p', 'пауза') else [nota(x) for x in nt.split('+')], d))
+    return out
+
+
+def midi_bajty(partiya, prog, bpm, sila):
+    """Формат 0: темп, программа, ноты (ударные — канал 10)."""
+    kan = 9 if prog is None else 0
+    ev = [(0, bytes([0xFF, 0x51, 3]) + int(60_000_000 / bpm).to_bytes(3, 'big'))]
+    if prog is not None:
+        ev.append((0, bytes([0xC0 | kan, prog])))
+    t = 0
+    for noty, d in partiya:
+        dl = int(d * TPQ)
+        for n in noty:
+            ev.append((t, bytes([0x90 | kan, n, sila])))
+            ev.append((t + max(1, dl - 10), bytes([0x80 | kan, n, 0])))
+        t += dl
+    ev.append((t + TPQ, bytes([0xFF, 0x2F, 0])))
+    ev.sort(key=lambda e: (e[0], e[1][0] & 0xF0 != 0x80))          # в один момент — сначала «выкл»
+    trek, bylo = b'', 0
+    for at, b in ev:
+        d, v = at - bylo, []
+        v.append(d & 0x7F)
+        d >>= 7
+        while d:
+            v.append(0x80 | (d & 0x7F)); d >>= 7
+        trek += bytes(reversed(v)) + b
+        bylo = at
+    return b'MThd' + struct.pack('>IHHH', 6, 0, 1, TPQ) + b'MTrk' + struct.pack('>I', len(trek)) + trek
+
+
+def otrendrit(mid, wav):
+    """MIDI → WAV 48 кГц 24 бит: fluidsynth этим банком, потом тишина прочь, пик −1 dBFS."""
+    b = bank()
+    if not b:
+        raise OSError('нет банка звуков: %s' % USTANOVKA)
+    with tempfile.TemporaryDirectory() as d:
+        syroj = os.path.join(d, 'syroj.wav')
+        r = subprocess.run(['fluidsynth', '-ni', '-g', '0.7', '-r', '48000', '-F', syroj, b, mid], capture_output=True,
+                           text=True, timeout=600)
+        if r.returncode or not os.path.exists(syroj):
+            raise OSError('fluidsynth: %s' % (r.stderr or r.stdout).strip()[-200:])
+        pik = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', syroj, '-af', 'astats=measure_perchannel=none',
+                              '-f', 'null', '-'], capture_output=True, text=True).stderr
+        m = re.search(r'Peak level dB: (-?[\d.]+|-inf)', pik)
+        if not m or m.group(1) == '-inf':
+            raise OSError('тишина — нот не слышно (инструмент, ноты?)')
+        r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-i', syroj, '-af',
+                            'silenceremove=start_periods=1:start_threshold=-70dB,areverse,silenceremove=start_periods=1:'
+                            'start_threshold=-70dB,areverse,volume=%.2fdB' % (-1.0 - float(m.group(1))),
+                            '-ar', '48000', '-c:a', 'pcm_s24le', wav], capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            raise OSError('ffmpeg: %s' % r.stderr.strip()[-200:])
+
+
+def v_uho(wav):
+    mp3 = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', wav, '-f', 'mp3', '-b:a', '160k', 'pipe:1'],
+                         capture_output=True, timeout=120).stdout
+    urllib.request.urlopen(urllib.request.Request(MOST + '/say?mode=uho', data=mp3, headers={'Content-Type': 'audio/mpeg'}),
+                           timeout=60).read()
+
+
+def spisok(a):
+    iskh = ' '.join(a).strip().lower()
+    slovo = SLOVA.get(iskh, iskh)
+    stroki = []
+    for i, n in enumerate(GM):
+        if not slovo or slovo in n.lower() or iskh in GRUPPY[i // 8] or slovo in GRUPPY[i // 8]:
+            stroki.append('%d %s (%s)' % (i + 1, n, GRUPPY[i // 8].split(' (')[0]))
+    if not slovo or slovo in 'udarnye ударные drums':
+        stroki.append('udarnye — ударные GM: ' + ', '.join('%s %d' % kv for kv in UDARNYE.items()))
+    return (0, '\n'.join(stroki)) if stroki else (1, 'Нет такого — palitra spisok (без слова — все 128).')
+
+
+def igraj(a):
+    opc = {'bpm': '120', 'sila': '100', 'imya': '', 'pad': ''}
+    slova, fl, i = [], set(), 0
+    while i < len(a):
+        if a[i] in opc and i + 1 < len(a):
+            opc[a[i]] = a[i + 1]; i += 2
+        elif a[i] in ('uho', 'polka'):
+            fl.add(a[i]); i += 1
+        else:
+            slova.append(a[i]); i += 1
+    if len(slova) < 2:
+        return 1, 'palitra igraj ИНСТР НОТЫ — например: palitra igraj cello A2:2 E3:2 A3+C4+E4:4 bpm 70'
+    try:
+        prog = instrument(slova[0])
+        partiya = razobrat_noty(slova[1:])
+        bpm = max(20.0, min(300.0, float(opc['bpm'].replace(',', '.'))))
+        sila = max(1, min(127, int(opc['sila'])))
+    except ValueError as e:
+        return 1, str(e)
+    os.makedirs(KUDA, exist_ok=True)
+    imya = opc['imya'] or ('udarnye' if prog is None else re.sub(r'[^a-z0-9]+', '-', GM[prog].lower()).strip('-'))
+    wav = os.path.join(KUDA, '%s-%s.wav' % (time.strftime('%Y%m%d-%H%M%S'), imya[:40]))
+    with tempfile.TemporaryDirectory() as d:
+        mid = os.path.join(d, 'p.mid')
+        open(mid, 'wb').write(midi_bajty(partiya, prog, bpm, sila))
+        try:
+            otrendrit(mid, wav)
+        except (OSError, subprocess.SubprocessError) as e:
+            return 1, 'Не сыграл: %s' % e
+    json.dump({'instrument': 'udarnye' if prog is None else GM[prog], 'noty': slova[1:], 'bpm': bpm, 'bank': os.path.basename(bank()),
+               'litsenziya': 'MIT (MuseScore General)'}, open(wav[:-4] + '.json', 'w', encoding='utf-8'), ensure_ascii=False)
+    t = ['Сыграл %s: %s (%.1f с).' % ('ударные' if prog is None else GM[prog], wav, float(subprocess.run(
+        ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', wav], capture_output=True,
+        text=True).stdout or 0))]
+    if 'uho' in fl:
+        try:
+            v_uho(wav); t.append('В ухо — сыграл.')
+        except Exception as e:                                             # noqa: BLE001
+            t.append('В ухо не вышло (%s).' % e)
+    if opc['pad']:
+        r = subprocess.run(['sh', DJ, 'pad', opc['pad'], 'fayl', wav], capture_output=True, text=True)
+        t.append('Пэд %s: %s' % (opc['pad'], (r.stdout.strip() or r.stderr.strip())[-150:]))
+    if 'polka' in fl:
+        r = subprocess.run([sys.executable, ZVUKOTEKA, 'polozhit', wav, 'fx', 'imya', 'Плюс палитра %s' % imya[:24],
+                            'lic', 'mit', 'avtor', 'MuseScore General'], capture_output=True, text=True)
+        t.append(r.stdout.strip() or r.stderr.strip()[-150:])
+    return 0, ' '.join(t)
+
+
+def midi(a):
+    if not a or not os.path.isfile(a[0]):
+        return 1, 'palitra midi ФАЙЛ.mid [ВЫХОД.wav]'
+    wav = a[1] if len(a) > 1 else os.path.splitext(a[0])[0] + '.wav'
+    try:
+        otrendrit(a[0], wav)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, 'Не вышло: %s' % e
+    return 0, 'Готово: %s (банк %s).' % (wav, os.path.basename(bank()))
+
+
+def ustanovka():
+    fs = subprocess.run(['sh', '-c', 'command -v fluidsynth'], capture_output=True).returncode == 0
+    b = bank()
+    if fs and b:
+        return 0, 'fluidsynth и банк %s стоят.' % os.path.basename(b)
+    return 1, 'Нет %s. Строка (Александру): %s' % (' и '.join(x for x, ok in (('fluidsynth', fs), ('банка звуков', b)) if not ok),
+                                                   USTANOVKA)
+
+
+def glavnaya(a):
+    if not a or a[0] in ('spisok', 'список'):
+        return spisok(a[1:])
+    k = a[0]
+    if k in ('-h', '--help', 'pomosh'):
+        return 0, __doc__.strip()
+    if k == 'igraj':
+        return igraj(a[1:])
+    if k == 'midi':
+        return midi(a[1:])
+    if k == 'ustanovka':
+        return ustanovka()
+    return spisok(a)
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)

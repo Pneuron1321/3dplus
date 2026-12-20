@@ -1,0 +1,909 @@
+#!/usr/bin/env python3
+"""trek-panel — веб-панель трека (её отдаёт `trek server`). Одна страница без внешних файлов: в шлеме — окно моста
+«Плюс · Трек», на телефоне — ссылка с ключом. Тут только разметка и код страницы; данные — у `trek`."""
+PANEL = r'''<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0E0F12">
+<title>Плюс · Трек</title>
+<style>
+:root{--bg:#0E0F12;--pan:#16181D;--pan2:#1D2027;--lin:#2A2E37;--tx:#E9E6DD;--tx2:#9AA0AC;--akc:#F2C230;--kr:#FF5A4E;--zel:#7BE0A0;
+--hh:170px;--lh:64px;--rh:30px;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;
+-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button{font:inherit;color:var(--tx);background:var(--pan2);border:1px solid var(--lin);border-radius:8px;padding:6px 10px;cursor:pointer;min-height:34px}
+button:active{transform:translateY(1px)}
+button.on{background:var(--akc);color:#141414;border-color:var(--akc)}
+button.ik{min-width:38px;padding:4px 8px;font-size:17px}
+button.gl{background:var(--akc);color:#141414;border-color:var(--akc);font-weight:600}
+button:disabled{opacity:.4}
+input,select,textarea{font:inherit;color:var(--tx);background:#0A0B0E;border:1px solid var(--lin);border-radius:8px;padding:7px 9px;-webkit-user-select:text;user-select:text}
+textarea{width:100%;resize:vertical;min-height:84px}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:var(--top)}
+#bar{display:flex;align-items:center;gap:6px;padding:7px 8px;background:var(--pan);border-bottom:1px solid var(--lin);flex-wrap:wrap}
+#bar .gr{display:flex;gap:4px;align-items:center}
+#imya{font-weight:700;font-size:16px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#vremya{font:600 15px/1 ui-monospace,Menlo,Consolas,monospace;background:#0A0B0E;border:1px solid var(--lin);border-radius:8px;padding:8px 10px;min-width:150px;text-align:center}
+#bpm{width:64px;text-align:center}
+#stat{width:10px;height:10px;border-radius:50%;background:var(--zel);margin:0 4px}
+#stat.zhdu{background:var(--akc)} #stat.osh{background:var(--kr)}
+.rasp{flex:1}
+#rabota{flex:1;position:relative;overflow:hidden}
+#skrol{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#holst{position:relative;width:max-content;min-width:100%}
+#linejka{position:sticky;top:0;z-index:6;height:var(--rh);display:flex}
+#ugol{position:sticky;left:0;z-index:7;width:var(--hh);min-width:var(--hh);height:var(--rh);background:var(--pan);border-right:1px solid var(--lin);border-bottom:1px solid var(--lin);
+display:flex;align-items:center;padding:0 8px;color:var(--tx2);font-size:12px;gap:6px}
+#shkala{position:relative;height:var(--rh);background:var(--pan);border-bottom:1px solid var(--lin);cursor:pointer;touch-action:none}
+#shk_c{position:sticky;left:var(--hh);top:0;display:block;pointer-events:none}
+#petlya{position:absolute;top:0;height:100%;background:rgba(242,194,48,.22);border-left:2px solid var(--akc);border-right:2px solid var(--akc);pointer-events:none;display:none}
+#petlya.on{display:block}
+.dor{display:flex;height:var(--lh)}
+.zag{position:sticky;left:0;z-index:5;width:var(--hh);min-width:var(--hh);height:var(--lh);background:var(--pan);border-right:1px solid var(--lin);border-bottom:1px solid var(--lin);
+display:grid;grid-template-columns:5px 1fr auto;grid-template-rows:auto auto;gap:2px 6px;padding:5px 6px 5px 0;align-items:center}
+.zag .pol{grid-row:1/3;width:5px;height:100%;border-radius:0 3px 3px 0}
+.zag .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.zag .nm small{display:block;font-weight:400;color:var(--tx2);font-size:11px}
+.zag .ms{display:flex;gap:3px}
+.zag .ms button{min-height:24px;padding:1px 6px;font-size:12px;border-radius:6px}
+.zag .ms button.m.on{background:#5c6270;border-color:#5c6270;color:#fff}
+.zag input[type=range]{grid-column:2/4;width:100%;height:16px;accent-color:var(--akc);padding:0;border:0;background:none}
+.dor.vyb .zag{background:#22252d}
+.polosa{position:relative;height:var(--lh);border-bottom:1px solid #1e2128}
+.polosa.chet{background:rgba(255,255,255,.012)}
+.klip{position:absolute;top:3px;height:calc(var(--lh) - 7px);border-radius:7px;overflow:hidden;cursor:grab;touch-action:none;border:1px solid rgba(0,0,0,.4)}
+.klip canvas{position:absolute;left:0;top:16px;height:calc(100% - 16px);pointer-events:none}
+.klip .ki{position:absolute;left:6px;top:1px;right:6px;font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#101010;pointer-events:none}
+.klip.vyb{outline:2px solid #fff;outline-offset:-1px;z-index:2}
+.klip.mute{opacity:.38}
+.klip .kr{position:absolute;top:0;width:12px;height:100%;cursor:ew-resize}
+.klip .kr.l{left:0} .klip .kr.p{right:0}
+.klip .osh{position:absolute;right:4px;bottom:2px;font-size:11px;color:#600;pointer-events:none}
+#golovka{position:absolute;top:0;width:2px;margin-left:-1px;background:#fff;z-index:8;pointer-events:none;box-shadow:0 0 6px rgba(255,255,255,.6)}
+#golovka::before{content:"";position:absolute;top:0;left:-6px;border:7px solid transparent;border-top:9px solid #fff}
+#nizdor{display:flex;height:48px}
+#nizdor .zag{display:flex;align-items:center;justify-content:center;height:48px;border-bottom:0}
+#vybor{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;z-index:20;display:none;gap:5px;background:rgba(22,24,29,.97);border:1px solid var(--lin);
+border-radius:12px;padding:6px;box-shadow:0 6px 24px rgba(0,0,0,.6);align-items:center;max-width:calc(100% - 16px);flex-wrap:wrap;justify-content:center}
+#vybor.on{display:flex}
+#vybor .nz{max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tx2);font-size:12px;padding:0 4px}
+#dok{background:var(--pan);border-top:1px solid var(--lin);padding-bottom:var(--bot)}
+#vkl{display:flex;gap:2px;padding:5px 6px 0;overflow-x:auto}
+#vkl button{border-radius:8px 8px 0 0;border-bottom:0;white-space:nowrap}
+#vkl button.on{background:var(--pan2);color:var(--akc);border-color:var(--lin)}
+#list{background:var(--pan2);border-top:1px solid var(--lin);padding:10px;max-height:38vh;overflow:auto;display:none}
+#list.on{display:block}
+.ryad{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.pod{color:var(--tx2);font-size:12px;margin:4px 0}
+.spisok{display:flex;flex-direction:column;gap:4px;max-height:24vh;overflow:auto}
+.spisok button{text-align:left;display:flex;justify-content:space-between;gap:8px}
+.spisok button small{color:var(--tx2)}
+#tost{position:fixed;left:50%;top:calc(var(--top) + 64px);transform:translateX(-50%);background:#22252d;border:1px solid var(--lin);border-radius:10px;padding:9px 14px;z-index:50;
+display:none;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+#tost.on{display:block}
+#lenta{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center}
+#lenta.on{display:flex}
+#lenta .ok{background:var(--pan);border:1px solid var(--lin);border-radius:14px 14px 0 0;width:min(560px,100%);padding:14px 14px calc(14px + var(--bot))}
+#lenta h3{margin:0 0 10px;font-size:16px}
+#lenta label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}
+#lenta input[type=range]{flex:1;accent-color:var(--akc)}
+#proekty{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column;padding:calc(var(--top) + 16px) 16px 16px;overflow:auto}
+#proekty.on{display:flex}
+#proekty h1{font-size:22px;margin:0 0 4px}
+.kart{background:var(--pan);border:1px solid var(--lin);border-radius:12px;padding:12px 14px;margin:6px 0;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.kart small{color:var(--tx2)}
+.zap{color:var(--kr);font-weight:700}
+#roll{position:fixed;inset:0;z-index:35;background:var(--bg);display:none;flex-direction:column;padding-top:var(--top)}
+#roll.on{display:flex}
+#roll .rv{display:flex;gap:5px;align-items:center;padding:6px 8px;background:var(--pan);border-bottom:1px solid var(--lin);flex-wrap:wrap}
+#roll .rv b{margin-right:6px}
+#r_skrol{flex:1;overflow:auto;position:relative;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#r_holst{position:relative;touch-action:pan-x pan-y}
+#r_c{position:sticky;left:0;top:0;display:block}
+#roll .rn{display:flex;gap:5px;align-items:center;padding:6px 8px calc(6px + var(--bot));background:var(--pan);border-top:1px solid var(--lin);overflow-x:auto}
+#roll input[type=range]{accent-color:var(--akc);width:110px}
+/*SVYAZ_CSS*/
+#svyaz_box{height:36vh;min-height:220px}
+@media (max-width:700px){
+ :root{--hh:92px;--lh:60px}
+ #imya{max-width:110px;font-size:14px}
+ #vremya{min-width:0;font-size:12px;padding:6px 5px}
+ #bpm{width:50px;padding:5px 4px}
+ #snap{width:74px;padding:5px 4px}
+ .zag input[type=range],.zag .nm small,.shir,.rasp,#vybor .nz{display:none}
+ .zag{grid-template-columns:5px 1fr;grid-template-rows:auto auto;padding:4px 4px 4px 0}
+ .zag .ms{grid-column:2}
+ .zag .ms button{min-height:26px;padding:1px 8px}
+ #bar{gap:4px 3px;padding:4px}
+ button{min-height:32px;padding:4px 7px}
+ button.ik{min-width:32px;padding:3px 5px;font-size:15px}
+ #vybor{flex-wrap:nowrap;gap:3px;padding:4px;bottom:6px;overflow-x:auto;justify-content:flex-start;left:6px;right:6px;transform:none;max-width:none}
+ #vybor .pod{font-size:11px}
+}
+</style></head><body>
+<div id="app">
+ <div id="bar">
+  <div class="gr"><button class="ik" id="b_spisok" title="Все треки">☰</button><span id="imya">…</span><span id="stat" title="сохранено"></span></div>
+  <div class="gr"><button class="ik" id="b_nach" title="В начало">⏮</button><button class="ik gl" id="b_igraj" title="Играть (пробел)">▶</button>
+   <button class="ik" id="b_petlya" title="Петля (L): потяни по линейке">⟲</button><button class="ik" id="b_metr" title="Метроном (M)">♩</button></div>
+  <div id="vremya">1.1 · 0:00.0</div>
+  <div class="gr"><input id="bpm" type="number" min="20" max="300" step="0.5" title="Темп"><span class="pod shir">BPM</span></div>
+  <div class="rasp"></div>
+  <div class="gr"><select id="snap" title="Сетка"><option value="4">такт</option><option value="1" selected>доля</option><option value="0.5">1/8</option><option value="0.25">1/16</option><option value="0.125">1/32</option><option value="0.0625">1/64</option><option value="0">без сетки</option></select>
+   <button class="ik" id="b_zm" title="Мельче (Ctrl+колесо, щипок)">−</button><button class="ik" id="b_zp" title="Крупнее">+</button><button class="ik" id="b_zvse" title="Весь трек">⤢</button></div>
+  <div class="gr"><button class="ik" id="b_undo" title="Отменить (Ctrl+Z)">↶</button><button class="ik" id="b_redo" title="Вернуть (Ctrl+Shift+Z)">↷</button>
+   <button class="ik" id="b_vst" title="Вставить скопированное на головку (Ctrl+V)" style="display:none">📋</button><button id="b_sobrat" title="Свести в один файл: деки и телефон">Свести</button><button class="ik" id="b_pom" title="Клавиши и жесты">?</button></div>
+ </div>
+ <div id="rabota"><div id="skrol"><div id="holst">
+  <div id="linejka"><div id="ugol">такты</div><div id="shkala"><canvas id="shk_c"></canvas><div id="petlya"></div></div></div>
+  <div id="dorozhki"></div>
+  <div id="nizdor"><div class="zag"><button id="b_dor">＋ дорожка</button></div></div>
+  <div id="golovka"></div>
+ </div></div>
+ <div id="vybor"><span class="nz" id="v_nz"></span><button class="ik" id="v_zum" title="Приблизить к звуку">🔍</button><button class="ik" id="v_ol" title="Обрезать начало до головки ([)">[⇥</button><button class="ik" id="v_rez" title="Разрезать на головке (S)">✂</button><button class="ik" id="v_op" title="Обрезать конец до головки (])">⇤]</button><button class="ik" id="v_fade" title="Плавное начало и конец (F)">◢◣</button><button class="ik" id="v_kopir" title="Копировать (Ctrl+C)">⎘</button><button class="ik" id="v_kop" title="Повторить следом (Ctrl+D)">⧉</button>
+  <button class="ik" id="v_tishe" title="Тише">−</button><span class="pod" id="v_db">0 дБ</span><button class="ik" id="v_gromche" title="Громче">+</button>
+  <button class="ik" id="v_noty" title="Ноты руками (двойной тап по нотному клипу)">✎</button><button class="ik" id="v_zam" title="Заметка Плюсу">💬</button><button class="ik" id="v_del" title="Убрать (Del)">🗑</button><button class="ik" id="v_x" title="Снять выбор">✕</button></div>
+ </div>
+ <div id="dok">
+  <div id="vkl"><button data-l="zvuk">＋ Звук</button><button data-l="polka">Полка</button><button data-l="noty">Ноты</button><button data-l="plusu">Плюс 💬</button></div>
+  <div id="list">
+   <div data-l="zvuk"><div class="ryad"><button class="gl" id="z_fayl">Загрузить звук</button><button id="z_zap">● Записать здесь</button><span id="z_vr" class="zap"></span>
+    <input type="file" id="z_vhod" accept="audio/*,video/*,.m4a,.caf,.wav,.mp3,.aif,.aiff,.flac,.ogg,.opus,.webm" multiple hidden></div>
+    <div class="pod" id="z_pod">Звук ляжет на выбранную дорожку (или новую) — туда, где белая головка.</div>
+    <div class="ryad"><select id="z_nrez"><option value="melodiya">Мелодия</option><option value="ritm">Ритм</option></select><select id="z_ninstr" style="max-width:170px"></select>
+     <button id="z_napev">🎤 Напев из файла → ноты</button><input type="file" id="z_nvhod" accept="audio/*,video/*,.m4a,.caf,.wav,.mp3,.aac" hidden></div>
+    <div class="pod">Напой или настучи в Диктофон → «Сохранить в Файлы» → выбери здесь: ноты найдёт сам телефон, лягут выбранным инструментом на такт под головкой.</div></div>
+   <div data-l="polka"><div class="ryad"><input id="p_ishchi" placeholder="найти на полке…" style="flex:1"></div><div class="spisok" id="p_sp"></div>
+    <div class="pod">Полка — звуки, которые Плюс уже взял (zvukoteka). Учёбы тут нет.</div></div>
+   <div data-l="noty"><div class="ryad"><select id="n_instr" style="max-width:220px"></select><input id="n_noty" placeholder="A3:1 C4+E4:2 r:1" style="flex:1;min-width:180px"></div>
+    <div class="ryad"><button class="gl" id="n_dob">Положить ноты</button><span class="pod">нота:доли · «+» — аккорд · r — пауза · ударные: bochka malyj het…</span></div></div>
+   <div data-l="plusu"><div id="svyaz_box"></div></div></div>
+  </div>
+ </div>
+</div>
+<div id="roll"><div class="rv"><b id="r_imya">Ноты</b><button class="ik" id="r_igraj" title="Послушать (быстрый звук)">▶</button>
+ <button class="ik" id="r_undo" title="Отменить">↶</button><button class="ik" id="r_zm">−</button><button class="ik" id="r_zp">+</button>
+ <span class="pod" id="r_info"></span><span style="flex:1"></span><button class="gl" id="r_gotovo">Готово</button></div>
+ <div id="r_skrol"><div id="r_holst"><canvas id="r_c"></canvas></div></div>
+ <div class="rn"><button id="r_m12">−окт</button><button id="r_m1">−1</button><button id="r_p1">+1</button><button id="r_p12">+окт</button>
+  <button id="r_kv">Квант</button><button id="r_kvm">Мягко</button><button id="r_lad">В лад</button>
+  <span class="pod">сила</span><input type="range" id="r_sila" min="1" max="127" value="100"><button class="ik" id="r_del" title="Убрать ноты">🗑</button>
+  <span class="pod">тап — нота · тянуть — сдвиг · край — длина · долгое — убрать</span></div></div>
+<div id="tost"></div>
+<div id="lenta"><div class="ok" id="lenta_ok"></div></div>
+<div id="proekty"><h1>Треки Плюса</h1><div class="pod">Открой трек — увидишь каждую дорожку и звук на своём месте.</div>
+ <div class="ryad"><button class="gl" id="b_novyj">＋ Новый трек</button></div><div id="pr_sp"></div></div>
+<script>
+'use strict';
+const BASE=(location.pathname.match(/^\/k\/[A-Za-z0-9_-]+/)||[''])[0];
+let PID=decodeURIComponent((location.pathname.slice(BASE.length).match(/^\/p\/([^/?#]+)/)||[])[1]||'');
+const $=id=>document.getElementById(id);
+const TACH=matchMedia('(pointer:coarse)').matches;
+const UZKO=()=>innerWidth<=700;
+function el(t,a,...d){const e=document.createElement(t);if(a)for(const k in a){if(k==='cls')e.className=a[k];else if(k==='tx')e.textContent=a[k];else if(k.startsWith('on'))e.addEventListener(k.slice(2),a[k]);else e.setAttribute(k,a[k]);}
+ for(const x of d)if(x!=null)e.append(x);return e}
+async function api(put,opc){const r=await fetch(BASE+put,Object.assign({cache:'no-store'},opc||{}));let j=null;try{j=await r.json()}catch(e){}
+ if(!r.ok&&r.status!==409)throw new Error((j&&j.oshibka)||('ошибка '+r.status));return {st:r.status,j}}
+let tostT=0;function tost(t,ms){const e=$('tost');e.textContent=t;e.classList.add('on');clearTimeout(tostT);tostT=setTimeout(()=>e.classList.remove('on'),ms||2600)}
+
+// ---------- состояние ----------
+let P=null,VER=0,VYB=null,VYBD=null,GOL=0,PPB=TACH?16:26,SNAP=1,PETLYA=false,PA=0,PB=0,METR=false;
+let GRYAZ=false,SOHR=false,ESCHE=false,SOHT=0,TYANU=false,BUF=null;
+const UNDO=[],REDO=[];
+const VOLNY={},BUFERY={},GRUZ={};
+const spb=()=>60/(P?P.bpm:120);
+const klon=o=>JSON.parse(JSON.stringify(o));
+function chisto(p){const c=klon(p);delete c._prevyu;for(const d of c.dorozhki)for(const k of d.klipy){delete k.prevyu;delete k.oshibka}return c}
+function snimok(){UNDO.push(JSON.stringify(chisto(P)));if(UNDO.length>150)UNDO.shift();REDO.length=0}
+function otmena(){if(!UNDO.length)return;REDO.push(JSON.stringify(chisto(P)));vernut(UNDO.pop())}
+function vozvrat(){if(!REDO.length)return;UNDO.push(JSON.stringify(chisto(P)));vernut(REDO.pop())}
+function vernut(s){const st=P;P=JSON.parse(s);perenesti(st,P);P.versiya=VER;izmeneno()}
+function perenesti(iz,v){const m={};for(const d of iz.dorozhki)for(const k of d.klipy)m[k.id]=k;
+ for(const d of v.dorozhki)for(const k of d.klipy){const s=m[k.id];if(s&&!('prevyu' in k)&&('noty' in k)===('noty' in s)&&JSON.stringify(s.noty||0)===JSON.stringify(k.noty||0))k.prevyu=s.prevyu;if(!('noty' in k))k.prevyu=k.ist}}
+function izmeneno(){GRYAZ=true;statusTochka('zhdu');clearTimeout(SOHT);SOHT=setTimeout(sohranit,650);risovat();if(IGRAET)perezapusk()}
+function statusTochka(s){const e=$('stat');e.className=s||'';e.title=s==='zhdu'?'сохраняю…':s==='osh'?'не сохранилось — повторю':'сохранено'}
+// совместная правка: BAZA — проект, каким его последний раз видел сервер; Плюс сохранил раньше (409) — слить по клипам
+let BAZA=null;
+function slit(B,L,S){
+ const R=klon(S),mk=p=>{const m={};for(const d of p.dorozhki)for(const k of d.klipy)m[k.id]=[d.id,JSON.stringify(k),k];return m};
+ const bK=mk(B),lK=mk(L),sK=mk(S),rd=id=>R.dorozhki.find(d=>d.id===id),sv=(o,f)=>JSON.stringify(o?o[f]:undefined);
+ const est=new Set([...Object.keys(sK),...Object.keys(lK),...R.dorozhki.map(d=>d.id)]),nov=p=>{let i=1;while(est.has(p+i))i++;est.add(p+i);return p+i};
+ const dorMap={};
+ for(const ld of L.dorozhki){const bd=B.dorozhki.find(d=>d.id===ld.id);let d=rd(ld.id);
+  if(!bd){if(d){const id=nov('d');dorMap[ld.id]=id;d=null;ld._novId=id}d=Object.assign(klon(ld),{id:ld._novId||ld.id,klipy:[]});delete d._novId;R.dorozhki.push(d);continue}
+  if(!d)continue;                                                    // Плюс убрал дорожку — убрана
+  for(const f of ['imya','cvet','instr','grom','pan','mute','solo'])if(sv(bd,f)!==sv(ld,f))d[f]=ld[f]}
+ for(const bd of B.dorozhki)if(!L.dorozhki.find(d=>d.id===bd.id))R.dorozhki=R.dorozhki.filter(d=>d.id!==bd.id);
+ for(const id in lK){const [ldid,lj,lk]=lK[id],b=bK[id];if(b&&b[1]===lj&&b[0]===ldid)continue;   // не трогал — как у Плюса
+  let k=klon(lk);if(!b&&sK[id])k.id=nov('k');                                          // оба завели одинаковый id
+  for(const d of R.dorozhki)d.klipy=d.klipy.filter(x=>x.id!==k.id);const d=rd(dorMap[ldid]||ldid);if(d)d.klipy.push(k)}
+ for(const id in bK)if(!lK[id])for(const d of R.dorozhki)d.klipy=d.klipy.filter(x=>x.id!==id);
+ for(const f of ['imya','bpm','lad','taktov'])if(sv(B,f)!==sv(L,f))R[f]=L[f];
+ R.istochniki=Object.assign({},S.istochniki,L.istochniki);return R}
+async function sohranit(){
+ if(SOHR){ESCHE=true;return}SOHR=true;GRYAZ=false;ESCHE=false;
+ try{const telo=JSON.stringify(chisto(P));const {st,j}=await api('/api/p/'+encodeURIComponent(PID)+'?baza='+VER,{method:'PUT',headers:{'Content-Type':'application/json'},body:telo});
+  if(st===409){const S=chisto(j.proekt),L=JSON.parse(telo),B=BAZA?JSON.parse(BAZA):S;const R=slit(B,L,S);
+   const st0=P;P=R;perenesti(j.proekt,P);perenesti(st0,P);VER=j.proekt.versiya;P.versiya=VER;BAZA=JSON.stringify(S);GRYAZ=true;
+   tost('Плюс правил трек одновременно — соединил его и твои правки',3500);risovat()}
+  else{BAZA=telo;VER=j.versiya;P.versiya=VER;const m={};for(const d of j.proekt.dorozhki)for(const k of d.klipy)m[k.id]=k;
+   for(const d of P.dorozhki)for(const k of d.klipy){const s=m[k.id];if(s){k.prevyu=s.prevyu;if(s.oshibka)k.oshibka=s.oshibka;else delete k.oshibka}}
+   P._prevyu=j.proekt._prevyu;risovatKlipy()}
+  statusTochka('')}
+ catch(e){statusTochka('osh');GRYAZ=true;setTimeout(sohranit,3000)}
+ SOHR=false;if(ESCHE||GRYAZ)sohranit()}
+async function opros(){
+ if(!PID||GRYAZ||SOHR||TYANU||RK||document.hidden)return;
+ try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/versiya?gol='+GOL.toFixed(3));if(j&&j.versiya>VER&&!GRYAZ&&!SOHR&&!TYANU){
+  const r=await api('/api/p/'+encodeURIComponent(PID));if(GRYAZ||TYANU||RK)return;
+  if(((r.j.render||{}).obnovleno||0)!==((P.render||{}).obnovleno||0)){for(const x of [BUFERY,VOLNY,VOLNYHI])for(const k in x)delete x[k];for(const k in GRUZ)delete GRUZ[k]}   // Плюс пересобрал звук
+  P=r.j;VER=P.versiya;BAZA=JSON.stringify(chisto(P));risovat();tost('Плюс обновил трек');if(IGRAET)perezapusk()}}catch(e){}}
+setInterval(opros,2000);
+
+// ---------- проект: поиск ----------
+function dorPoId(id){return P.dorozhki.find(d=>d.id===id)}
+function klipPoId(id){for(const d of P.dorozhki){const k=d.klipy.find(x=>x.id===id);if(k)return [d,k]}return [null,null]}
+function novId(pref){const est=new Set();for(const d of P.dorozhki){est.add(d.id);for(const k of d.klipy)est.add(k.id)}let i=1;while(est.has(pref+i))i++;return pref+i}
+const CVETA=['#F2C230','#7BE0A0','#7FD3FF','#FF7A59','#C9A2FF','#FFD36E','#5EE6C9','#FF9BC8'];
+function novayaDor(imya,vid){const d={id:novId('d'),imya:imya,cvet:CVETA[P.dorozhki.length%CVETA.length],vid:vid||'zvuk',instr:'',grom:1,pan:0,mute:false,solo:false,klipy:[]};P.dorozhki.push(d);return d}
+function konecDolej(){let m=0;for(const d of P.dorozhki)for(const k of d.klipy)m=Math.max(m,k.nachalo+k.dlit);return m}
+function dlinaDolej(){return Math.max(P.taktov*4,Math.ceil(konecDolej()/4+4)*4)}
+function slyshno(d){const solo=P.dorozhki.some(x=>x.solo);return !d.mute&&(!solo||d.solo)}
+function maxDlit(k){if('noty' in k)return 1e6;const s=P.istochniki[k.ist];return s?Math.max(.01,(s.sek-(k.smeshch||0))/spb()):1e6}
+const snap=v=>SNAP>0?Math.round(v/SNAP)*SNAP:v;
+const snapM=(v,e)=>(e&&(e.shiftKey||e.altKey))?v:snap(v);          // Shift/Alt — без сетки на ходу
+const HH=()=>parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh'));
+function vidno(){const s=$('skrol');return [s.scrollLeft,s.scrollLeft+s.clientWidth-HH()]}
+const db=g=>g<=0.0001?'−∞':(20*Math.log10(g)).toFixed(1).replace('-','−')+' дБ';
+function imyaInstr(d){if(d.vid!=='noty')return '';if(d.instr==='udarnye')return 'Ударные';const n=parseInt((d.instr||'gm:1').split(':')[1]||'1');return (BIB&&BIB.palitra[n-1])?BIB.palitra[n-1].imya:'GM '+n}
+
+// ---------- рисунок ----------
+function risovat(){
+ if(!P)return;$('imya').textContent=P.imya;if(document.activeElement!==$('bpm'))$('bpm').value=+P.bpm;
+ const L=dlinaDolej(),W=L*PPB;
+ const sh=$('shkala');sh.style.width=W+'px';
+ const sloi=[['#2a2e37',4*PPB]];if(PPB>=14)sloi.push(['#1f222a',PPB]);const pod=PPB>=480?16:PPB>=160?4:PPB>=70?2:0;if(pod)sloi.push(['#191b21',PPB/pod]);
+ const fonI=sloi.map(x=>'linear-gradient(90deg,'+x[0]+' 1px,transparent 1px)').join(','),fonS=sloi.map(x=>x[1]+'px 100%').join(',');
+ const pe=$('petlya');pe.classList.toggle('on',PETLYA&&PB>PA);pe.style.left=PA*PPB+'px';pe.style.width=Math.max(0,(PB-PA)*PPB)+'px';
+ $('b_petlya').classList.toggle('on',PETLYA);$('b_metr').classList.toggle('on',METR);
+ const box=$('dorozhki');box.textContent='';
+ P.dorozhki.forEach((d,i)=>{
+  const z=el('div',{cls:'zag'},el('div',{cls:'pol',style:'background:'+d.cvet}),
+   el('div',{cls:'nm',onclick:()=>listDorozhki(d)},d.imya,el('small',{tx:d.vid==='noty'?imyaInstr(d):(d.klipy.length+' зв.')})),
+   el('div',{cls:'ms'},el('button',{cls:'m'+(d.mute?' on':''),tx:'M',title:'Заглушить',onclick:e=>{e.stopPropagation();snimok();d.mute=!d.mute;izmeneno()}}),
+    el('button',{cls:d.solo?'on':'',tx:'S',title:'Соло',onclick:e=>{e.stopPropagation();snimok();d.solo=!d.solo;izmeneno()}})));
+  const r=el('input',{type:'range',min:'0',max:'1.5',step:'0.01',title:'Громкость'});r.value=d.grom;
+  r.addEventListener('pointerdown',()=>snimok());r.addEventListener('input',()=>{d.grom=+r.value;obnovitGrom()});r.addEventListener('change',()=>izmeneno());z.append(r);
+  const pol=el('div',{cls:'polosa'+(i%2?' chet':''),style:'width:'+W+'px'});pol.dataset.d=d.id;pol.style.backgroundImage=fonI;pol.style.backgroundSize=fonS;
+  pol.addEventListener('pointerdown',e=>{if(e.target===pol){vybrat(null,d.id);if(!TACH)postavitGolovku(snapM(e.offsetX/PPB,e))}});
+  for(const k of d.klipy)pol.append(klipEl(d,k));
+  box.append(el('div',{cls:'dor'+(VYBD===d.id?' vyb':''),'data-d':d.id},z,pol))});
+ $('nizdor').style.width=(W+HH())+'px';$('b_vst').style.display=BUF?'':'none';
+ risovatShkalu();risovatKlipy();golovka();panelVybora()}
+const SHAGI=[1/64,1/32,1/16,1/8,1/4,1/2,1,2,4,8,16,32,64];
+function pozTx(b,shag){const t=Math.floor(b/4+1e-9)+1,d=Math.floor(b%4+1e-9)+1;if(shag>=4)return String(t);if(shag>=1)return t+'.'+d;
+ const ch=Math.floor((b%1)*4+1e-6)+1;if(shag>=0.25)return t+'.'+d+'.'+ch;const sek=b*spb();return Math.floor(sek/60)+':'+(sek%60).toFixed(3).padStart(6,'0')}
+function risovatShkalu(){
+ const c=$('shk_c');if(!c||!P)return;const [a,b]=vidno(),w=Math.max(1,Math.round(b-a)),h=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--rh'))-1;
+ const dpr=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.width=w+'px';c.style.height=h+'px'}
+ const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);g.font='11px system-ui,sans-serif';g.textBaseline='top';
+ const CV=['rgba(242,194,48,.13)','rgba(127,211,255,.12)','rgba(201,162,255,.12)','rgba(123,224,160,.12)','rgba(255,122,89,.12)'];
+ (P.chasti||[]).forEach((c,i)=>{const x0=c.ot*PPB-a,x1=c.do*PPB-a;if(x1<0||x0>w)return;g.fillStyle=CV[i%CV.length];g.fillRect(x0,0,x1-x0,h);
+  g.fillStyle='rgba(242,194,48,.85)';g.font='600 10px system-ui,sans-serif';g.textBaseline='bottom';g.fillText(c.imya,Math.max(x0,0)+4,h-1);g.textBaseline='top';g.font='11px system-ui,sans-serif'});
+ const lab=SHAGI.find(x=>x*PPB>=(PPB*4<40?44:58))||64,tik=SHAGI.find(x=>x*PPB>=7)||64;
+ for(let i=Math.floor(a/PPB/tik);i*tik*PPB<=b;i++){const x=i*tik,px=Math.round(x*PPB-a)+.5;if(px<-1)continue;
+  const takt=Math.abs(x/4-Math.round(x/4))<1e-7,dolya=Math.abs(x-Math.round(x))<1e-7,l=Math.abs(x/lab-Math.round(x/lab))<1e-7;
+  g.fillStyle=takt?'#5a6070':l?'#454a57':'#30343d';const th=l||takt?h:dolya?h*.5:h*.3;g.fillRect(px-.5,h-th,1,th);
+  if(l){g.fillStyle=takt?'#C9CED8':'#8F96A3';g.fillText(pozTx(x,lab),px+4,3)}}}
+let RISKADR=0;$('skrol').addEventListener('scroll',()=>{if(RISKADR)return;RISKADR=requestAnimationFrame(()=>{RISKADR=0;risovatShkalu();risovatKlipy()})},{passive:true});
+function klipEl(d,k){
+ const e=el('div',{cls:'klip'+(VYB===k.id?' vyb':'')+(slyshno(d)?'':' mute'),style:'left:'+(k.nachalo*PPB)+'px;width:'+Math.max(6,k.dlit*PPB)+'px;background:'+d.cvet+'cc'});
+ e.dataset.k=k.id;
+ const nz=('noty' in k)?(imyaInstr(d)+' · '+k.noty.length+' нот'):((P.istochniki[k.ist]||{}).imya||k.ist);
+ e.append(el('div',{cls:'ki',tx:(k.zametka?'💬 ':'')+nz}),el('canvas'),el('div',{cls:'kr l'}),el('div',{cls:'kr p'}));
+ if(k.oshibka)e.append(el('div',{cls:'osh',tx:'⚠ '+k.oshibka.slice(0,40),title:k.oshibka}));
+ e.addEventListener('pointerdown',ev=>tyanut(ev,d,k,e));return e}
+function risovatKlipy(){document.querySelectorAll('.klip').forEach(e=>{const [d,k]=klipPoId(e.dataset.k);if(k)risovatKlip(e,d,k)})}
+function risovatKlip(e,d,k){
+ // 16.12 «точнее в зуме»: рисуем только видимый кусок клипа (холст не растёт с зумом), волна — подробная (1000 точек/с) вблизи
+ const c=e.querySelector('canvas'),Lk=k.nachalo*PPB,Wk=Math.max(6,k.dlit*PPB),[va,vb]=vidno();
+ const a=Math.max(0,Math.floor(va-Lk-40)),b=Math.min(Wk,Math.ceil(vb-Lk+40));if(b<=a){c.style.display='none';return}c.style.display='';
+ const w=Math.max(1,Math.round(b-a)),h=Math.max(10,e.clientHeight-16),dpr=Math.min(2,devicePixelRatio||1);c.style.left=a+'px';c.style.width=w+'px';
+ if(c.width!==Math.round(w*dpr))c.width=Math.round(w*dpr);if(c.height!==Math.round(h*dpr))c.height=Math.round(h*dpr);
+ const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);g.fillStyle='rgba(16,16,16,.78)';
+ if('noty' in k){if(k.noty.length){let lo=127,hi=0;for(const n of k.noty){lo=Math.min(lo,n[2]);hi=Math.max(hi,n[2])}lo-=1;hi+=1;const rh=Math.max(2,Math.min(8,h/(hi-lo+1)));
+  for(const n of k.noty){if(n[0]>=k.dlit)continue;const x=n[0]*PPB-a,ww=Math.max(2,Math.min(n[1],k.dlit-n[0])*PPB-1);if(x>w||x+ww<0)continue;
+   const y=h-((n[2]-lo)/(hi-lo))*(h-rh)-rh;g.fillRect(x,y,ww,rh)}}}
+ else{const kl=k.ist,s0=k.smeshch||0,s=spb(),mid=h/2,naPx=s/PPB;
+  const hi=naPx*1000<10?VOLNYHI[kl]:null;if(naPx*1000<10&&!hi)gruzVolnuHi(kl);
+  const v=hi||VOLNY[kl],R=hi?1000:50;if(!v){gruzVolnu(kl)}
+  else for(let x=0;x<w;x++){const t0=(s0+(a+x)*naPx)*R,t1=(s0+(a+x+1)*naPx)*R;let m=0;
+   if(t1-t0<1){const i=Math.floor(t0),f=t0-i;m=(v[i]||0)*(1-f)+(v[i+1]||0)*f}else for(let i=Math.floor(t0);i<Math.max(Math.floor(t0)+1,Math.floor(t1))&&i<v.length;i++)m=Math.max(m,v[i]);
+   if(hi)m/=255;const hh=Math.max(.5,m*(h/2-1));g.fillRect(x,mid-hh,1,hh*2)}}
+ const fi=(k.fin||0)/spb()*PPB,fo=(k.fout||0)/spb()*PPB;g.fillStyle='rgba(0,0,0,.35)';         // плавные края — тенью
+ if(fi>1){g.beginPath();g.moveTo(-a,0);g.lineTo(fi-a,0);g.lineTo(-a,h);g.fill()}
+ if(fo>1){g.beginPath();g.moveTo(Wk-a,0);g.lineTo(Wk-fo-a,0);g.lineTo(Wk-a,h);g.fill()}}
+const VOLNYHI={};
+const svezhest=()=>P&&P.render&&P.render.obnovleno?'?v='+Math.round(P.render.obnovleno):'';
+async function gruzVolnuHi(kl){if(!kl||GRUZ['h'+kl])return;GRUZ['h'+kl]=1;
+ try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/volna/'+encodeURIComponent(kl)+'.bin'+svezhest());if(!r.ok)throw 0;VOLNYHI[kl]=new Uint8Array(await r.arrayBuffer());risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['h'+kl]=0},5000)}}
+async function gruzVolnu(kl){if(!kl||GRUZ['v'+kl])return;GRUZ['v'+kl]=1;
+ try{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.volna.json'+svezhest());if(!r.ok)throw 0;VOLNY[kl]=await r.json();risovatKlipy()}catch(e){setTimeout(()=>{GRUZ['v'+kl]=0},4000)}}
+function golovka(){const g=$('golovka');g.style.left=(HH()+GOL*PPB)+'px';
+ g.style.height=$('holst').scrollHeight+'px';const sek=GOL*spb(),tochno=PPB>=120;
+ $('vremya').textContent=pozTx(GOL,tochno?0.25:1)+' · '+Math.floor(sek/60)+':'+(sek%60).toFixed(tochno?3:1).padStart(tochno?6:4,'0')}
+function postavitGolovku(b){GOL=Math.max(0,b);golovka();if(IGRAET)perezapusk()}
+function vybrat(kid,did){VYB=kid;if(did)VYBD=did;else if(kid){const [d]=klipPoId(kid);VYBD=d&&d.id}
+ document.querySelectorAll('.klip').forEach(e=>e.classList.toggle('vyb',e.dataset.k===VYB));
+ document.querySelectorAll('.dor').forEach(e=>e.classList.toggle('vyb',e.dataset.d===VYBD));panelVybora()}
+function panelVybora(){const [d,k]=VYB?klipPoId(VYB):[null,null];$('vybor').classList.toggle('on',!!k);if(!k)return;
+ $('v_noty').style.display=('noty' in k)?'':'none';$('v_nz').textContent=d.imya+' · т.'+(k.nachalo/4+1).toFixed(2).replace(/\.00$/,'');$('v_db').textContent=db(k.grom??1)}
+
+// ---------- руки: тянуть, резать, зум ----------
+let DVA={id:null,t:0};
+function tyanut(ev,d,k,e){
+ if(ev.button>0)return;ev.stopPropagation();ev.preventDefault();
+ if(('noty' in k)&&DVA.id===k.id&&Date.now()-DVA.t<350){DVA.id=null;roll(d,k);return}DVA={id:k.id,t:Date.now()};vybrat(k.id);
+ const rect=e.getBoundingClientRect(),x=ev.clientX-rect.left,kraj=TACH?16:9;
+ const rezh=(x<kraj&&k.dlit*PPB>kraj*2.5)?'l':(rect.width-x<kraj)?'p':'m';
+ const iz={n:k.nachalo,dl:k.dlit,sm:k.smeshch||0,noty:k.noty?klon(k.noty):null,dor:d.id};
+ const do_=JSON.stringify(chisto(P));let bylo=false;TYANU=true;e.setPointerCapture(ev.pointerId);e.style.cursor='grabbing';
+ const x0=ev.clientX,y0=ev.clientY;const dor=[...document.querySelectorAll('.polosa')];
+ function hod(m){const dx=(m.clientX-x0)/PPB;if(!bylo&&Math.abs(m.clientX-x0)<3&&Math.abs(m.clientY-y0)<3)return;bylo=true;
+  if(rezh==='m'){k.nachalo=Math.max(0,snapM(iz.n+dx,m));e.style.left=k.nachalo*PPB+'px';
+   const pod=dor.find(p=>{const r=p.getBoundingClientRect();return m.clientY>=r.top&&m.clientY<r.bottom});
+   if(pod&&pod.dataset.d!==dorTek()){const nd=dorPoId(pod.dataset.d),sd=dorPoId(dorTek());if(nd&&sd&&(nd.vid==='noty')===('noty' in k)){sd.klipy=sd.klipy.filter(x=>x!==k);nd.klipy.push(k);pod.append(e);e.style.background=nd.cvet+'cc'}}}
+  else if(rezh==='p'){k.dlit=Math.max(m.shiftKey||m.altKey||!SNAP?.01:SNAP,Math.min(maxDlit(Object.assign({},k,{smeshch:iz.sm})),snapM(iz.n+iz.dl+dx,m)-iz.n));e.style.width=k.dlit*PPB+'px';risovatKlip(e,dorPoId(dorTek()),k)}
+  else{let nn=Math.max(0,snapM(iz.n+dx,m));nn=Math.min(nn,iz.n+iz.dl-(m.shiftKey||m.altKey||!SNAP?.01:SNAP));let sd=nn-iz.n;
+   if(!('noty' in k))sd=Math.max(sd,-iz.sm/spb()),nn=iz.n+sd;
+   k.nachalo=nn;k.dlit=iz.dl-sd;if('noty' in k){k.noty=iz.noty.map(n=>[n[0]-sd,n[1],n[2],n[3]]).filter(n=>n[0]+n[1]>0).map(n=>n[0]<0?[0,n[1]+n[0],n[2],n[3]]:n)}else k.smeshch=iz.sm+sd*spb();
+   e.style.left=k.nachalo*PPB+'px';e.style.width=k.dlit*PPB+'px';risovatKlip(e,dorPoId(dorTek()),k)}
+  panelVybora()}
+ function dorTek(){for(const x of P.dorozhki)if(x.klipy.includes(k))return x.id;return iz.dor}
+ function konec(){e.removeEventListener('pointermove',hod);e.removeEventListener('pointerup',konec);e.removeEventListener('pointercancel',konec);TYANU=false;e.style.cursor='';
+  if(bylo){UNDO.push(do_);if(UNDO.length>150)UNDO.shift();REDO.length=0;izmeneno()}else postavitGolovku(snapM(k.nachalo+x/PPB,ev))}
+ e.addEventListener('pointermove',hod);e.addEventListener('pointerup',konec);e.addEventListener('pointercancel',konec)}
+function rezat(){const [d,k]=klipPoId(VYB);if(!k)return;const t=GOL-k.nachalo;if(t<=0.01||t>=k.dlit-0.01){tost('Поставь белую головку внутрь звука — режу по ней');return}
+ snimok();const n={id:novId('k'),nachalo:GOL,dlit:k.dlit-t,grom:k.grom??1};if(k.zametka)n.zametka=k.zametka;
+ if('noty' in k){n.noty=k.noty.filter(x=>x[0]>=t).map(x=>[x[0]-t,x[1],x[2],x[3]]);k.noty=k.noty.filter(x=>x[0]<t).map(x=>[x[0],Math.min(x[1],t-x[0]),x[2],x[3]])}
+ else{n.ist=k.ist;n.prevyu=k.ist;n.smeshch=(k.smeshch||0)+t*spb()}
+ k.dlit=t;d.klipy.push(n);VYB=n.id;izmeneno()}
+function kopiya(){const [d,k]=klipPoId(VYB);if(!k)return;snimok();const n=klon(k);n.id=novId('k');n.nachalo=k.nachalo+k.dlit;d.klipy.push(n);VYB=n.id;izmeneno()}
+function ubrat(){const [d,k]=klipPoId(VYB);if(!k)return;snimok();d.klipy=d.klipy.filter(x=>x!==k);VYB=null;izmeneno()}
+function gromKlipa(sh){const [,k]=klipPoId(VYB);if(!k)return;snimok();const dbv=k.grom>0?20*Math.log10(k.grom):-30;k.grom=Math.max(0,Math.min(2,Math.pow(10,(dbv+sh)/20)));izmeneno()}
+function zametka(){const [,k]=klipPoId(VYB);if(!k)return;const t=prompt('Заметка Плюсу к этому звуку (он увидит её в trek pokazat):',k.zametka||'');if(t===null)return;snimok();if(t.trim())k.zametka=t.trim();else delete k.zametka;izmeneno()}
+function zum(f,cx){const s=$('skrol'),hh=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh'));const x=(cx??s.clientWidth/2)-hh;
+ const b=(s.scrollLeft+x)/PPB;PPB=Math.max(2,Math.min(6000,PPB*f));risovat();s.scrollLeft=Math.max(0,b*PPB-x)}
+(function(){const s=$('skrol');let d0=0,p0=0;
+ s.addEventListener('touchstart',e=>{if(e.touches.length===2){d0=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);p0=PPB}},{passive:true});
+ s.addEventListener('touchmove',e=>{if(e.touches.length===2&&d0){e.preventDefault();const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+  const cx=(e.touches[0].clientX+e.touches[1].clientX)/2-s.getBoundingClientRect().left;zum(p0*d/d0/PPB,cx)}},{passive:false});
+ s.addEventListener('touchend',e=>{if(e.touches.length<2)d0=0});
+ s.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();zum(e.deltaY<0?1.15:1/1.15,e.clientX-s.getBoundingClientRect().left)}},{passive:false});
+ document.addEventListener('gesturestart',e=>e.preventDefault())})();
+(function(){const sh=$('shkala');
+ sh.addEventListener('pointerdown',e=>{e.preventDefault();sh.setPointerCapture(e.pointerId);const r=sh.getBoundingClientRect(),b0=Math.max(0,(e.clientX-r.left)/PPB);let tyan=false;
+  const hod=m=>{const b=Math.max(0,(m.clientX-r.left)/PPB);if(!tyan&&Math.abs(b-b0)*PPB<10)return;tyan=true;const a=snap(Math.min(b0,b)),z=snap(Math.max(b0,b));PA=a;PB=Math.max(a+(SNAP||.25),z);PETLYA=true;risovat()};
+  const kon=()=>{sh.removeEventListener('pointermove',hod);sh.removeEventListener('pointerup',kon);sh.removeEventListener('pointercancel',kon);
+   const c=!tyan&&(P.chasti||[]).find(c=>b0>=c.ot&&b0<c.do);
+   if(c&&Date.now()-(sh._tap||0)<380){sh._tap=0;PA=c.ot;PB=c.do;PETLYA=true;GOL=PA;risovat();golovka();tost('Петля: часть «'+c.imya+'»');if(IGRAET)perezapusk();return}
+   sh._tap=Date.now();
+   if(!tyan)postavitGolovku(snapM(b0,e));else{GOL=PA;golovka();if(IGRAET)perezapusk()}};
+  sh.addEventListener('pointermove',hod);sh.addEventListener('pointerup',kon);sh.addEventListener('pointercancel',kon)})})();
+
+// ---------- листы: дорожка ----------
+function lenta(...d){const o=$('lenta_ok');o.textContent='';for(const x of d)o.append(x);$('lenta').classList.add('on')}
+$('lenta').addEventListener('pointerdown',e=>{if(e.target.id==='lenta')$('lenta').classList.remove('on')});
+function listDorozhki(d){VYBD=d.id;vybrat(VYB,d.id);
+ const nm=el('input',{value:d.imya,style:'flex:1'});const g=el('input',{type:'range',min:'0',max:'1.5',step:'0.01'});g.value=d.grom;const gv=el('span',{tx:db(d.grom)});
+ const p=el('input',{type:'range',min:'-1',max:'1',step:'0.05'});p.value=d.pan;const pv=el('span',{tx:panTx(d.pan)});
+ let snyat=false;const s=()=>{if(!snyat){snimok();snyat=true}};
+ g.addEventListener('input',()=>{s();d.grom=+g.value;gv.textContent=db(d.grom);obnovitGrom()});p.addEventListener('input',()=>{s();d.pan=+p.value;pv.textContent=panTx(d.pan);obnovitGrom()});
+ const kids=[el('h3',{tx:'Дорожка'}),el('label',{},'Имя',nm),el('label',{},'Громкость',g,gv),el('label',{},'Панорама',p,pv)];
+ let ins=null;if(d.vid==='noty'){ins=spisokInstr(d.instr||'gm:1');kids.push(el('label',{},'Инструмент',ins))}
+ kids.push(el('div',{cls:'ryad'},el('button',{cls:'gl',tx:'Готово',onclick:()=>{if(nm.value.trim()&&nm.value.trim()!==d.imya){s();d.imya=nm.value.trim().slice(0,40)}
+  if(ins&&ins.value!==d.instr){s();d.instr=ins.value}$('lenta').classList.remove('on');if(snyat)izmeneno()}}),
+  el('button',{tx:'Убрать дорожку',onclick:()=>{if(!confirm('Убрать дорожку «'+d.imya+'» со всеми звуками?'))return;snimok();P.dorozhki=P.dorozhki.filter(x=>x!==d);VYB=null;$('lenta').classList.remove('on');izmeneno()}}),
+  el('button',{tx:'▲',title:'Выше',onclick:()=>sdvigDor(d,-1)}),el('button',{tx:'▼',title:'Ниже',onclick:()=>sdvigDor(d,1)})));
+ lenta(...kids)}
+function sdvigDor(d,n){const i=P.dorozhki.indexOf(d),j=i+n;if(j<0||j>=P.dorozhki.length)return;snimok();P.dorozhki.splice(i,1);P.dorozhki.splice(j,0,d);izmeneno()}
+const panTx=v=>Math.abs(v)<.03?'центр':(v<0?'Л ':'П ')+Math.round(Math.abs(v)*100);
+function spisokInstr(tek,s){s=s||el('select');s.textContent='';s.append(el('option',{value:'udarnye',tx:'Ударные'}));
+ for(const x of (BIB?BIB.palitra:[]))s.append(el('option',{value:'gm:'+x.nomer,tx:x.nomer+'. '+x.imya}));s.value=tek;if(!s.value)s.value='gm:1';return s}
+
+// ---------- звук: Web Audio ----------
+let AC=null,MASTER=null,IGRAET=false,ISTOCH=[],T0=0,POS0=0,TAJM=0,KADR=0,UZLY={};
+function ac(){if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();MASTER=AC.createGain();MASTER.connect(AC.destination)}if(AC.state==='suspended')AC.resume();return AC}
+async function bufer(kl){if(!kl)return null;if(BUFERY[kl])return BUFERY[kl];if(GRUZ['b'+kl])return GRUZ['b'+kl];
+ GRUZ['b'+kl]=(async()=>{const r=await fetch(BASE+'/f/'+encodeURIComponent(PID)+'/prevyu/'+encodeURIComponent(kl)+'.mp3'+svezhest());if(!r.ok)throw new Error('нет звука '+kl);
+  const a=await r.arrayBuffer();const b=await new Promise((ok,ne)=>ac().decodeAudioData(a,ok,ne));BUFERY[kl]=b;return b})().catch(e=>{GRUZ['b'+kl]=null;return null});
+ return GRUZ['b'+kl]}
+function uzelDor(d){let u=UZLY[d.id];if(!u){const g=AC.createGain(),p=AC.createStereoPanner?AC.createStereoPanner():null;if(p){g.connect(p);p.connect(MASTER)}else g.connect(MASTER);u=UZLY[d.id]={g,p}}
+ u.g.gain.value=slyshno(d)?d.grom:0;if(u.p)u.p.pan.value=d.pan;return u}
+function obnovitGrom(){if(!AC)return;for(const d of P.dorozhki)uzelDor(d)}
+// 17.12: игра «с горизонтом», как в DAW — клипы ставятся за 2,5 с до звучания, звук грузится за 12 с и выгружается, когда
+// далеко: трек Плюса — 11 дорожек по 3 минуты (в памяти целиком ~800 МБ, айфон не потянет); теперь в памяти — окно вокруг головки
+let SEGI=[],PLAN_T=0;const GORIZONT=2.5,PREDZAGR=12,PAMYAT_MB=TACH?180:500,ISPOLZ={};
+function postavit(sg,d,k,b,u,s){
+ const a=k.nachalo,z=Math.min(k.nachalo+k.dlit,sg.kon),now=AC.currentTime;let vn=Math.max(0,sg.pos-a);let kogdaK=sg.kogda+Math.max(0,a-sg.pos)*s;
+ if(kogdaK<now+0.03){const opozd=now+0.05-kogdaK;vn+=opozd/s;kogdaK=now+0.05}                       // звук пришёл поздно — с середины
+ if(a+vn>=z)return;
+ const G=k.grom??1,zvuk=!('noty' in k),fi=Math.max(zvuk?.003:0,k.fin||0),fo=Math.max(zvuk?.003:0,k.fout||0);
+ const hvost=(!zvuk&&!(k.fout>0))?2:0;let dl=(z-a-vn)*s+(z>=k.nachalo+k.dlit?hvost:0);const sm=(zvuk?(k.smeshch||0):0)+vn*s;dl=Math.min(dl,b.duration-sm);if(dl<=0.005)return;
+ const n=AC.createBufferSource();n.buffer=b;const g=AC.createGain();
+ const cs=kogdaK-vn*s,ce=cs+k.dlit*s,fi2=Math.min(fi,k.dlit*s/2),fo2=Math.min(fo,k.dlit*s/2);
+ const v0=t=>{let v=G;if(fi2>0&&t<cs+fi2)v*=Math.max(0,(t-cs)/fi2);if(fo2>0&&!hvost&&t>ce-fo2)v*=Math.max(0,(ce-t)/fo2);return v};
+ g.gain.setValueAtTime(v0(kogdaK),kogdaK);if(fi2>0&&kogdaK<cs+fi2)g.gain.linearRampToValueAtTime(G,cs+fi2);
+ if(fo2>0&&!hvost&&ce>kogdaK){const t=Math.max(kogdaK,ce-fo2);g.gain.setValueAtTime(v0(t),t);g.gain.linearRampToValueAtTime(0,ce)}
+ if(hvost&&z<k.nachalo+k.dlit){g.gain.setValueAtTime(G,kogdaK+dl-0.02);g.gain.linearRampToValueAtTime(0,kogdaK+dl)}
+ n.connect(g);g.connect(u.g);n.start(kogdaK,sm,dl);n.onended=()=>{const i=ISTOCH.indexOf(n);if(i>=0)ISTOCH.splice(i,1)};ISTOCH.push(n)}
+function planTik(){
+ if(!IGRAET||!AC)return;const now=AC.currentTime,s=spb(),nuzhno=new Set();
+ for(const sg of SEGI){
+  for(const d of P.dorozhki){const u=uzelDor(d);for(const k of d.klipy){const kl=k.prevyu;if(!kl||sg.sdelano.has(k.id))continue;
+   const z=Math.min(k.nachalo+k.dlit,sg.kon);if(z<=sg.pos){sg.sdelano.add(k.id);continue}
+   const kogdaK=sg.kogda+Math.max(0,k.nachalo-sg.pos)*s,konK=sg.kogda+(z-sg.pos)*s;
+   if(konK<now){sg.sdelano.add(k.id);continue}
+   if(kogdaK>now+PREDZAGR)continue;nuzhno.add(kl);ISPOLZ[kl]=now;
+   const b=BUFERY[kl];if(!b){bufer(kl);continue}
+   if(kogdaK>now+GORIZONT)continue;
+   sg.sdelano.add(k.id);postavit(sg,d,k,b,u,s)}}
+  if(METR){if(sg.metr===undefined)sg.metr=Math.ceil(sg.pos-1e-6);
+   for(;sg.metr<sg.kon;sg.metr++){const t=sg.kogda+(sg.metr-sg.pos)*s;if(t>now+GORIZONT)break;if(t<now)continue;const b=sg.metr;
+    const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=b%4===0?1500:1000;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(b%4===0?.5:.3,t+.002);g.gain.exponentialRampToValueAtTime(0.0001,t+.06);o.connect(g);g.connect(MASTER);o.start(t);o.stop(t+.07);
+    o.onended=()=>{const i=ISTOCH.indexOf(o);if(i>=0)ISTOCH.splice(i,1)};ISTOCH.push(o)}}}
+ SEGI=SEGI.filter(sg=>sg.kogda+(sg.kon-sg.pos)*s>now-1);
+ vygruzit(nuzhno)}
+function vygruzit(nuzhno){let mb=0;const est=Object.keys(BUFERY);for(const k of est){const b=BUFERY[k];mb+=b.length*b.numberOfChannels*4/1048576}
+ if(mb<=PAMYAT_MB)return;est.sort((a,b)=>(ISPOLZ[a]||0)-(ISPOLZ[b]||0));
+ for(const k of est){if(mb<=PAMYAT_MB*0.8)break;if(nuzhno.has(k))continue;const b=BUFERY[k];mb-=b.length*b.numberOfChannels*4/1048576;delete BUFERY[k];GRUZ['b'+k]=null}}
+async function predzagruzit(pos,sek){const s=spb(),nuzhny=new Set();
+ for(const d of P.dorozhki)for(const k of d.klipy)if(k.prevyu&&k.nachalo<pos+sek/s&&k.nachalo+k.dlit>pos)nuzhny.add(k.prevyu);
+ await Promise.all([...nuzhny].map(kl=>{ISPOLZ[kl]=AC.currentTime;return bufer(kl)}))}
+async function igrat(){
+ ac();const dolgo=setTimeout(()=>tost('Гружу звуки…'),400);
+ if(PETLYA&&PB>PA&&(GOL<PA||GOL>=PB))GOL=PA;await predzagruzit(GOL,4);clearTimeout(dolgo);
+ IGRAET=true;$('b_igraj').textContent='⏸';$('b_igraj').classList.add('on');
+ clearInterval(PLAN_T);PLAN_T=setInterval(planTik,200);start(GOL,AC.currentTime+0.06)}
+function start(pos,kogda){const kon=PETLYA&&PB>PA?PB:dlinaDolej();SEGI.push({pos,kogda,kon,sdelano:new Set()});POS0=pos;T0=kogda;planTik();
+ clearTimeout(TAJM);const do_=(kon-pos)*spb()+(kogda-AC.currentTime);
+ TAJM=setTimeout(()=>{if(!IGRAET)return;if(PETLYA&&PB>PA){const t=T0+(kon-POS0)*spb();start(PA,t)}else stop()},Math.max(0,do_*1000-120));
+ cancelAnimationFrame(KADR);const kadr=()=>{if(!IGRAET)return;const t=AC.currentTime;let p=t<T0?POS0-0:POS0+(t-T0)/spb();if(t<T0&&PETLYA)p=PB-(T0-t)/spb();GOL=Math.max(0,p);golovka();sledit();KADR=requestAnimationFrame(kadr)};kadr()}
+function stop(){IGRAET=false;clearTimeout(TAJM);clearInterval(PLAN_T);SEGI=[];cancelAnimationFrame(KADR);for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];$('b_igraj').textContent='▶';$('b_igraj').classList.remove('on');golovka()}
+async function perezapusk(){if(!IGRAET)return;const p=GOL;for(const n of ISTOCH){try{n.stop()}catch(e){}}ISTOCH=[];SEGI=[];
+ await predzagruzit(p,2);if(IGRAET)start(p,AC.currentTime+0.04)}
+function sledit(){const s=$('skrol'),hh=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh'));const x=GOL*PPB;
+ if(x<s.scrollLeft||x>s.scrollLeft+s.clientWidth-hh-30)s.scrollLeft=Math.max(0,x-40)}
+
+// ---------- добавить: звук, запись, полка, ноты ----------
+async function vylit(){clearTimeout(SOHT);if(GRYAZ||SOHR){await sohranit();let n=0;while((SOHR||GRYAZ)&&n++<40)await new Promise(r=>setTimeout(r,150))}}
+async function svezhij(){const r=await api('/api/p/'+encodeURIComponent(PID));P=r.j;VER=P.versiya;BAZA=JSON.stringify(chisto(P))}
+function dorDlyaZvuka(imya){let d=VYBD&&dorPoId(VYBD);if(!d||d.vid!=='zvuk'){d=novayaDor(imya.replace(/\.[A-Za-z0-9]{2,4}$/,'').slice(0,30)||'Звук','zvuk')}return d}
+function polozhitIst(ist,imya){const s=P.istochniki[ist];if(!s)return;snimok();const d=dorDlyaZvuka(imya);
+ const k={id:novId('k'),ist:ist,prevyu:ist,nachalo:snap(GOL),dlit:Math.max(.05,Math.round(s.sek/spb()*1000)/1000),smeshch:0,grom:1};d.klipy.push(k);VYB=k.id;VYBD=d.id;
+ P.taktov=Math.max(P.taktov,Math.ceil((k.nachalo+k.dlit)/4)+1);izmeneno()}
+async function zagruzitFayl(f,imya){
+ tost('Загружаю «'+imya+'»…',20000);statusTochka('zhdu');
+ try{await vylit();const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/zagruzit?imya='+encodeURIComponent(imya),{method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}});
+  if(!j.ok)throw new Error(j.oshibka||'не принял');await svezhij();polozhitIst(j.ist,j.info.imya||imya);tost('Положил «'+(j.info.imya||imya)+'» на такт '+(Math.floor(GOL/4)+1))}
+ catch(e){tost('Не загрузилось: '+e.message,5000);statusTochka('osh')}}
+$('z_fayl').onclick=()=>$('z_vhod').click();
+// 18.12 вариант 2: напев из Диктофона — разбор на телефоне (шлем только кладёт готовые ноты и запись)
+$('z_napev').onclick=()=>$('z_nvhod').click();
+$('z_nvhod').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const rez=$('z_nrez').value;
+ tost('Разбираю на телефоне…',20000);
+ try{const buf=await f.arrayBuffer(),ab=await new Promise((ok,ne)=>ac().decodeAudioData(buf,ok,ne));
+  const n=ab.length,x=new Float32Array(n);for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<n;i++)x[i]+=d[i]/ab.numberOfChannels}
+  const t0=performance.now(),res=NAPEV.razbor(x,ab.sampleRate,rez,P.bpm),msRazbor=Math.round(performance.now()-t0);
+  if(!res.noty.length){tost('Нот не услышал ('+(res.zametki||[]).join('; ')+') — громче или ближе к телефону',6000);return}
+  await vylit();let ist=null;
+  try{const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/zagruzit?imya='+encodeURIComponent(f.name||'napev.m4a'),{method:'POST',body:f,headers:{'Content-Type':'application/octet-stream'}});if(j.ok)ist=j.ist}catch(e){}
+  const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/napet_noty',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({noty:res.noty,lad:res.lad,rezhim:rez,instr:$('z_ninstr').value,gol:GOL,ist})});
+  await svezhij();risovat();tost((j.ok?j.tekst:'Не положил: '+j.oshibka)+' · телефон считал '+msRazbor+' мс',7000)}
+ catch(e){tost('Не разобрал: '+e.message,6000)}};
+$('z_vhod').onchange=async e=>{for(const f of [...e.target.files])await zagruzitFayl(f,f.name);e.target.value=''};
+let ZAP=null,ZAPT=0;
+const mozhnoZap=()=>!!(window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+$('z_zap').onclick=async()=>{
+ if(!mozhnoZap()){tost('Тут запись не открывается (нужна защищённая ссылка). На iPhone: Диктофон → ··· → Сохранить в Файлы → «Загрузить звук».',7000);return}
+ if(ZAP){ZAP.stop();return}
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});const ch=[];
+  ZAP=new MediaRecorder(st);ZAP.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};const t0=Date.now();
+  ZAP.onstop=async()=>{st.getTracks().forEach(t=>t.stop());clearInterval(ZAPT);$('z_vr').textContent='';$('z_zap').textContent='● Записать здесь';$('z_zap').classList.remove('on');
+   const tip=ZAP.mimeType||'audio/mp4';ZAP=null;const b=new Blob(ch,{type:tip});const d=new Date();
+   await zagruzitFayl(b,'zapis-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+(tip.includes('webm')?'.webm':tip.includes('ogg')?'.ogg':'.m4a'))};
+  ZAP.start();$('z_zap').textContent='■ Стоп';$('z_zap').classList.add('on');ZAPT=setInterval(()=>{$('z_vr').textContent='● '+((Date.now()-t0)/1000).toFixed(0)+' с'},250)}
+ catch(e){ZAP=null;tost('Микрофон не дали: '+e.message,5000)}};
+let BIB=null;
+async function biblioteka(){try{BIB=(await api('/api/biblioteka')).j}catch(e){BIB={polka:[],palitra:[],udarnye:{}}}
+ spisokInstr('gm:1',$('n_instr'));spisokInstr('gm:1',$('z_ninstr'));polkaSp()}
+function polkaSp(){const q=$('p_ishchi').value.trim().toLowerCase(),b=$('p_sp');b.textContent='';const sp=(BIB?BIB.polka:[]).filter(z=>!q||(z.imya+' '+z.vid).toLowerCase().includes(q)).slice(0,120);
+ if(!sp.length){b.append(el('div',{cls:'pod',tx:BIB&&BIB.polka.length?'Ничего не нашлось.':'Полка пустая: Плюс берёт звуки через zvukoteka beri.'}));return}
+ for(const z of sp)b.append(el('button',{onclick:()=>sPolki(z)},z.imya,el('small',{tx:(z.vid||'')+' · '+(z.licenziya||'')})))}
+$('p_ishchi').oninput=polkaSp;
+async function sPolki(z){tost('Беру с полки «'+z.imya+'»…',20000);
+ try{await vylit();const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/s-polki',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:z.id})});
+  if(!j.ok)throw new Error(j.oshibka);await svezhij();polozhitIst(j.ist,z.imya);tost('Положил «'+z.imya+'»')}catch(e){tost('Не взял: '+e.message,5000)}}
+const NOTY={C:0,D:2,E:4,F:5,G:7,A:9,B:11,H:11};
+function nota(t){if(/^\d{1,3}$/.test(t))return Math.min(127,+t);const u=BIB&&BIB.udarnye[t.toLowerCase()];if(u)return u;
+ const m=t.match(/^([A-Ha-h])([#b]?)(-?\d)$/);if(!m)throw new Error('нота «'+t+'» — как A3, C#4, Eb2');return Math.max(0,Math.min(127,(+m[3]+1)*12+NOTY[m[1].toUpperCase()]+(m[2]==='#'?1:m[2]==='b'?-1:0)))}
+$('n_dob').onclick=()=>{const ins=$('n_instr').value;let noty=[],t=0;
+ try{for(const w of $('n_noty').value.trim().split(/\s+/).filter(Boolean)){const [nt,dl]=w.split(':');const d=dl?parseFloat(dl.replace(',','.')):1;if(!(d>0))throw new Error('длина «'+w+'»');
+   if(!/^(r|p|пауза)$/i.test(nt))for(const x of nt.split('+'))noty.push([t,d,nota(x),100]);t+=d}}catch(e){tost(e.message,4000);return}
+ if(!noty.length){tost('Впиши ноты, например: A3:1 C4+E4:2 r:1');return}
+ snimok();let d=VYBD&&dorPoId(VYBD);if(!d||d.vid!=='noty'||d.instr!==ins){d=P.dorozhki.find(x=>x.vid==='noty'&&x.instr===ins&&!x.klipy.some(k=>k.nachalo<snap(GOL)+t&&k.nachalo+k.dlit>snap(GOL)))}
+ if(!d){const o=$('n_instr').selectedOptions[0];d=novayaDor(o?o.textContent.replace(/^\d+\.\s*/,''):'Ноты','noty');d.instr=ins}
+ const k={id:novId('k'),nachalo:snap(GOL),dlit:t,grom:1,noty:noty};d.klipy.push(k);VYB=k.id;VYBD=d.id;P.taktov=Math.max(P.taktov,Math.ceil((k.nachalo+t)/4)+1);izmeneno();tost('Ноты на дорожке «'+d.imya+'» — палитра озвучит их за пару секунд')};
+
+// ---------- пианоролл (Э3): ноты руками ----------
+let RK=null,RD=null,RPPB=80,RRH=TACH?20:14,RSEL=new Set(),RUNDO=[],RBYLO=null;const RKL=44;
+const IMENA=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];const imyaNoty=m=>IMENA[m%12]+(Math.floor(m/12)-1);
+function roll(d,k){RD=d;RK=k;RSEL=new Set();RUNDO=[];RBYLO=JSON.stringify(k.noty);snimok();$('roll').classList.add('on');
+ $('r_imya').textContent=imyaInstr(d)+' · '+d.imya;const sk=$('r_skrol');RPPB=Math.max(30,Math.min(400,(sk.clientWidth-RKL-20)/Math.max(4,k.dlit)));
+ rRazmer();let lo=127,hi=0;for(const n of k.noty){lo=Math.min(lo,n[2]);hi=Math.max(hi,n[2])}if(!k.noty.length){lo=57;hi=72}
+ sk.scrollTop=Math.max(0,(127-(lo+hi)/2)*RRH-sk.clientHeight/2);rRis()}
+function rDlina(){let m=RK.dlit;for(const n of RK.noty)m=Math.max(m,n[0]+n[1]);return Math.ceil(m/4+1)*4}
+function rRazmer(){const h=$('r_holst');h.style.width=(RKL+rDlina()*RPPB)+'px';h.style.height=(128*RRH)+'px'}
+function rSnimok(){RUNDO.push(JSON.stringify(RK.noty));if(RUNDO.length>100)RUNDO.shift()}
+function rRis(){const sk=$('r_skrol'),c=$('r_c'),w=sk.clientWidth,h=sk.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
+ if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.width=w+'px';c.style.height=h+'px'}
+ c.style.marginBottom=(-h)+'px';const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);const sx=sk.scrollLeft,sy=sk.scrollTop;g.fillStyle='#0E0F12';g.fillRect(0,0,w,h);
+ const m0=Math.floor(127-(sy+h)/RRH),m1=Math.ceil(127-sy/RRH);
+ for(let m=Math.max(0,m0);m<=Math.min(127,m1);m++){const y=(127-m)*RRH-sy;const ch=[1,3,6,8,10].includes(m%12);g.fillStyle=ch?'#121419':'#171a20';g.fillRect(RKL,y,w,RRH);
+  if(m%12===0){g.fillStyle='#2a2e37';g.fillRect(RKL,y+RRH-1,w,1)}}
+ const sh=SNAP>0?SNAP:0.25;for(let b=Math.floor(sx/RPPB/sh)*sh;b*RPPB-sx<w;b+=sh){const x=RKL+b*RPPB-sx;if(x<RKL)continue;
+  g.fillStyle=Math.abs(b%4)<1e-6?'#3a3f4b':Math.abs(b%1)<1e-6?'#262a33':'#1b1e25';g.fillRect(Math.round(x),0,1,h)}
+ const kx=RKL+RK.dlit*RPPB-sx;g.fillStyle='rgba(242,194,48,.5)';g.fillRect(kx,0,2,h);                         // конец клипа
+ for(let i=0;i<RK.noty.length;i++){const n=RK.noty[i],x=RKL+n[0]*RPPB-sx,y=(127-n[2])*RRH-sy,ww=Math.max(3,n[1]*RPPB-1);if(x>w||x+ww<RKL||y>h||y+RRH<0)continue;
+  g.fillStyle=RSEL.has(i)?'#ffffff':RD.cvet;g.globalAlpha=.45+.55*(n[3]/127);g.fillRect(x,y+1,ww,RRH-2);g.globalAlpha=1;g.fillStyle='rgba(0,0,0,.5)';g.fillRect(x+ww-3,y+1,3,RRH-2)}
+ for(let m=Math.max(0,m0);m<=Math.min(127,m1);m++){const y=(127-m)*RRH-sy,ch=[1,3,6,8,10].includes(m%12);g.fillStyle=ch?'#2b2e36':'#d9d6cc';g.fillRect(0,y,RKL-2,RRH-1);
+  if(m%12===0||RRH>=18&&!ch){g.fillStyle=ch?'#ccc':'#222';g.font='10px system-ui';g.textBaseline='middle';g.fillText(imyaNoty(m),3,y+RRH/2)}}
+ $('r_info').textContent=RK.noty.length+' нот'+(RSEL.size?' · выбрано '+RSEL.size:'')}
+$('r_skrol').addEventListener('scroll',()=>requestAnimationFrame(rRis),{passive:true});addEventListener('resize',()=>{if(RK)rRis()});
+let QAC=null;function bystryj(m,dl,t0,sila){if(!AC)ac();const t=t0||AC.currentTime+.01,v=.22*(sila||100)/127;const g=AC.createGain();g.connect(MASTER);
+ if(RD&&RD.instr==='udarnye'){const b=AC.createBuffer(1,AC.sampleRate*.25,AC.sampleRate),x=b.getChannelData(0);for(let i=0;i<x.length;i++)x[i]=(Math.random()*2-1)*Math.exp(-i/(AC.sampleRate*(m<40?.08:m<45?.05:.02)));
+  const s=AC.createBufferSource();s.buffer=b;const f=AC.createBiquadFilter();f.type=m<40?'lowpass':m<45?'bandpass':'highpass';f.frequency.value=m<40?150:m<45?1500:7000;s.connect(f);f.connect(g);g.gain.value=v*2;s.start(t);return}
+ const o=AC.createOscillator();o.type='triangle';o.frequency.value=440*Math.pow(2,(m-69)/12);o.connect(g);const kon=t+Math.max(.08,dl);
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.006);g.gain.setValueAtTime(v*.7,kon);g.gain.linearRampToValueAtTime(0,kon+.12);o.start(t);o.stop(kon+.15)}
+$('r_igraj').onclick=()=>{ac();const t0=AC.currentTime+.05,s=spb();for(const n of RK.noty)bystryj(n[2],n[1]*s,t0+n[0]*s,n[3])};
+function rGde(e){const sk=$('r_skrol'),r=sk.getBoundingClientRect();const x=e.clientX-r.left+sk.scrollLeft-RKL,y=e.clientY-r.top+sk.scrollTop;return {b:x/RPPB,m:127-Math.floor(y/RRH),px:x}}
+function rNota(g){for(let i=RK.noty.length-1;i>=0;i--){const n=RK.noty[i];if(n[2]===g.m&&g.b>=n[0]&&g.b<=n[0]+n[1])return i}return -1}
+let RDLINA=1;
+$('r_holst').addEventListener('pointerdown',e=>{if(e.button>0||!RK)return;const g=rGde(e);if(g.px<0){bystryj(g.m,.3);return}
+ const i=rNota(g),sn=v=>snapM(v,e);let rezh,iz,dol=null,bylo=false;e.preventDefault();$('r_holst').setPointerCapture(e.pointerId);
+ if(i<0){rSnimok();const n=[Math.max(0,SNAP>0?Math.floor(g.b/SNAP)*SNAP:g.b),RDLINA,g.m,+$('r_sila').value];RK.noty.push(n);RSEL=new Set([RK.noty.length-1]);rezh='p';iz=n.slice();bystryj(g.m,.25);bylo=true}
+ else{if(!RSEL.has(i)){RSEL=e.shiftKey?new Set([...RSEL,i]):new Set([i])}const n=RK.noty[i];iz=n.slice();rezh=(n[0]+n[1])*RPPB-g.px<(TACH?12:7)?'p':'m';bystryj(n[2],.2);
+  dol=setTimeout(()=>{if(!bylo){rSnimok();RK.noty=RK.noty.filter((_,j)=>!RSEL.has(j));RSEL=new Set();rRis();rRazmer()}},550)}
+ const ishod=RK.noty.map(n=>n.slice()),x0=e.clientX,y0=e.clientY;let snyato=i<0;
+ const hod=m=>{if(!bylo&&Math.abs(m.clientX-x0)<4&&Math.abs(m.clientY-y0)<4)return;if(!snyato){rSnimok();snyato=true}bylo=true;clearTimeout(dol);
+  const db=(m.clientX-x0)/RPPB,dm=-Math.round((m.clientY-y0)/RRH);
+  if(rezh==='p'){const n=RK.noty[i<0?RK.noty.length-1:i];n[1]=Math.max(.0625,sn(iz[0]+iz[1]+db)-iz[0]);RDLINA=n[1]}
+  else for(const j of RSEL){const n=RK.noty[j],o=ishod[j];const nm=Math.max(0,Math.min(127,o[2]+dm));if(j===i&&nm!==n[2])bystryj(nm,.15);n[0]=Math.max(0,sn(o[0]+db));n[2]=nm}
+  rRis()};
+ const kon=()=>{clearTimeout(dol);$('r_holst').removeEventListener('pointermove',hod);$('r_holst').removeEventListener('pointerup',kon);$('r_holst').removeEventListener('pointercancel',kon);rRazmer();rRis()};
+ $('r_holst').addEventListener('pointermove',hod);$('r_holst').addEventListener('pointerup',kon);$('r_holst').addEventListener('pointercancel',kon);rRis()});
+$('r_skrol').addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();RPPB=Math.max(10,Math.min(1200,RPPB*(e.deltaY<0?1.15:1/1.15)));rRazmer();rRis()}},{passive:false});
+$('r_zm').onclick=()=>{RPPB=Math.max(10,RPPB/1.4);rRazmer();rRis()};$('r_zp').onclick=()=>{RPPB=Math.min(1200,RPPB*1.4);rRazmer();rRis()};
+function rVybrannye(){return RSEL.size?[...RSEL]:RK.noty.map((_,i)=>i)}
+function rTransp(n){rSnimok();for(const i of rVybrannye()){const x=RK.noty[i];x[2]=Math.max(0,Math.min(127,x[2]+n))}rRis()}
+$('r_m12').onclick=()=>rTransp(-12);$('r_m1').onclick=()=>rTransp(-1);$('r_p1').onclick=()=>rTransp(1);$('r_p12').onclick=()=>rTransp(12);
+function rKvant(sila){rSnimok();const q=SNAP>0?SNAP:0.25;for(const i of rVybrannye()){const x=RK.noty[i],t=Math.round(x[0]/q)*q,d=Math.max(q,Math.round(x[1]/q)*q);x[0]+= (t-x[0])*sila;x[1]+=(d-x[1])*sila}rRis()}
+$('r_kv').onclick=()=>rKvant(1);$('r_kvm').onclick=()=>rKvant(.5);
+function lad(){const t=(P.lad||'').trim().toLowerCase(),M=t.match(/^([a-h])([#b]?)\s*(.*)$/);let ton=null,minor=false;
+ if(M){ton=(NOTY[M[1].toUpperCase()]+(M[2]==='#'?1:M[2]==='b'?-1:0)+12)%12;minor=/min|минор|moll|^m$/.test(M[3])}
+ const shk=(t0,mi)=>(mi?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11]).map(x=>(x+t0)%12);
+ if(ton===null){let luch=-1;for(let t0=0;t0<12;t0++)for(const mi of [false,true]){const s=shk(t0,mi);const o=RK.noty.reduce((a,n)=>a+(s.includes(n[2]%12)?n[1]:0),0);if(o>luch){luch=o;ton=t0;minor=mi}}}
+ return {ton,minor,shk:shk(ton,minor)}}
+$('r_lad').onclick=()=>{const L=lad();rSnimok();let n=0;for(const i of rVybrannye()){const x=RK.noty[i];if(L.shk.includes(x[2]%12))continue;const vv=L.shk.includes((x[2]+1)%12)?1:-1;x[2]+=vv;n++}
+ tost('Лад '+IMENA[L.ton]+(L.minor?' минор':' мажор')+(P.lad?'':' (угадал по нотам)')+': поправил '+n+' нот');rRis()};
+$('r_sila').oninput=()=>{if(!RSEL.size)return;for(const i of RSEL)RK.noty[i][3]=+$('r_sila').value;rRis()};
+$('r_sila').onpointerdown=()=>{if(RSEL.size)rSnimok()};
+$('r_del').onclick=()=>{if(!RSEL.size){tost('Выбери ноты (тап)');return}rSnimok();RK.noty=RK.noty.filter((_,j)=>!RSEL.has(j));RSEL=new Set();rRis()};
+$('r_undo').onclick=()=>{if(!RUNDO.length)return;RK.noty=JSON.parse(RUNDO.pop());RSEL=new Set();rRazmer();rRis()};
+function rZakryt(){if(!RK)return;$('roll').classList.remove('on');RK.noty.sort((a,b)=>a[0]-b[0]);for(const n of RK.noty){n[0]=Math.round(n[0]*1e4)/1e4;n[1]=Math.round(n[1]*1e4)/1e4}
+ let kon=0;for(const n of RK.noty)kon=Math.max(kon,n[0]+n[1]);if(kon>RK.dlit)RK.dlit=Math.ceil(kon*4)/4;
+ const izm=JSON.stringify(RK.noty)!==RBYLO;if(izm)delete RK.prevyu;RK=null;if(izm)izmeneno();else UNDO.pop()}
+$('r_gotovo').onclick=rZakryt;
+document.addEventListener('keydown',e=>{if(!RK||/INPUT|TEXTAREA/.test(document.activeElement.tagName))return;
+ if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();e.stopImmediatePropagation();$('r_del').click()}
+ else if(e.key==='Escape'||e.key==='Enter'){e.stopImmediatePropagation();rZakryt()}
+ else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.stopImmediatePropagation();$('r_undo').click()}
+ else if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();e.stopImmediatePropagation();rTransp((e.key==='ArrowUp'?1:-1)*(e.shiftKey?12:1))}
+ else if(e.code==='Space'){e.preventDefault();e.stopImmediatePropagation();$('r_igraj').click()}},true);
+
+// ---------- Плюс: «Связь» (лента, текст, 🔊 на телефоне) ----------
+/*NAPEV_JS*/
+/*SVYAZ_JS*/
+const SVYAZ=svyaz($('svyaz_box'),{otkuda:'panel',pered:()=>vylit(),ssylka:['↗ на весь экран','/plus'],kontekst:()=>{const [d,k]=VYB?klipPoId(VYB):[null,null];
+ return P?'трек «'+P.imya+'» ('+PID+'), головка: такт '+pozTx(GOL,1)+(k?', выбран '+k.id+' на дорожке «'+d.imya+'»':''):''}});
+
+// ---------- кнопки, клавиши, док ----------
+$('b_igraj').onclick=()=>IGRAET?stop():igrat();
+$('b_nach').onclick=()=>{postavitGolovku(PETLYA&&PB>PA?PA:0);$('skrol').scrollLeft=0};
+$('b_petlya').onclick=()=>{PETLYA=!PETLYA;if(PETLYA&&!(PB>PA)){const [,k]=VYB?klipPoId(VYB):[null,null];if(k){PA=k.nachalo;PB=k.nachalo+k.dlit}else{PA=Math.floor(GOL/4)*4;PB=PA+16}}risovat();if(IGRAET)perezapusk();
+ if(PETLYA)tost('Петля: потяни по линейке тактов, чтобы выбрать кусок')};
+$('b_metr').onclick=()=>{METR=!METR;risovat();if(IGRAET)perezapusk()};
+$('snap').onchange=e=>{SNAP=+e.target.value};
+$('b_zm').onclick=()=>zum(1/1.6);$('b_zp').onclick=()=>zum(1.6);
+$('b_zvse').onclick=()=>{const s=$('skrol');PPB=Math.max(2,Math.min(60,(s.clientWidth-HH()-20)/Math.max(16,Math.ceil(konecDolej()/4+1)*4)));risovat();s.scrollLeft=0};
+function zumKlip(){const [,k]=klipPoId(VYB);if(!k)return;const s=$('skrol');PPB=Math.max(2,Math.min(6000,(s.clientWidth-HH()-60)/Math.max(.01,k.dlit)));risovat();s.scrollLeft=Math.max(0,k.nachalo*PPB-30)}
+function obrezatDo(kraj){const [,k]=klipPoId(VYB);if(!k)return;const t=GOL-k.nachalo;if(t<=0.001||t>=k.dlit-0.001){tost('Поставь белую головку внутрь звука — обрежу по ней');return}snimok();
+ if(kraj==='l'){if('noty' in k)k.noty=k.noty.filter(n=>n[0]+n[1]>t).map(n=>n[0]<t?[0,n[1]-(t-n[0]),n[2],n[3]]:[n[0]-t,n[1],n[2],n[3]]);else k.smeshch=(k.smeshch||0)+t*spb();k.nachalo=GOL;k.dlit-=t}
+ else k.dlit=t;izmeneno()}
+function listFade(){const [,k]=klipPoId(VYB);if(!k)return;const mx=Math.min(8,k.dlit*spb()/2);let snyat=false;const s=()=>{if(!snyat){snimok();snyat=true}};
+ const ms=v=>Math.round(v*1000)+' мс';const a=el('input',{type:'range',min:'0',max:String(mx),step:'0.001'}),b=el('input',{type:'range',min:'0',max:String(mx),step:'0.001'});
+ a.value=k.fin||0;b.value=k.fout||0;const av=el('span',{tx:ms(k.fin||0)}),bv=el('span',{tx:ms(k.fout||0)});
+ a.oninput=()=>{s();k.fin=+a.value;av.textContent=ms(k.fin);risovatKlipy()};b.oninput=()=>{s();k.fout=+b.value;bv.textContent=ms(k.fout);risovatKlipy()};
+ lenta(el('h3',{tx:'Плавные края звука'}),el('label',{},'Начало',a,av),el('label',{},'Конец',b,bv),
+  el('div',{cls:'pod',tx:'Срезал звук посередине — 5–20 мс уберут щелчок; секунды — плавный вход и уход.'}),
+  el('div',{cls:'ryad'},el('button',{cls:'gl',tx:'Готово',onclick:()=>{$('lenta').classList.remove('on');if(snyat)izmeneno()}})))}
+function kopir(){const [,k]=klipPoId(VYB);if(!k)return;BUF=klon(k);$('b_vst').style.display='';tost('Скопировал — 📋 положит на головку')}
+function vstavit(){if(!BUF)return;let d=VYBD&&dorPoId(VYBD);if(!d||(d.vid==='noty')!==('noty' in BUF))d=P.dorozhki.find(x=>(x.vid==='noty')===('noty' in BUF));if(!d)return;
+ snimok();const n=klon(BUF);n.id=novId('k');n.nachalo=snap(GOL);d.klipy.push(n);VYB=n.id;VYBD=d.id;izmeneno()}
+$('b_vst').onclick=vstavit;$('v_noty').onclick=()=>{const [d,k]=klipPoId(VYB);if(k&&('noty' in k))roll(d,k)};$('v_zum').onclick=zumKlip;$('v_ol').onclick=()=>obrezatDo('l');$('v_op').onclick=()=>obrezatDo('p');$('v_fade').onclick=listFade;$('v_kopir').onclick=kopir;
+$('b_pom').onclick=()=>lenta(el('h3',{tx:'Клавиши и жесты'}),...[
+ ['Пробел','играть / стоп'],['Ctrl+колесо, щипок, − + ⤢','зум; 🔍 — к выбранному звуку'],['Тянуть звук / край','двигать / обрезать; с Shift (или Alt) — без сетки'],
+ ['S, ✂','разрезать на головке'],['[ и ]','обрезать начало / конец до головки'],['F, ◢◣','плавные края'],['Ctrl+C / Ctrl+V, ⎘ / 📋','копировать / вставить на головку'],
+ ['Ctrl+D, ⧉','повторить следом'],['Del, 🗑','убрать'],['Ctrl+Z / Ctrl+Shift+Z','отменить / вернуть'],['L, M, Home','петля, метроном, в начало'],
+ ['Линейка','тап — головка; потянуть — петля']].map(x=>el('div',{cls:'ryad'},el('b',{tx:x[0]}),el('span',{cls:'pod',tx:'— '+x[1]}))),
+ el('div',{cls:'ryad'},el('button',{cls:'gl',tx:'Понятно',onclick:()=>$('lenta').classList.remove('on')})));
+$('b_undo').onclick=otmena;$('b_redo').onclick=vozvrat;
+$('bpm').onchange=e=>{const v=Math.max(20,Math.min(300,+e.target.value||P.bpm));if(v===P.bpm)return;snimok();P.bpm=v;izmeneno()};
+$('imya').onclick=()=>{const t=prompt('Имя трека:',P.imya);if(t&&t.trim()){snimok();P.imya=t.trim().slice(0,80);izmeneno()}};
+$('b_dor').onclick=()=>{const t=prompt('Имя новой дорожки:','Дорожка '+(P.dorozhki.length+1));if(!t)return;snimok();const d=novayaDor(t.trim().slice(0,40),'zvuk');VYBD=d.id;izmeneno()};
+$('b_sobrat').onclick=async()=>{const b=$('b_sobrat');b.disabled=true;b.textContent='Свожу…';
+ try{await vylit();const {j}=await api('/api/p/'+encodeURIComponent(PID)+'/sobrat',{method:'POST'});tost(j.tekst||'Готово',7000);
+  if(j.ok&&TACH){const a=el('a',{href:BASE+'/f/'+encodeURIComponent(PID)+'/render'});a.click()}}catch(e){tost('Не свёл: '+e.message,6000)}b.disabled=false;b.textContent='Свести'};
+$('v_rez').onclick=rezat;$('v_kop').onclick=kopiya;$('v_del').onclick=ubrat;$('v_tishe').onclick=()=>gromKlipa(-1.5);$('v_gromche').onclick=()=>gromKlipa(1.5);$('v_zam').onclick=zametka;$('v_x').onclick=()=>vybrat(null);
+document.querySelectorAll('#vkl button').forEach(b=>b.onclick=()=>{const l=b.dataset.l,on=!b.classList.contains('on');
+ document.querySelectorAll('#vkl button').forEach(x=>x.classList.toggle('on',on&&x===b));$('list').classList.toggle('on',on);
+ document.querySelectorAll('#list>div').forEach(x=>x.style.display=x.dataset.l===l?'':'none');if(l==='polka')polkaSp()});
+document.addEventListener('keydown',e=>{if(RK||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;const c=e.ctrlKey||e.metaKey;
+ if(e.code==='Space'){e.preventDefault();IGRAET?stop():igrat()}
+ else if(c&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?vozvrat():otmena()}
+ else if(c&&e.key.toLowerCase()==='y'){e.preventDefault();vozvrat()}
+ else if(c&&e.key.toLowerCase()==='d'){e.preventDefault();kopiya()}
+ else if(c&&e.key.toLowerCase()==='c')kopir();
+ else if(c&&e.key.toLowerCase()==='v')vstavit();
+ else if(e.key==='['&&!c)obrezatDo('l');
+ else if(e.key===']'&&!c)obrezatDo('p');
+ else if(e.key.toLowerCase()==='f'&&!c)listFade();
+ else if((e.key==='='||e.key==='+')&&!c)zum(1.6);
+ else if(e.key==='-'&&!c)zum(1/1.6);
+ else if(e.key==='Delete'||e.key==='Backspace'){if(VYB){e.preventDefault();ubrat()}}
+ else if(e.key.toLowerCase()==='s'&&!c)rezat();
+ else if(e.key.toLowerCase()==='l')$('b_petlya').click();
+ else if(e.key.toLowerCase()==='m')$('b_metr').click();
+ else if(e.key==='Home')$('b_nach').click();
+ else if(e.key==='Escape')vybrat(null)});
+addEventListener('resize',()=>risovat());
+
+// ---------- список треков ----------
+async function spisokProektov(){$('proekty').classList.add('on');const b=$('pr_sp');b.textContent='Гружу…';
+ try{const {j}=await api('/api/proekty');b.textContent='';if(!j.length)b.append(el('div',{cls:'pod',tx:'Пока нет ни одного трека-проекта. Плюс делает их командой trek novyj, или нажми «Новый трек».'}));
+  for(const x of j)b.append(el('div',{cls:'kart',onclick:()=>otkryt(x.id)},el('div',{},el('b',{tx:x.imya}),el('br'),el('small',{tx:(x.bpm||'?')+' BPM · дорожек '+x.dorozhek+' · '+new Date(x.izmenen*1000).toLocaleString('ru-RU')})),el('span',{tx:'›'})))}
+ catch(e){b.textContent='Сервер трека не отвечает: '+e.message}}
+$('b_novyj').onclick=async()=>{const t=prompt('Имя нового трека:');if(!t||!t.trim())return;const bpm=+prompt('Темп (BPM):','120')||120;
+ try{const {j}=await api('/api/novyj',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({imya:t.trim(),bpm})});otkryt(j.id)}catch(e){tost(e.message)}};
+$('b_spisok').onclick=async()=>{await vylit();stop();spisokProektov()};
+async function otkryt(id){PID=id;history.replaceState(null,'',BASE+'/p/'+encodeURIComponent(id));$('proekty').classList.remove('on');
+ try{await svezhij()}catch(e){tost('Не открылся: '+e.message,5000);return spisokProektov()}
+ UNDO.length=0;REDO.length=0;VYB=null;VYBD=null;GOL=0;PETLYA=false;for(const k in UZLY)delete UZLY[k];
+ const s=$('skrol');PPB=Math.max(4,Math.min(60,(s.clientWidth-parseInt(getComputedStyle(document.documentElement).getPropertyValue('--hh'))-20)/Math.max(16,Math.ceil(konecDolej()/4+1)*4)));risovat()}
+if(!mozhnoZap())$('z_pod').textContent='С iPhone: Диктофон → запись → ··· → «Сохранить в Файлы», потом «Загрузить звук». Звук ляжет туда, где белая головка.';
+biblioteka().then(()=>{if(P)risovat()});
+if(PID)otkryt(PID);else spisokProektov();
+</script></body></html>'''
+
+SVYAZ_CSS = r'''.sv{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0}
+.sv-verh{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.sv-verh a{color:var(--akc);text-decoration:none;margin-left:auto;font-size:13px}
+.sv-lenta{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px 2px;-webkit-user-select:text;user-select:text;-webkit-overflow-scrolling:touch}
+.sv-m{max-width:86%;padding:8px 11px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.38;font-size:15px}
+.sv-m.ya{align-self:flex-end;background:#3a3216;border:1px solid #6b5a1c;border-bottom-right-radius:4px}
+.sv-m.plus{align-self:flex-start;background:#1D2027;border:1px solid #2A2E37;border-bottom-left-radius:4px}
+.sv-m small{display:block;color:var(--tx2);font-size:11px;margin-top:3px}
+.sv-m.igraet{outline:2px solid var(--akc)}
+.sv-pusto{color:var(--tx2);text-align:center;margin:auto;font-size:13px;padding:10px}
+.sv-vvod{display:flex;gap:6px;align-items:flex-end}
+.sv-vvod textarea{flex:1;min-height:46px;max-height:30vh;resize:none;font-size:16px}
+'''
+
+SVYAZ_JS = r'''// «Связь» (16.12, Э1–Э2): лента разговора с Плюсом, текст (диктовка айфона — 🎤 на клавиатуре), 🔊 голос Плюса на ЭТОМ
+// телефоне (своя кнопка: шлем не трогает), ⏹ — замолчать здесь. Общая для панели трека (вкладка «Плюс») и страницы /plus.
+function svyaz(root,opc){
+ opc=opc||{};const B=(location.pathname.match(/^\/k\/[A-Za-z0-9_-]+/)||[''])[0];
+ const mk=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const TACH=matchMedia('(pointer:coarse)').matches;
+ const sv=mk('div','sv'),verh=mk('div','sv-verh'),gb=mk('button',''),stopb=mk('button','ik','⏹'),pb=mk('button',''),st=mk('span','pod',''),pst=mk('span','pod sv-pom','');
+ stopb.title='Замолчать здесь (шлем не трогает)';pb.title='Телефон считает ноты напева за шлем (пульт «НАПЕВ»): шлему — ни памяти, ни процессора';verh.append(gb,stopb,pb,pst,st);
+ if(opc.ssylka){const a=mk('a','',opc.ssylka[0]);a.href=B+opc.ssylka[1];verh.append(a)}
+ const sp=mk('div','sv-lenta'),vvod=mk('div','sv-vvod'),ta=mk('textarea'),ot=mk('button','gl','Отправить');
+ ta.placeholder='Напиши Плюсу… Голосом — 🎤 на клавиатуре айфона';ta.rows=2;ta.setAttribute('enterkeyhint','send');
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition,mik=(SR&&window.isSecureContext)?mk('button','','🎤'):null;
+ vvod.append(ta);if(mik)vvod.append(mik);vvod.append(ot);
+ const pusto=mk('div','sv-pusto','Тут ваш разговор: пиши Плюсу — его ответы появятся здесь.');sp.append(pusto);
+ sv.append(verh,sp,vvod);root.append(sv);
+ let GOL=localStorage.getItem('plusGolos')==='1',ozhil=false,vklT=Date.now()/1000,och=[],igraet=null,N=-60,ctrl=null;
+ const my={},plusB={},audio=new Audio();audio.preload='auto';audio.setAttribute('playsinline','');
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}       // айфон: звук и при «Без звука»
+ const TISH='data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
+ function knopka(){gb.textContent=GOL?(ozhil?'🔊 Голос на телефоне: вкл':'🔊 Нажми — звук пойдёт'):'🔈 Голос на телефоне: выкл';gb.classList.toggle('on',GOL&&ozhil)}
+ function razbudit(){if(ozhil)return;audio.src=TISH;const p=audio.play();if(p&&p.then)p.then(()=>{ozhil=true;knopka();igrat()}).catch(()=>{});else{ozhil=true;knopka()}}
+ gb.onclick=()=>{GOL=!GOL;localStorage.setItem('plusGolos',GOL?'1':'0');if(GOL){vklT=Date.now()/1000;razbudit()}else stop();knopka();if(ctrl)ctrl.abort()};
+ document.addEventListener('pointerdown',()=>{if(GOL&&!ozhil)razbudit()},true);
+ function snyat(){if(igraet&&plusB[igraet])plusB[igraet].classList.remove('igraet');igraet=null}
+ function stop(){audio.pause();och=[];snyat()}
+ stopb.onclick=stop;
+ function igrat(){if(igraet||!och.length||!GOL||!ozhil)return;const z=och.shift();if(Date.now()/1000-z.t>60)return igrat();
+  igraet=z.k;if(plusB[z.k])plusB[z.k].classList.add('igraet');audio.src=B+'/f/telefon/'+z.fayl;
+  const p=audio.play();if(p&&p.catch)p.catch(()=>{snyat();ozhil=false;knopka()})}
+ audio.onended=()=>{if(audio.src.startsWith('data:'))return;snyat();igrat()};audio.onerror=()=>{if(audio.src.startsWith('data:'))return;snyat();igrat()};
+ const vr=t=>{const d=new Date(t*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+ function puzyr(kto,tekst,t){const b=mk('div','sv-m '+kto,tekst),m=mk('small','',vr(t));b.append(m);pusto.remove();sp.append(b);return [b,m]}
+ function prinyat(stroki,staroe){const vnizu=sp.scrollHeight-sp.scrollTop-sp.clientHeight<60;
+  for(const z of stroki){
+   if(z.kto==='ya'){const [b,m]=puzyr('ya',z.tekst,z.t);m.textContent=vr(z.t)+' ✓';my[z.id]=m}
+   else if(z.kto==='plus'){plusB[z.n]=puzyr('plus',z.tekst,z.t)[0]}
+   else if(z.kto==='sys'&&my[z.id]){const m=my[z.id];if(z.dostavleno)m.textContent=m.textContent.replace(/ ✓.*$/,'')+' ✓✓';
+    else if(z.zhdyot&&!/✓✓/.test(m.textContent))m.textContent=m.textContent.replace(/ ✓.*$/,'')+' ✓ ⏳ ждёт: у Плюса вопрос на экране'}
+   else if(z.kto==='zvuk'&&!staroe&&GOL&&z.t>=vklT-1){och.push(z);igrat()}}
+  if(vnizu||staroe)sp.scrollTop=sp.scrollHeight}
+ async function cikl(){for(;;){try{ctrl=new AbortController();
+  const r=await fetch(B+'/api/lenta?posle='+N+'&zhdat='+(N<0?0:25)+(GOL?'&golos=1':''),{cache:'no-store',signal:ctrl.signal});
+  const j=await r.json();if(N>=0&&j.n<N){N=-60;continue}prinyat(j.stroki,N<0);N=j.n;st.textContent=''}
+  catch(e){if(e.name!=='AbortError'){st.textContent='нет связи со шлемом — пробую снова';await new Promise(r=>setTimeout(r,3000))}}}}
+ async function otpravit(){const t=ta.value.trim();if(!t){ta.focus();return}ot.disabled=true;
+  try{if(opc.pered)await opc.pered();const r=await fetch(B+'/api/plusu',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({tekst:t,kontekst:opc.kontekst?opc.kontekst():'',otkuda:opc.otkuda||'svyaz'})});const j=await r.json();if(!j.ok)throw 0;ta.value='';st.textContent=''}
+  catch(e){st.textContent='Не отправилось — попробуй ещё'}ot.disabled=false}
+ ot.onclick=otpravit;ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!TACH){e.preventDefault();otpravit()}});
+ if(mik){let sl=null;mik.onclick=()=>{if(sl){sl.stop();return}const r=new SR();r.lang='ru-RU';r.interimResults=true;r.continuous=true;const bylo=ta.value?ta.value.replace(/\s*$/,' '):'';
+  r.onresult=e=>{let x='';for(let i=0;i<e.results.length;i++)x+=e.results[i][0].transcript;ta.value=bylo+x};r.onend=()=>{sl=null;mik.classList.remove('on')};r.start();sl=r;mik.classList.add('on')}}
+// 18.12: «🧠 Помощник шлема» — телефон берёт у шлема напевы из пульта и считает ноты сам (NAPEV на странице)
+ let POM=localStorage.getItem('plusPomoshnik')==='1',pomN=0,pomCtrl=null;
+ function knopkaP(){pb.textContent=POM?'🧠 Помощник: вкл'+(pomN?' · '+pomN:''):'🧠 Помощник шлема: выкл';pb.classList.toggle('on',POM)}
+ pb.onclick=()=>{POM=!POM;localStorage.setItem('plusPomoshnik',POM?'1':'0');knopkaP();if(POM)pomCikl();else if(pomCtrl)pomCtrl.abort()};
+ async function pomCikl(){while(POM){try{pomCtrl=new AbortController();
+   const r=await fetch(B+'/api/pomoshnik/zadacha?zhdat=25',{cache:'no-store',signal:pomCtrl.signal});const z=await r.json();
+   if(z.id)await pomRabota(z)}catch(e){if(e.name==='AbortError')break;await new Promise(r=>setTimeout(r,3000))}}}
+ async function pomRabota(z){let otvet={id:z.id,ok:false};
+  try{const a=await (await fetch(B+'/f/pomoshnik/'+z.id+'.wav',{cache:'no-store'})).arrayBuffer();const [x,sr]=NAPEV.wav(a);
+   const res=NAPEV.razbor(x,sr,z.rezhim,z.bpm);otvet={id:z.id,ok:true,noty:res.noty,lad:res.lad,zametki:res.zametki};pomN++;
+   pst.textContent=(z.rezhim==='ritm'?'ударов ':'нот ')+res.noty.length+(res.lad?' · '+res.lad:'')}
+  catch(e){pst.textContent='не разобрал ('+e.message+')'}
+  try{await fetch(B+'/api/pomoshnik/otvet',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(otvet)})}catch(e){}
+  knopkaP()}
+ knopkaP();if(POM)pomCikl();
+ knopka();cikl();return {fokus:()=>ta.focus()}}
+'''
+
+SVYAZ = r'''<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0E0F12">
+<title>Плюс · Связь</title>
+<style>
+:root{--bg:#0E0F12;--pan:#16181D;--pan2:#1D2027;--lin:#2A2E37;--tx:#E9E6DD;--tx2:#9AA0AC;--akc:#F2C230;--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:15px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+button{font:inherit;color:var(--tx);background:var(--pan2);border:1px solid var(--lin);border-radius:10px;padding:8px 12px;min-height:40px;cursor:pointer}
+button.on{background:var(--akc);color:#141414;border-color:var(--akc)}button.gl{background:var(--akc);color:#141414;border-color:var(--akc);font-weight:600}
+button.ik{min-width:44px}button:disabled{opacity:.5}
+textarea{font:inherit;color:var(--tx);background:#0A0B0E;border:1px solid var(--lin);border-radius:12px;padding:10px 12px}
+.pod{color:var(--tx2);font-size:12px}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding:calc(var(--top) + 10px) 10px calc(var(--bot) + 10px)}
+h1{font-size:18px;margin:0 0 8px}
+/*SVYAZ_CSS*/
+</style></head><body><div id="app"><h1>Плюс · Связь</h1><div id="sv" style="flex:1;min-height:0"></div></div>
+<script>'use strict';
+/*NAPEV_JS*/
+/*SVYAZ_JS*/
+svyaz(document.getElementById('sv'),{otkuda:'svyaz',ssylka:['🎚 Панель трека','/']});
+</script></body></html>'''
+
+NAPEV_JS = r'''// Разбор напева в странице (айфон-помощник и «напел в Диктофон»): то же, что napev в шлеме, но без нейросети — высота
+// голоса алгоритмом YIN, удары — по всплескам спектра. Ноты: [начало, длина (доли), MIDI, сила]; мягкое квантование 1/16
+// на 75 %. Без внешних файлов; считает сам телефон — шлему ни памяти, ни процессора.
+const NAPEV=(function(){
+ const SR=16000;
+ // звук любой частоты → 16 кГц моно (сначала срез выше 7 кГц, чтобы не было наложений)
+ function k16(x,sr){if(sr===SR)return Float32Array.from(x);
+  const fc=7000/sr,N=31,h=new Float32Array(N);let s=0;for(let i=0;i<N;i++){const t=i-(N-1)/2;h[i]=(t===0?2*fc:Math.sin(2*Math.PI*fc*t)/(Math.PI*t))*(0.54-0.46*Math.cos(2*Math.PI*i/(N-1)));s+=h[i]}
+  for(let i=0;i<N;i++)h[i]/=s;
+  const r=sr/SR,n=Math.floor(x.length/r),y=new Float32Array(n);
+  for(let i=0;i<n;i++){const c=i*r,c0=Math.floor(c);let a=0;for(let j=0;j<N;j++){const k=c0+j-(N-1)/2|0;if(k>=0&&k<x.length)a+=x[k]*h[j]}y[i]=a}
+  return y}
+ const kvant=(t,q=0.25,sila=0.75)=>t+(Math.round(t/q)*q-t)*sila;
+ function vDoli(noty,bpm,minDl){const d=bpm/60,out=[];
+  for(const [a,b,m,v] of noty){if((b-a)*d<minDl*0.6)continue;
+   out.push([Math.round(Math.max(0,kvant(a*d))*1e4)/1e4,Math.round(Math.max(minDl,kvant((b-a)*d))*1e4)/1e4,m,Math.round(Math.max(30,Math.min(120,45+v*80)))])}
+  return out}
+ const NM=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+ function lad(noty){let luch=-1,out=null;
+  for(let t0=0;t0<12;t0++)for(const minor of [false,true]){const shk=(minor?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11]).map(x=>(x+t0)%12);
+   let o=0;for(const n of noty){if(shk.includes(n[2]%12))o+=n[1];if(n[2]%12===t0)o+=0.5*n[1]}
+   if(o>luch){luch=o;out=NM[t0]+(minor?' minor':' major')}}
+  return out}
+ // YIN: высота каждые 20 мс (окно 40 мс, голос 60–1200 Гц)
+ function yin(x){const W=640,H=320,tmin=Math.floor(SR/1200),tmax=Math.ceil(SR/60),kadr=[];
+  const d=new Float32Array(tmax+1),c=new Float32Array(tmax+1);
+  for(let s=0;s+W+tmax<x.length;s+=H){let e=0;for(let j=0;j<W;j++)e+=x[s+j]*x[s+j];const rms=Math.sqrt(e/W);
+   for(let tau=1;tau<=tmax;tau++){let a=0;for(let j=0;j<W;j++){const v=x[s+j]-x[s+j+tau];a+=v*v}d[tau]=a}
+   let sum=0;c[0]=1;for(let tau=1;tau<=tmax;tau++){sum+=d[tau];c[tau]=sum>0?d[tau]*tau/sum:1}
+   let t=-1;for(let tau=tmin;tau<=tmax;tau++){if(c[tau]<0.15){while(tau+1<=tmax&&c[tau+1]<c[tau])tau++;t=tau;break}}
+   if(t<0){let mn=1e9;for(let tau=tmin;tau<=tmax;tau++)if(c[tau]<mn){mn=c[tau];t=tau}if(mn>0.3)t=-1}
+   let f=0;if(t>0){const a=t>1?c[t-1]:c[t],b=c[t],cc=t<tmax?c[t+1]:c[t],den=a-2*b+cc,sh=den?0.5*(a-cc)/den:0;f=SR/(t+(Math.abs(sh)<1?sh:0))}
+   kadr.push({t:s/SR,f,rms})}
+  return {kadr,shag:H/SR}}
+ function melodiya(x,bpm){
+  const {kadr,shag}=yin(x);if(!kadr.length)return {noty:[],zametki:['тишина']};
+  const mx=Math.max(...kadr.map(k=>k.rms))||1,n=kadr.length;
+  const raw=kadr.map(k=>(k.f>0&&k.rms>mx*0.08)?69+12*Math.log2(k.f/440):-1);
+  const m=raw.map((v,i)=>{if(v<0)return -1;const o=[];for(let j=i-1;j<=i+1;j++)if(j>=0&&j<n&&raw[j]>=0)o.push(raw[j]);o.sort((a,b)=>a-b);return o[o.length>>1]});
+  const rms=kadr.map(k=>k.rms);
+  // граница ноты: начало звучания; новый слог (громкость провалилась и снова выросла); высота сменилась на полтона и держится
+  const slog=k=>{if(k<2)return false;const lo=Math.min(rms[k-1],rms[k-2]),pr=Math.max(...rms.slice(Math.max(0,k-6),k-1));return rms[k]>lo*1.5&&lo<pr*0.55};
+  const granica=new Array(n).fill(false);
+  for(let k=0;k<n;k++){if(m[k]<0)continue;
+   if(k===0||m[k-1]<0)granica[k]=true;
+   else if(slog(k))granica[k]=true;
+   else if(Math.abs(m[k]-m[k-1])>=0.75&&k+2<n&&m[k+1]>=0&&m[k+2]>=0&&Math.abs(m[k+1]-m[k])<0.5&&Math.abs(m[k+2]-m[k])<0.5){
+    // подъезд голоса к ноте — не новая нота: смотрим, куда он идёт (держится ли прошлая высота)
+    granica[k]=true}}
+  const seg=[];let k=0;
+  while(k<n){if(m[k]<0){k++;continue}let e=k;while(e+1<n&&m[e+1]>=0&&!granica[e+1])e++;
+   if((e-k+1)*shag>=0.06){const hvost=m.slice(k+Math.floor((e-k+1)*0.4),e+1).filter(v=>v>=0).sort((a,b)=>a-b);
+    seg.push([kadr[k].t,kadr[e].t+shag,Math.round(hvost[hvost.length>>1]),Math.max(...rms.slice(k,e+1))/mx,granica[k]&&k>0&&m[k-1]>=0&&!slog(k)])}
+   k=e+1}
+  // подъезд: короткий кусок перед нотой, без нового слога — часть следующей ноты
+  const out=[];
+  for(const s of seg){const p=out[out.length-1];
+   if(p&&s[4]&&Math.abs(p[1]-s[0])<0.03&&(p[1]-p[0])<0.16&&!(p[2]===s[2])){p[1]=s[1];p[2]=s[2];p[3]=Math.max(p[3],s[3]);continue}
+   if(p&&s[4]&&p[2]===s[2]&&Math.abs(p[1]-s[0])<0.03){p[1]=s[1];continue}
+   out.push(s.slice(0,4))}
+  // ошибка на октаву (громкая музыка под голосом, призрак гармоники): нота за пределами напева — на октаву к середине
+  if(out.length>=3){const v=out.map(s=>s[2]).sort((a,b)=>a-b),med=v[v.length>>1];
+   for(const s of out){while(s[2]<med-7&&Math.abs(s[2]+12-med)<Math.abs(s[2]-med))s[2]+=12;while(s[2]>med+7&&Math.abs(s[2]-12-med)<Math.abs(s[2]-med))s[2]-=12}}
+  return {noty:vDoli(out,bpm,0.125),zametki:['айфон: YIN']}}
+ // FFT по месту (длина — степень двойки)
+ function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);
+   for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const ur=re[i+j],ui=im[i+j],vr=re[i+j+len/2]*cr-im[i+j+len/2]*ci,vi=re[i+j+len/2]*ci+im[i+j+len/2]*cr;
+    re[i+j]=ur+vr;im[i+j]=ui+vi;re[i+j+len/2]=ur-vr;im[i+j+len/2]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+ function spektr(x,s,N){const re=new Float32Array(N),im=new Float32Array(N);for(let j=0;j<N&&s+j<x.length;j++)re[j]=x[s+j]*(0.5-0.5*Math.cos(2*Math.PI*j/(N-1)));
+  fft(re,im);const m=new Float32Array(N/2);for(let k=0;k<N/2;k++)m[k]=Math.hypot(re[k],im[k]);return m}
+ function ritm(x,bpm){
+  const pad=Math.round(0.1*SR),y=new Float32Array(x.length+pad);y.set(x,pad);
+  const N=512,H=128,flux=[];let pred=null;
+  for(let s=0;s+N<y.length;s+=H){const m=spektr(y,s,N);let f=0;if(pred)for(let k=0;k<m.length;k++){const dd=m[k]-pred[k];if(dd>0)f+=dd}flux.push(f);pred=m}
+  if(!flux.length)return {noty:[],zametki:['тишина']};
+  const sr=flux.slice().sort((a,b)=>a-b),med=sr[sr.length>>1],fmax=sr[sr.length-1]||1,pik=Math.max(...y.map(Math.abs))||1;
+  const ons=[];let posl=-1e9;
+  for(let i=1;i<flux.length-1;i++){if(flux[i]<flux[i-1]||flux[i]<flux[i+1])continue;if(flux[i]<med+0.12*(fmax-med))continue;
+   if((i-posl)*H/SR<0.06)continue;let b=i;while(b>0&&flux[b-1]<flux[b])b--;ons.push(b*H);posl=i}
+  const noty=[];let pt=-1,ps=0;
+  for(const a of ons){const w=y.subarray(a,Math.min(y.length,a+Math.round(0.08*SR)));let sila=0;for(const v of w)sila=Math.max(sila,Math.abs(v));
+   if(w.length<256||sila<pik*0.12)continue;const t=(a-pad)/SR;if(t-pt<0.2&&sila<ps*0.6)continue;pt=t;ps=sila;
+   const M=spektr(w,0,2048);let sm=0,sf=0,niz=0;for(let k=0;k<M.length;k++){const f=k*SR/2048;sm+=M[k];sf+=M[k]*f;if(f<200)niz+=M[k]}
+   const cent=sf/(sm+1e-9),nz=niz/(sm+1e-9),mm=(nz>0.35||cent<700)?36:(cent>3200?42:38);
+   noty.push([Math.max(0,t),Math.max(0,t)+0.1,mm,Math.min(1,sila/pik)])}
+  const out=vDoli(noty,bpm,0.25);for(const n of out)n[1]=0.25;
+  return {noty:out,zametki:['айфон: ударов '+out.length]}}
+ function razbor(x,sr,rezhim,bpm){const y=k16(x,sr);let mx=0;for(const v of y)mx=Math.max(mx,Math.abs(v));
+  if(y.length<SR*0.3||mx<0.01)return {ok:true,noty:[],zametki:['тишина — голоса не слышно']};
+  const r=rezhim==='ritm'?ritm(y,bpm):melodiya(y,bpm);r.ok=true;r.lad=(rezhim!=='ritm'&&r.noty.length)?lad(r.noty):null;r.sek=Math.round(y.length/SR*100)/100;return r}
+ // WAV 16 бит из шлема (задача помощника) → [звук, частота]; без AudioContext — читаем байты сами
+ function wav(buf){const v=new DataView(buf);let o=12,sr=16000,ch=1,data=null;
+  while(o+8<=v.byteLength){const id=String.fromCharCode(v.getUint8(o),v.getUint8(o+1),v.getUint8(o+2),v.getUint8(o+3)),n=v.getUint32(o+4,true);
+   if(id==='fmt '){ch=v.getUint16(o+10,true);sr=v.getUint32(o+12,true)}if(id==='data'){data=[o+8,Math.min(n,v.byteLength-o-8)];break}o+=8+n+(n%2)}
+  if(!data)throw new Error('не WAV');const k=Math.floor(data[1]/2/ch),x=new Float32Array(k);
+  for(let i=0;i<k;i++){let a=0;for(let c=0;c<ch;c++)a+=v.getInt16(data[0]+(i*ch+c)*2,true);x[i]=a/ch/32768}return [x,sr]}
+ return {razbor,lad,k16,wav};
+})();
+'''
