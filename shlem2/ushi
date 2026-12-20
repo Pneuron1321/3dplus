@@ -1307,6 +1307,18 @@ def zoom(kind):
         say(otv or 'Кадр не получился.')
 
 
+def v_uho_kratko(tekst):
+    """Короткое сообщение моста — Александру в ухо (очередь голоса, дорожка .uho)."""
+    try:
+        os.makedirs(G_Q, exist_ok=True)
+        put = os.path.join(G_Q, '%d.uho' % time.time_ns())
+        with open(put + '.tmp', 'w') as f:
+            f.write(tekst)
+        os.replace(put + '.tmp', put)
+    except OSError:
+        pass
+
+
 def klip_gotov(t):
     """2.7.8: «клип клип клип» — мост сам сохранил два клипа; Александру в ухо коротко, что вышло."""
     try:
@@ -1981,6 +1993,8 @@ def handle(e, sluh):
         plenka('7' if t == '7' else '13', e.get('ms'))
     elif kind == 'klip':
         klip_gotov(t)
+    elif kind == 'klip_kalibr':            # 2.8.37: итог калибровки клипа — ему в ухо
+        v_uho_kratko(t)
     elif kind == 'snimok':                 # 2.8.20: снимок не вышел (вышел — только щелчок затвора из моста)
         snimok_net(t)
     elif kind == 'zahvat':

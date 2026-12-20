@@ -50,6 +50,13 @@ class TerminalOkno : Activity() {
         }
         ryad.addView(knopka("▲▲", -TerminalProkrutka.STRANICA)); ryad.addView(knopka("▲", -2))
         ryad.addView(knopka("▼", 2)); ryad.addView(knopka("▼▼", TerminalProkrutka.STRANICA)); ryad.addView(knopka("⤓ в конец", TerminalProkrutka.V_KONEC))
+        // 2.8.37 (Александр 20.12: «не могу выделить текст»): текст экрана — обычными буквами, выделяется контроллером
+        ryad.addView(Button(ctx).apply {
+            text = "📋 ТЕКСТ"; textSize = 18f; isAllCaps = false
+            setTextColor(Color.rgb(14, 16, 20)); setBackgroundColor(Color.rgb(242, 194, 48))
+            setOnClickListener { pokazatTekst() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(12, 0, 4, 0) }
+        })
         stroka = TextView(ctx).apply { setTextColor(Color.rgb(139, 147, 161)); textSize = 14f; setPadding(16, 0, 0, 0); text = "Плюс · Терминал" }
         ryad.addView(stroka)
         val w = WebView(ctx).apply {
@@ -74,8 +81,103 @@ class TerminalOkno : Activity() {
         web = w
         ves.addView(ryad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         ves.addView(w, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(ves)
+        val koren = android.widget.FrameLayout(ctx)
+        koren.addView(ves)
+        koren.addView(sdelatPanel(), android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        setContentView(koren)
         w.loadUrl(TerminalProkrutka.ADRES)
+    }
+
+    // ---- 2.8.37: текст терминала для выделения ----
+    private var panel: View? = null
+    private var tekstV: TextView? = null
+    private var skrol: android.widget.ScrollView? = null
+    private var stroki: List<String> = emptyList()
+    private var rows = 40
+    private var panelPodp: TextView? = null
+    private fun skazat(t: String) { stroka?.text = t; panelPodp?.text = t }
+
+    private fun sdelatPanel(): View {
+        val ctx = this
+        val p = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(14, 16, 20)); visibility = View.GONE }
+        val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(8, 6, 8, 6) }
+        fun k(t: String, f: () -> Unit) = Button(ctx).apply {
+            text = t; textSize = 18f; isAllCaps = false
+            setTextColor(Color.rgb(242, 194, 48)); setBackgroundColor(Color.rgb(28, 31, 38))
+            setOnClickListener { f() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(4, 0, 4, 0) }
+        }
+        r.addView(k("▲ ещё страница выше") { eshcheVyshe() })
+        r.addView(k("📋 копировать всё") { kopirovat() })
+        r.addView(k("⬇ в Загрузки") { vZagruzki() })
+        r.addView(k("✕ закрыть") { p.visibility = View.GONE })
+        val podp = TextView(ctx).apply { setTextColor(Color.rgb(139, 147, 161)); textSize = 14f; setPadding(16, 0, 0, 0)
+            text = "выдели контроллером: держи курок и веди" }
+        panelPodp = podp
+        r.addView(podp)
+        val t = TextView(ctx).apply {
+            setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE; textSize = 17f
+            setTextColor(Color.rgb(238, 242, 247)); setPadding(24, 12, 24, 24)
+        }
+        val sv = android.widget.ScrollView(ctx).apply { addView(t) }
+        p.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        p.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        panel = p; tekstV = t; skrol = sv
+        return p
+    }
+
+    /** Прочитать экран терминала: строки → в [gotovo] (на главном потоке). */
+    private fun ekran(gotovo: (List<String>) -> Unit) {
+        val w = web
+        if (w == null || !otkryt) { stroka?.text = "терминал ещё не открылся"; return }
+        w.evaluateJavascript(TerminalProkrutka.JS_EKRAN) { v ->
+            try {
+                val o = org.json.JSONObject(org.json.JSONTokener(v).nextValue() as String)
+                rows = o.optInt("rows", rows).takeIf { it > 0 } ?: rows
+                val a = o.getJSONArray("lines")
+                gotovo(TerminalProkrutka.chistye((0 until a.length()).map { a.getString(it) }))
+            } catch (e: Exception) { stroka?.text = "текст экрана не прочитался" }
+        }
+    }
+
+    private fun pokazatTekst() {
+        ekran { l ->
+            stroki = l
+            tekstV?.text = l.joinToString("\n")
+            panel?.visibility = View.VISIBLE
+            skrol?.post { skrol?.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun eshcheVyshe() {
+        listat(-TerminalProkrutka.shagovNaStranicu(rows))
+        ruka.postDelayed({
+            ekran { l ->
+                stroki = TerminalProkrutka.skleit(l, stroki)
+                tekstV?.text = stroki.joinToString("\n")
+                skrol?.post { skrol?.fullScroll(View.FOCUS_UP) }
+            }
+        }, 450)
+    }
+
+    private fun kopirovat() {
+        val t = stroki.joinToString("\n")
+        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("терминал Плюса", t))
+        skazat("скопировано: ${stroki.size} строк — вставь, где нужно")
+    }
+
+    private fun vZagruzki() {
+        val imya = "plus-terminal-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(java.util.Date()) + ".txt"
+        try {
+            val r = contentResolver
+            val uri = r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, imya)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
+            }) ?: throw IllegalStateException("Загрузки не дали файл")
+            r.openOutputStream(uri)!!.use { it.write(stroki.joinToString("\n").toByteArray(Charsets.UTF_8)) }
+            skazat("в Загрузках: $imya (${stroki.size} строк)")
+        } catch (e: Exception) { skazat("не сохранилось: ${e.message}") }
     }
 
     /** Стик Quest — ACTION_SCROLL не от мыши: копим, целые шаги — странице. Мышь (если есть) — тоже сюда. */
@@ -127,6 +229,39 @@ class TerminalProkrutka(private val chuvstvo: Float = 1.6f) {
                 "for(var i=0;i<Math.abs(n);i++){el.dispatchEvent(new WheelEvent('wheel',{deltaY:n>0?100:-100,deltaMode:0," +
                 "clientX:r.left+r.width/2,clientY:r.top+r.height/2,bubbles:true,cancelable:true}))}return 'ok'})($k)"
         }
+
+        /** 2.8.37: что сейчас на экране терминала — строками (xterm.js ttyd: window.term; запасной путь — DOM строк).
+         *  Ответ — JSON {"rows":N,"lines":[...]} строкой. */
+        const val JS_EKRAN = "(function(){try{var t=window.term;if(t&&t.buffer){var b=t.buffer.active,o=[];" +
+            "for(var i=b.viewportY;i<b.viewportY+t.rows;i++){var l=b.getLine(i);o.push(l?l.translateToString(true):'')}" +
+            "return JSON.stringify({rows:t.rows,lines:o})}var r=document.querySelector('.xterm-rows');" +
+            "if(r){var a=[];for(var k=0;k<r.children.length;k++)a.push(r.children[k].textContent||'');" +
+            "return JSON.stringify({rows:a.length,lines:a})}}catch(e){}return JSON.stringify({rows:0,lines:[]})})()"
+
+        private val STATUS_TMUX = Regex("^\\[[^\\]]+\\] \\d+:.*")
+        /** Метка места в просмотре tmux справа в первой строке («14:05:30 [20/156]»). */
+        private val METKA_TMUX = Regex("\\s{2,}(\\d\\d:\\d\\d:\\d\\d )?\\[\\d+/\\d+\\]$")
+
+        /** Строки экрана: без хвостовых пробелов и пустых строк в конце, без строки состояния tmux внизу. */
+        fun chistye(lines: List<String>): List<String> {
+            val o = lines.map { it.trimEnd() }.toMutableList()
+            if (o.isNotEmpty()) o[0] = o[0].replace(METKA_TMUX, "")
+            while (o.isNotEmpty() && o.last().isBlank()) o.removeAt(o.size - 1)
+            if (o.isNotEmpty() && STATUS_TMUX.matches(o.last())) o.removeAt(o.size - 1)
+            while (o.isNotEmpty() && o.last().isBlank()) o.removeAt(o.size - 1)
+            return o
+        }
+
+        /** Страница выше [verh] + то, что уже есть [niz]: общие строки (конец verh = начало niz) — один раз. */
+        fun skleit(verh: List<String>, niz: List<String>): List<String> {
+            for (k in minOf(verh.size, niz.size) downTo 1) {
+                if (verh.subList(verh.size - k, verh.size) == niz.subList(0, k) && (k >= 2 || k == niz.size)) return verh + niz.drop(k)
+            }
+            return verh + niz
+        }
+
+        /** Сколько шагов колеса — почти страница вверх (tmux листает 5 строк за шаг), с запасом на склейку. */
+        fun shagovNaStranicu(rows: Int) = maxOf(1, rows / 5 - 1)
 
         /** Страница «терминал не отвечает»: что поставить и что сказать. */
         fun podskazka(oshibka: String): String {

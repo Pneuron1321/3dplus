@@ -39,11 +39,14 @@ object Hub {
     val micChisto = java.util.concurrent.CopyOnWriteArrayList<(ShortArray, Int) -> Unit>()
     /** 2.8.36: режим «наедине» и голос Плюса вкл/выкл (Naedine); запомненное — из папки приложения (naedineIz). */
     @Volatile var naedine = Naedine()
+    /** 2.8.37: калибровка клипа по его голосу (KlipKalibrovka); правило — из папки приложения (naedineIz). */
+    @Volatile var klipKalibr = KlipKalibrovka()
     private var naedineF: java.io.File? = null
     @Synchronized fun naedineIz(dir: java.io.File) {
         if (naedineF != null) return
         naedineF = java.io.File(dir, "naedine.json")
         naedine = Naedine(naedineF)
+        klipKalibr = KlipKalibrovka(java.io.File(dir, "klip-kalibr"))
     }
     /** Гости эфира (/gosti…): ставит служба глаз, пока жива. */
     @Volatile var gosti: FrameServer.GostiUpr? = null

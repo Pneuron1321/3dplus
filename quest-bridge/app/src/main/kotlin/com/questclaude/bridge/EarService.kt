@@ -302,6 +302,12 @@ class EarService : Service() {
                 val dosluh = Hub.ear.dosluh
                 if (Hub.say?.govorit == true) dosluh.zakryt()      // Ава снова говорит — секунда кончилась
                 val p = phrase
+                Hub.klipKalibr.proverit()?.let { itog ->          // 2.8.37: калибровка клипа кончилась — сказать
+                    beep(Signal.Kind.KLIP)
+                    status = "Уши: $itog"
+                    Pamyat.zapis(itog)
+                    Hub.ear.post("klip_kalibr", itog)
+                }
                 if (p == null && KlipSlovo.versiya != gramVersiya) {
                     gramVersiya = KlipSlovo.versiya
                     early.reset()
@@ -329,7 +335,8 @@ class EarService : Service() {
                             val tochno = triggers.match(e.lang, heard.text, heard.confs)
                             // 2.8.19: клип — «кс-кс-кс» или «клип клип» где угодно в итоге (и «плюс плюс … клип клип» —
                             // и клип, и вызов); сам по себе, мимо выбора вызова ниже
-                            (klipIzItoga(triggers, e.lang, words) ?: tochno?.takeIf { it.action == "klip" && KlipSlovo.klip() })
+                            (klipIzItoga(triggers, e.lang, words) ?: tochno?.takeIf { it.action == "klip" && KlipSlovo.klip() &&
+                                Hub.klipKalibr.pravilo == null && !Hub.klipKalibr.idyot() })      // 2.8.37: калибровка решает сама
                                 ?.let { zapustitKlip(it, "уши") }
                             // 2.8.20: снимок — «снимок снимок» где угодно в итоге; одно «снимок» — только если включено
                             (triggers.povtor(e.lang, words, SNIMOK) ?: tochno?.takeIf { it.action == SNIMOK_ODNO && KlipNastroyki.snimokOdno })
@@ -719,7 +726,32 @@ class EarService : Service() {
         Pamyat.zapis("посреди фразы: ${h.action}")
     }
 
+    /** 2.8.37: на какие слова сработал последний клип (в журнал калибровки и память) — видно ложные. */
+    @Volatile private var klipSlova = ""
+
+    private fun slovaTekstom(words: List<Triggers.Word>) =
+        words.joinToString(" ") { if (it.word == "[unk]") "?" else "%s %.2f".format(java.util.Locale.ROOT, it.word, it.conf) }
+
     private fun klipIzItoga(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? {
+        val kk = Hub.klipKalibr
+        val svoi = t.slovaKlipa(lang)
+        if (kk.idyot()) {                                   // 2.8.37: калибровка — клипов нет, слушаем, как он говорит
+            if (kk.primer(words, svoi)) {
+                beep(Signal.Kind.HEARD)
+                status = "Уши: калибровка клипа — услышал ${kk.skolko()} из ${KlipKalibrovka.NADO}."
+                Pamyat.zapis("калибровка клипа: образец ${kk.skolko()}: ${slovaTekstom(words)}")
+            }
+            return null
+        }
+        kk.sovpadaet(words, svoi)?.let { da ->             // откалиброван — только его правило
+            if (!da) return null
+            klipSlova = slovaTekstom(words)
+            return Triggers.Hit("klip", lang, 1.0)
+        }
+        return klipPoStarym(t, lang, words)?.also { klipSlova = slovaTekstom(words) }
+    }
+
+    private fun klipPoStarym(t: Triggers, lang: String, words: List<Triggers.Word>): Triggers.Hit? {
         if (KlipSlovo.ks()) {
             val por = KlipSlovo.porogIli(t.minConf)                          // 2.8.26: порог и «все варианты» — настройкой
             t.seriya(lang, words, por, KlipSlovo.vse)?.let { return it }
@@ -744,6 +776,7 @@ class EarService : Service() {
         val now = SystemClock.uptimeMillis()
         if (now - klipBylMs < KLIP_ODIN_ZOV_MS) return
         klipBylMs = now
+        Hub.klipKalibr.zapomnitKlip("$gde: $klipSlova")      // 2.8.37: на что сработал — видно ложные
         if (KlipSlovo.proba()) {                      // 2.8.20: проба — только сигнал и счёт, клипа нет
             KlipSlovo.probaUslyshal()
             beep(Signal.Kind.KLIP_PROBA)

@@ -35,4 +35,20 @@ class TerminalOknoTest {
         assertTrue(h.contains("! apt install -y ttyd") && h.contains("/exit"))
         assertTrue(h.contains("net::err_connection_refused &lt;x>"))
     }
+
+    /** 2.8.37: текст экрана — без строки tmux и пустого хвоста; страница выше склеивается без повтора общих строк. */
+    @Test fun tekstEkrana() {
+        val ekr = listOf("● Готово.  ", "", "❯ следующая", "", "   ", "[plus] 0:claude*                \"vm\" 14:02 20-Dec-26")
+        assertEquals(listOf("● Готово.", "", "❯ следующая"), TerminalProkrutka.chistye(ekr))
+        assertEquals(listOf("строка 137", "строка 138"),
+            TerminalProkrutka.chistye(listOf("строка 137                                   14:05:30 [20/156]", "строка 138")))   // метка просмотра tmux
+        val niz = listOf("строка 30", "строка 31", "строка 32", "строка 33")
+        val verh = listOf("строка 26", "строка 27", "строка 28", "строка 29", "строка 30", "строка 31")
+        assertEquals((26..33).map { "строка $it" }, TerminalProkrutka.skleit(verh, niz))
+        assertEquals(verh + listOf("другое"), TerminalProkrutka.skleit(verh, listOf("другое")))     // общего нет — подряд
+        assertEquals(listOf("a", "x", "a", "a", "y"), TerminalProkrutka.skleit(listOf("a", "x", "a"), listOf("a", "y")))  // одна общая строка — не склеиваем (могла совпасть случайно)
+        assertEquals(7, TerminalProkrutka.shagovNaStranicu(40))
+        assertEquals(1, TerminalProkrutka.shagovNaStranicu(3))
+        assertTrue(TerminalProkrutka.JS_EKRAN.contains("window.term"))
+    }
 }

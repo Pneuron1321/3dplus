@@ -434,15 +434,31 @@ class FrameServerTest {
         assertEquals(true, ear.strimLive())
     }
 
+    /** 2.8.37: ответ /ear/klip без хвоста калибровки — старые проверки остаются как были. */
+    private fun bezKalibr(b: ByteArray) = String(b, Charsets.UTF_8).replace(Regex(",\"kalibrovka\":\\{.*\\}(,\"itog\":\"[^\"]*\")?\\}$"), "}")
+
+    @Test fun earKlipKalibrovka() {                 // 2.8.37
+        val bylo = Hub.klipKalibr
+        Hub.klipKalibr = KlipKalibrovka()
+        try {
+            val r = String(get("/ear/klip?kalibr=start").body, Charsets.UTF_8)
+            assertTrue(r, r.contains("\"kalibrovka\":{\"idyot\":true,\"sobrano\":0,\"nado\":5"))
+            assertTrue(r, r.contains("\"itog\":\"калибровка: скажи фразу клипа 5 раз"))
+            val s2 = String(get("/ear/klip?kalibr=stop").body, Charsets.UTF_8)
+            assertTrue(s2, s2.contains("мало, оставил как было") && s2.contains("\"idyot\":false"))
+            assertTrue(String(get("/ear/klip?kalibr=sbros").body, Charsets.UTF_8).contains("калибровка снята"))
+        } finally { Hub.klipKalibr = bylo }
+    }
+
     @Test fun earKlipSlovoISlyshal() {             // 2.8.17
         KlipSlovo.zanovo()
         try {
             assertEquals("{\"slovo\":\"oba\",\"fraza\":\"кс-кс-кс или клип клип\",\"primanki\":true,\"porog\":null,\"varianty\":\"strogo\",\"izmeneno\":false}",
-                String(get("/ear/klip").body, Charsets.UTF_8))
+                bezKalibr(get("/ear/klip").body))
             assertEquals("{\"slovo\":\"klip\",\"fraza\":\"клип клип клип\",\"primanki\":true,\"porog\":null,\"varianty\":\"strogo\",\"izmeneno\":true}",
-                String(get("/ear/klip?slovo=klip").body, Charsets.UTF_8))
+                bezKalibr(get("/ear/klip?slovo=klip").body))
             assertEquals("{\"slovo\":\"klip\",\"fraza\":\"клип клип клип\",\"primanki\":false,\"porog\":null,\"varianty\":\"strogo\",\"izmeneno\":true}",
-                String(get("/ear/klip?primanki=0").body, Charsets.UTF_8))
+                bezKalibr(get("/ear/klip?primanki=0").body))
             get("/ear/klip?primanki=1")
             ear.zapomnit("скс скс", listOf(1.0, 0.5), ms = 7)
             assertEquals("{\"klip\":{\"slovo\":\"klip\",\"fraza\":\"клип клип клип\",\"primanki\":true,\"porog\":null,\"varianty\":\"strogo\"},\"itogi\":[{\"ms\":7,\"t\":\"скс скс\",\"c\":[1.00,0.50]}]}",
@@ -464,12 +480,12 @@ class FrameServerTest {
     @Test fun earKlipProba() {                      // 2.8.20
         KlipSlovo.zanovo()
         try {
-            val r = String(get("/ear/klip?proba=10").body, Charsets.UTF_8)
+            val r = bezKalibr(get("/ear/klip?proba=10").body)
             assertTrue(r, r.contains("\"proba\":{\"sek\":600,\"slyshal\":0}") && r.contains("\"izmeneno\":true"))
             assertTrue(KlipSlovo.proba())
-            val r2 = String(get("/ear/klip?proba=vykl").body, Charsets.UTF_8)
+            val r2 = bezKalibr(get("/ear/klip?proba=vykl").body)
             assertTrue(r2, r2.contains("\"izmeneno\":true")); assertFalse(KlipSlovo.proba())
-            assertTrue(String(get("/ear/klip?proba=chush").body, Charsets.UTF_8).contains("\"izmeneno\":false"))
+            assertTrue(bezKalibr(get("/ear/klip?proba=chush").body).contains("\"izmeneno\":false"))
         } finally { KlipSlovo.zanovo() }
     }
 

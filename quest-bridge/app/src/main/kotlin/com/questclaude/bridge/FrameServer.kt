@@ -451,8 +451,16 @@ class FrameServer(
                 val pr = query["proba"]?.let { v -> if (v == "vykl" || v == "net") 0.0 else v.replace(',', '.').toDoubleOrNull() }
                 val izm = KlipSlovo.postavit(query["slovo"]) or KlipSlovo.postavitPrimanki(query["primanki"]) or
                     KlipSlovo.postavitProbu(pr) or KlipSlovo.postavitPorog(query["porog"], query["varianty"])   // 2.8.26
+                val kk = Hub.klipKalibr                        // 2.8.37: &kalibr=start|stop|sbros — калибровка по его голосу
+                val itog = when (query["kalibr"]) {
+                    "start" -> { kk.nachat(); "калибровка: скажи фразу клипа ${KlipKalibrovka.NADO} раз за ${KlipKalibrovka.SEK} с" }
+                    "stop" -> kk.zakonchit()
+                    "sbros" -> { kk.sbrosit(); "калибровка снята — клип по прежним правилам" }
+                    else -> null
+                }
                 reply(out, 200, "application/json; charset=utf-8",
-                    (KlipSlovo.json().dropLast(1) + ",\"izmeneno\":$izm}").toByteArray(Charsets.UTF_8))
+                    (KlipSlovo.json().dropLast(1) + ",\"izmeneno\":$izm,\"kalibrovka\":${kk.json()}" +
+                        (if (itog != null) ",\"itog\":${FrameServer.json(itog)}" else "") + "}").toByteArray(Charsets.UTF_8))
             }
             "/ear/slyshal" ->                      // 2.8.17: последние итоги грамматики ушей — как слышны слова вызова
                 reply(out, 200, "application/json; charset=utf-8",

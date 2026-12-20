@@ -117,6 +117,10 @@ class Triggers(
 
     fun seriyaAction(lang: String): String? = seriya[lang]?.action
 
+    /** 2.8.37: все слова клипа языка — «кс-кс-кс» (seriya) и «клип» (povtor клипа): для калибровки по его голосу. */
+    fun slovaKlipa(lang: String): Set<String> =
+        seriya[lang]?.slova.orEmpty() + povtory[lang].orEmpty().filter { it.action == "klip" }.map { it.slovo }
+
     class Hit(val action: String, val lang: String, val conf: Double)
 
     companion object {
