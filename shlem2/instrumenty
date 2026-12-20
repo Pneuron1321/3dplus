@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""instrumenty — записанные инструменты для треков Плюса (20.12; слепой A/B Александра: записанный рояль в куплете
+«значительно лучше» синтеза; в припеве короткие удары аккордов он выбрал синтезом — смотри по месту).
+
+  instrumenty             — что стоит
+  instrumenty ustanovit   — скачать (~320 МБ, с GitHub, в фоне можно): рояль Salamander Grand Piano V3 (3 силы × 30 нот,
+                            CC-BY 3.0 — в описание трека: «Piano: Salamander Grand Piano V3 by Alexander Holm, CC-BY 3.0»),
+                            струнные VSCO 2 CE (виолончели, альты, скрипки — sustain vibrato, CC0)
+
+В render.py — те же подписи, что у msynth.piano / msynth.strings:
+    import importlib.machinery, shutil
+    I = importlib.machinery.SourceFileLoader('instrumenty', shutil.which('instrumenty')).load_module()
+    I.zamenit(M)                      # M = msynth: piano и strings — записанные, громкость ноты как у твоего синтеза
+    # или точечно: I.piano(m, dur, vel), I.strings(m, dur, vel, att, rel, bright)
+"""
+import os, re, sys, glob, urllib.request
+import numpy as np
+
+SR = 44100
+DOM = os.environ.get('INSTRUMENTY_DIR', '/root/plus-svoe/instrumenty')
+ROYAL_URL = 'https://raw.githubusercontent.com/sfzinstruments/SalamanderGrandPiano/3382bf9496bba2486f5ab0de55a264d1dfc38404/Samples/'
+VSCO_URL = 'https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/'
+ROYAL_FAJLY = ['A0v10', 'A0v14', 'A0v6', 'A1v10', 'A1v14', 'A1v6', 'A2v10', 'A2v14', 'A2v6', 'A3v10', 'A3v14', 'A3v6', 'A4v10', 'A4v14', 'A4v6', 'A5v10', 'A5v14', 'A5v6', 'A6v10', 'A6v14', 'A6v6', 'A7v10', 'A7v14', 'A7v6', 'C1v10', 'C1v14', 'C1v6', 'C2v10', 'C2v14', 'C2v6', 'C3v10', 'C3v14', 'C3v6', 'C4v10', 'C4v14', 'C4v6', 'C5v10', 'C5v14', 'C5v6', 'C6v10', 'C6v14', 'C6v6', 'C7v10', 'C7v14', 'C7v6', 'C8v10', 'C8v14', 'C8v6', 'D#1v10', 'D#1v14', 'D#1v6', 'D#2v10', 'D#2v14', 'D#2v6', 'D#3v10', 'D#3v14', 'D#3v6', 'D#4v10', 'D#4v14', 'D#4v6', 'D#5v10', 'D#5v14', 'D#5v6', 'D#6v10', 'D#6v14', 'D#6v6', 'D#7v10', 'D#7v14', 'D#7v6', 'F#1v10', 'F#1v14', 'F#1v6', 'F#2v10', 'F#2v14', 'F#2v6', 'F#3v10', 'F#3v14', 'F#3v6', 'F#4v10', 'F#4v14', 'F#4v6', 'F#5v10', 'F#5v14', 'F#5v6', 'F#6v10', 'F#6v14', 'F#6v6', 'F#7v10', 'F#7v14', 'F#7v6']
+STRUNY_FAJLY = ['Strings/Cello Section/susvib/susvib_A2_v1_1.wav', 'Strings/Cello Section/susvib/susvib_A2_v3_1.wav', 'Strings/Cello Section/susvib/susvib_B1_v1_1.wav', 'Strings/Cello Section/susvib/susvib_B1_v3_1.wav', 'Strings/Cello Section/susvib/susvib_B3_v1_1.wav', 'Strings/Cello Section/susvib/susvib_B3_v3_1.wav', 'Strings/Cello Section/susvib/susvib_C1_v1_1.wav', 'Strings/Cello Section/susvib/susvib_C1_v3_1.wav', 'Strings/Cello Section/susvib/susvib_C3_v1_1.wav', 'Strings/Cello Section/susvib/susvib_C3_v3_1.wav', 'Strings/Cello Section/susvib/susvib_D2_v1_1.wav', 'Strings/Cello Section/susvib/susvib_D2_v3_1.wav', 'Strings/Cello Section/susvib/susvib_D4_v1_1.wav', 'Strings/Cello Section/susvib/susvib_D4_v3_1.wav', 'Strings/Cello Section/susvib/susvib_E1_v1_1.wav', 'Strings/Cello Section/susvib/susvib_E1_v1_2.wav', 'Strings/Cello Section/susvib/susvib_E1_v3_1.wav', 'Strings/Cello Section/susvib/susvib_E3_v1_1.wav', 'Strings/Cello Section/susvib/susvib_E3_v3_1.wav', 'Strings/Cello Section/susvib/susvib_F2_v1_1.wav', 'Strings/Cello Section/susvib/susvib_F2_v3_1.wav', 'Strings/Cello Section/susvib/susvib_F4_v1_1.wav', 'Strings/Cello Section/susvib/susvib_F4_v3_1.wav', 'Strings/Cello Section/susvib/susvib_G1_v1_1.wav', 'Strings/Cello Section/susvib/susvib_G1_v3_1.wav', 'Strings/Cello Section/susvib/susvib_G3_v1_1.wav', 'Strings/Cello Section/susvib/susvib_G3_v3_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_A3_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_A3_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_B2_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_B2_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_B4_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_B4_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_C2_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_C2_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_C4_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_C4_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D2_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D2_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D3_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D3_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D5_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_D5_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_E2_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_E2_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_E4_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_E4_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_F3_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_F3_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_G2_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_G2_v2_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_G4_v1_1.wav', 'Strings/Viola Section/susvib/ViolaEns_susvib_G4_v2_1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_A2_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_A2_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_A3_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_A3_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_B2_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_B2_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_B4_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_B4_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_C4_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_C4_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_D3_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_D3_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_D5_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_D5_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_E4_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_E4_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_F#3_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_F#3_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_G2_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_G2_v2.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_G4_v1.wav', 'Strings/Violin Section/susVib/VlnEns_susVib_G4_v2.wav']
+
+NOTA = {'C': 0, 'C#': 1, 'D': 2, 'D#': 3, 'E': 4, 'F': 5, 'F#': 6, 'G': 7, 'G#': 8, 'A': 9, 'A#': 10, 'B': 11}
+_zvuk, _idx = {}, {}
+
+
+def midi(imya, okt):
+    return 12 * (int(okt) + 1) + NOTA[imya]
+
+
+def ustanovit():
+    vse = [(ROYAL_URL + urllib.request.quote(f) + '.flac', os.path.join(DOM, 'royal', f + '.flac')) for f in ROYAL_FAJLY] + \
+          [(VSCO_URL + urllib.request.quote(f), os.path.join(DOM, 'struny', f)) for f in STRUNY_FAJLY]
+    n = 0
+    for url, put in vse:
+        if os.path.exists(put) and os.path.getsize(put) > 1000:
+            continue
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        with urllib.request.urlopen(url, timeout=60) as r, open(put + '.chast', 'wb') as f:
+            while True:
+                b = r.read(1 << 16)
+                if not b:
+                    break
+                f.write(b)
+        os.replace(put + '.chast', put)
+        n += 1
+        print('\r%d/%d' % (sum(os.path.exists(p) for _, p in vse), len(vse)), end='', flush=True)
+    print('\nГотово: скачано %d, всего %d файлов, %.0f МБ (%s)' % (n, len(vse), razmer() / 1e6, DOM))
+
+
+def razmer():
+    return sum(os.path.getsize(p) for p in glob.glob(os.path.join(DOM, '**', '*.*'), recursive=True))
+
+
+def _indeks():
+    if _idx:
+        return _idx
+    r = {}
+    for p in glob.glob(os.path.join(DOM, 'royal', '*.flac')):
+        m = re.match(r'(?P<n>[A-G]#?)(?P<o>\d)v(?P<v>\d+)\.flac$', os.path.basename(p))
+        if m:
+            r.setdefault(int(m.group('v')), {})[midi(m.group('n'), m.group('o'))] = p
+    s = []
+    for lo, hi, papka, shab in ((0, 55, 'Cello Section/susvib', r'susvib_(?P<n>[A-G]#?)(?P<o>\d)_v(?P<v>\d)_1\.wav$'),
+                                (55, 67, 'Viola Section/susvib', r'ViolaEns_susvib_(?P<n>[A-G]#?)(?P<o>\d)_v(?P<v>\d)_1\.wav$'),
+                                (67, 200, 'Violin Section/susVib', r'VlnEns_susVib_(?P<n>[A-G]#?)(?P<o>\d)_v(?P<v>\d)\.wav$')):
+        d = {}
+        for p in glob.glob(os.path.join(DOM, 'struny', 'Strings', papka, '*.wav')):
+            m = re.match(shab, os.path.basename(p))
+            if m:
+                d.setdefault(int(m.group('v')), {})[midi(m.group('n'), m.group('o'))] = p
+        s.append((lo, hi, d))
+    if not r or not all(d for _, _, d in s):
+        raise RuntimeError('инструменты не скачаны: instrumenty ustanovit')
+    _idx.update(royal=r, struny=s)
+    return _idx
+
+
+def _zagr(put):
+    if put not in _zvuk:
+        import soundfile as sf
+        import scipy.signal as ss
+        x, sr = sf.read(put, dtype='float32', always_2d=True)
+        x = x.T
+        x = np.vstack([x, x]) if x.shape[0] == 1 else x[:2]
+        if sr != SR:
+            x = ss.resample_poly(x, SR, sr, axis=1).astype(np.float32)
+        e = np.abs(x).max(0)
+        i = int(np.argmax(e > 0.004 * e.max()))
+        _zvuk[put] = np.ascontiguousarray(x[:, max(0, i - 20):])
+    return _zvuk[put]
+
+
+def _sdvig(x, polutona, n):
+    idx = np.arange(n) * 2 ** (polutona / 12)
+    idx = idx[idx < x.shape[1] - 1]
+    i0 = idx.astype(np.int64)
+    fr = (idx - i0).astype(np.float32)
+    y = x[:, i0] * (1 - fr) + x[:, i0 + 1] * fr
+    return np.pad(y, ((0, 0), (0, n - y.shape[1]))) if y.shape[1] < n else y
+
+
+def _blizh(sloj, m):
+    k = min(sloj, key=lambda x: abs(x - m))
+    return sloj[k], m - k
+
+
+def _lp(y, f):
+    import scipy.signal as ss
+    return ss.sosfilt(ss.butter(2, f, 'lp', fs=SR, output='sos'), y, axis=-1).astype(np.float32)
+
+
+def piano(m, dur=2.0, vel=0.8, dark=1.0):
+    """Записанный рояль, стерео (2, n). vel 0…1 — слой силы, dark > 1 — темнее."""
+    n = int(SR * dur)
+    put, d = _blizh(_indeks()['royal'][6 if vel < 0.6 else (10 if vel < 0.85 else 14)], m)
+    y = _sdvig(_zagr(put), d, n)
+    if dark > 1.0:
+        y = _lp(y, 7000 / dark)
+    t = np.arange(n) / SR
+    return (y * np.clip((dur - t) / 0.08, 0, 1) * 0.5).astype(np.float32)
+
+
+def strings(m, dur, vel=0.8, att=0.12, rel=0.35, bright=1.0):
+    """Записанная струнная группа (виолончели < 55 ≤ альты < 67 ≤ скрипки), стерео (2, n)."""
+    n = int(SR * dur)
+    d_all = next(d for lo, hi, d in _indeks()['struny'] if lo <= m < hi)
+    dyn = sorted(d_all)
+    put, d = _blizh(d_all[dyn[0] if vel < 0.65 else dyn[-1]], m)
+    y = _lp(_sdvig(_zagr(put), d, n), min(16000, 6500 * bright))
+    t = np.arange(n) / SR
+    e = np.minimum(1, t / max(att, 0.02)) ** 1.5
+    nr = int(rel * SR)
+    if nr < n:
+        e[-nr:] *= np.linspace(1, 0, nr)
+    return (y * e * 0.5).astype(np.float32)
+
+
+def _rms(x):
+    return float(np.sqrt(np.mean(np.square(x)) + 1e-12))
+
+
+def zamenit(M, chto=('piano', 'strings')):
+    """Подменить в msynth записанными; громкость каждой ноты — как у прежнего синтеза (баланс микса не плывёт)."""
+    svoi = {'piano': piano, 'strings': strings}
+    for imya in chto:
+        staryj, novyj = getattr(M, imya), svoi[imya]
+
+        def obertka(*a, _s=staryj, _n=novyj, **k):
+            y = _n(*a, **k)
+            return (y * (_rms(_s(*a, **k)) / (_rms(y) + 1e-9))).astype(np.float32)
+        setattr(M, imya, obertka)
+    return M
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['ustanovit']:
+        ustanovit()
+    elif sys.argv[1:]:
+        print(__doc__)
+    else:
+        try:
+            i = _indeks()
+            print('Стоит: рояль %d нот × %d сил, струнные %d групп; %.0f МБ в %s' % (
+                len(next(iter(i['royal'].values()))), len(i['royal']), len(i['struny']), razmer() / 1e6, DOM))
+        except RuntimeError as e:
+            print(e)
