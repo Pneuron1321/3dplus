@@ -1328,6 +1328,28 @@ def klip_strazh():
             klip_gotov(r)
 
 
+def most3_strazh():
+    """21.12 (Александр: «забываю нажать на окно Моста 3 — на стриме вид шлема вместо игры»): раз в 5 с —
+    plus-lib most3_avto_shag: окно Моста 3 не активно N минут (по умолчанию 3) — игра в эфир; вернулся — обычный режим.
+    В ухо не говорим: он видит по окну."""
+    sost = {}
+    while True:
+        time.sleep(5)
+        m = PlusLib.modul()
+        if m is None or not hasattr(m, 'most3_avto_shag'):
+            continue
+        try:
+            r = m.most3_avto_shag(sost)
+        except Exception as e:
+            print(time.strftime('%H:%M:%S'), 'Мост 3, авто-эфир:', type(e).__name__, e, flush=True)
+            time.sleep(30)
+            continue
+        if r == 'igra':
+            print(time.strftime('%H:%M:%S'), 'Мост 3: окно не активно — игра в эфир сама', flush=True)
+        elif r == 'fokus':
+            print(time.strftime('%H:%M:%S'), 'Мост 3: вернулся к окну — обычный режим эфира', flush=True)
+
+
 def v_uho_kratko(tekst):
     """Короткое сообщение моста — Александру в ухо (очередь голоса, дорожка .uho)."""
     try:
@@ -3590,6 +3612,7 @@ def main():
     chat = Chat(plus_alive)
     chat.start()
     threading.Thread(target=klip_strazh, daemon=True).start()   # 20.12: клип по его откалиброванной фразе
+    threading.Thread(target=most3_strazh, daemon=True).start()  # 21.12: забыл окно Моста 3 — игра в эфир сама
     ChatKick(chat).start()                # 29.10: чаты Kick и YouTube — туда же
     ChatYoutube(chat).start()
     while True:

@@ -21,6 +21,7 @@
                              полки, НЕ в эфир: zvukoteka и dirizher учёбу не берут
   razbor stemy ТРЕК [golos] — разложить: голос / барабаны / бас / остальное (Demucs htdemucs; golos — голос и минус);
                              мп3 — в «Музыка/Plus-treki» как «plus-stem-ТРЕК - barabany.mp3» (деки их видят); ND — нельзя
+  razbor priemy ОБРАЗЕЦ [--zapisat] — приёмы образца в книгу приёмов (то же, что obrazec priemy)
   razbor ustanovka         — что стоит, чего нет, и строки установки
 ТРЕК — часть имени (как у deki) или путь к файлу. Паспорта — в /root/muzyka/.razbor/ (JSON, их читает и Плюс).
 Разбирать можно любой трек; резать на полку — только свободный (как zvukoteka vyrezat); стемы чужого трека — для деки
@@ -52,7 +53,8 @@ MAKS_SEK = 720
 
 # UV_LINK_MODE=copy: в proot жёсткие ссылки запрещены (uv по умолчанию ставит ими — «Operation not permitted»)
 USTANOVKA = ['! uv venv --python 3.12 /opt/razbor',
-             '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python librosa',
+             # matplotlib (21.12): картинки спектра и сетки по тактам — Плюс смотрит на звук глазами
+             '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python librosa matplotlib',
              # torch — только для процессора: с PyPI на ARM-Linux он тянет весь CUDA (гигабайты; в шлеме NVIDIA нет)
              # одной версии с torchaudio (для Arm он есть только до 2.11) — иначе zvukogen не загрузит torchaudio
              '! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchaudio==2.11.0',
@@ -1002,6 +1004,11 @@ def glavnaya(a):
     if not a or a[0] in ('-h', '--help', 'pomosh'):
         return 0, __doc__.strip()
     cmd = a[0].lower()
+    if cmd == 'priemy':                    # 21.12: приёмы образца в книгу — живёт в obrazec (там паспорта и устройство)
+        ob = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'obrazec')
+        ob = ob if os.path.exists(ob) else '/usr/local/bin/obrazec'
+        r = subprocess.run([sys.executable, '-I', ob, 'priemy'] + a[1:], capture_output=True, text=True)
+        return r.returncode, (r.stdout + r.stderr).strip()
     if cmd == 'ustanovka':
         try:
             import librosa
@@ -1017,6 +1024,9 @@ def glavnaya(a):
         t = subprocess.run([py, '-c', 'import torch; print(torch.__version__)'], capture_output=True, text=True)
         if t.returncode == 0 and '+cu' in t.stdout:
             d += '; torch %s — сборка для видеокарты (лишние гигабайты, в шлеме NVIDIA нет)' % t.stdout.strip()
+        mp = 'matplotlib — есть' if subprocess.run([py, '-c', 'import matplotlib'], capture_output=True).returncode == 0 \
+            else 'matplotlib — нет: ! UV_LINK_MODE=copy uv pip install --python /opt/razbor/bin/python matplotlib'
+        d += '; ' + mp
         nt = 'ноты (учёба) — есть' if subprocess.run([py, '-c', 'import basic_pitch, onnxruntime, pretty_midi'],
                                                     capture_output=True).returncode == 0 else 'ноты (учёба) — нет'
         return 0, '%s; %s; %s.\nСтроки установки (каждую — отдельно):\n%s\nНоты (учёба):\n%s' % (

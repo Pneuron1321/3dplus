@@ -10,6 +10,10 @@
                                    бочки/малого/хэтов по 16-м, перекаты, ритм и глайды 808, длина петли, смены
                                    гармонии, место голосу; стемы и звук сразу удаляются
   obrazec uroki                  — общее у образцов против твоего последнего трека: чему учиться
+  obrazec priemy "Артист — Название" | WAV [--zapisat]
+                                 — приёмы образца (что в нём заметно на фоне других): ЧТО и ЗАЧЕМ; --zapisat — в книгу
+                                   приёмов /root/plus-svoe/ucheba/kniga-priemov.md (ОТКУДА, ГДЕ ПРОБОВАЛ); нет устройства —
+                                   сначала разберёт (Demucs, вне эфира)
   obrazec popravit WAV [ОТ] [polputi]
                                  — баланс к диапазону образцов: полосы вне их диапазона — к краю (polputi — полпути;
                                    внутри — твой вкус), громче всех — тише; рядом …-popravleno.wav
@@ -18,7 +22,7 @@
 
 Образец — планка звука, не шаблон: мелодии и строки не берём. Тяжёлое — не во время эфира.
 Темп: «звук» — по ударам фрагмента; «строки» — по началам строк (×2 — счёт трэпа); совпали ±2 % — надёжно."""
-import json, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+import json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 try:
     import numpy as np
     import librosa
@@ -534,6 +538,126 @@ def sravnit(put, ot=None):
         print('Все числа в диапазоне образцов — дальше решает ухо.')
 
 
+KNIGA = os.environ.get('OBRAZEC_KNIGA', '/root/plus-svoe/ucheba/kniga-priemov.md')
+
+
+def priemy_iz(imya, p, U):
+    """Приёмы образца — что в нём заметно на фоне других разобранных (медиана), с ЧТО и ЗАЧЕМ. Числа, не ноты."""
+    u = p.get('ustrojstvo') or {}
+    def med(k, src='u'):
+        v = [(x.get('ustrojstvo') or {}).get(k) if src == 'u' else x.get(k) for x in U]
+        v = [x for x in v if isinstance(x, (int, float))]
+        return float(np.median(v)) if v else None
+    out = []
+    def dob(chto, zachem):
+        out.append({'chto': chto, 'zachem': zachem})
+    sn = (u.get('setka') or {}).get('malyj', '')
+    udary = [i for i, c in enumerate(sn) if c in 'xo']
+    if udary == [8] or (udary and set(udary) <= {7, 8, 9} and len(udary) == 1):
+        dob('малый раз в такт, на 3-ю долю — половинный счёт', 'тяжёлое медленное ощущение даже на быстром темпе; голосу просторно')
+    elif {4, 12} <= set(udary) and len(udary) <= 3:
+        dob('малый на 2-ю и 4-ю доли', 'прямой качающий счёт, под который кивают')
+    elif len(udary) >= 3:
+        dob('малый с подбивками: %d позиций в такте (%s)' % (len(udary), sn), 'раскачка и движение внутри такта')
+    hn, pk = u.get('het_na_takt'), u.get('perekaty_na_takt')
+    if isinstance(pk, (int, float)) and pk >= 6:
+        dob('хэты с перекатами: ~%.0f ударов мимо 16-х на такт (триоли, 32-е), всего ~%.0f в такте' % (pk, hn or 0),
+            'живой пульс, подводит к сильной доле; перекат — как вдох перед ударом')
+    elif isinstance(hn, (int, float)) and hn <= 7:
+        dob('хэты редко: ~%.0f в такте (8-е или четверти)' % hn, 'простор; вес на голосе и 808')
+    g, zv, nt = u.get('808_glajdov'), u.get('808_zvuchit_dolya'), u.get('808_not_na_takt')
+    if isinstance(g, (int, float)) and g >= 6:
+        dob('808 скользит: %d глайдов за 30 с' % g, 'бас поёт и связывает ноты — сам как мелодия')
+    if isinstance(zv, (int, float)) and zv <= 0.75:
+        dob('808 с паузами: звучит %.0f%% времени' % (100 * zv), 'выпавший бас — дыхание; возврат бьёт сильнее')
+    if isinstance(nt, (int, float)) and nt >= 3.5:
+        dob('808 ритмичный: %.1f нот в такте (%s)' % (nt, u.get('808_setka', '')), '808 работает как барабан, держит грув')
+    elif isinstance(nt, (int, float)) and nt <= 1.5:
+        dob('808 длинными нотами: %.1f на такт' % nt, 'держит низ и не спорит с голосом')
+    pl = u.get('petlya_taktov')
+    if pl == 1:
+        dob('петля в один такт', 'гипноз повтора; развитие несёт голос и выпадения')
+    elif pl in (4, 8) or pl == '>8':
+        dob('длинная петля: %s тактов' % pl, 'история в самой гармонии, не надоедает')
+    sm = u.get('smen_garmonii_na_takt')
+    if isinstance(sm, (int, float)) and sm <= 0.2:
+        dob('гармония почти стоит: %.2f смен на такт' % sm, 'дрон и напряжение, всё внимание — ритму и голосу')
+    elif isinstance(sm, (int, float)) and sm >= 1.0:
+        dob('гармония меняется часто: %.2f смен на такт' % sm, 'движение и эмоция в самой петле')
+    k = u.get('karta') or {}
+    for st, nm in (('drums', 'барабаны'), ('bass', '808/бас')):
+        r = k.get(st, '')
+        vyp = [i + 1 for i, c in enumerate(r) if c in ' ░']
+        if vyp and len(vyp) < len(r):
+            dob('%s выпадают в тактах %s из %d' % (nm, ', '.join(map(str, vyp[:6])), len(r)),
+                'динамика внутри 30 с: выдох перед возвратом, без новых звуков')
+    pg = u.get('petlya_pod_golosom_db')
+    if isinstance(pg, (int, float)) and pg <= -1.5:
+        dob('петля уступает голосу: 1–4 кГц тише на %.1f дБ, когда он звучит' % -pg, 'голос читается без лишней громкости')
+    for kl, nm, porog, tekst_v, tekst_n in (
+            ('verh_2_6k', 'верх 2–6 кГц', 2.0, ('яркий верх', 'режет и цепляет, но на телефоне осторожно'),
+             ('тёмный верх', 'тепло и не режет на телефоне; воздух дают только хэты')),
+            ('shirina_db', 'ширина', 3.0, ('широкая картина', 'объём; низ, бочка и голос — в центре'),
+             ('узкая картина', 'плотно и по центру — как кассета/мемфис')),
+            ('sub_20_60', 'саб 20–60 Гц', 2.0, ('много саба', 'низ давит в клубе и в наушниках'),
+             ('саба мало, тело выше', 'бас слышно даже на телефоне'))):
+        v, m = p.get(kl), med(kl, 'p')
+        if isinstance(v, (int, float)) and m is not None and abs(v - m) >= porog:
+            t_, z_ = tekst_v if v > m else tekst_n
+            dob('%s: %s %.1f дБ (у образцов обычно %.1f)' % (t_, nm, v, m), z_)
+    return out
+
+
+def priemy(a):
+    zapis = '--zapisat' in a
+    a = [x for x in a if x != '--zapisat']
+    zapros = ' '.join(a).strip()
+    P = pasporta()
+    naid = [k for k in P if zapros.lower() in k.lower()] if zapros else []
+    if zapros and os.path.exists(zapros):
+        ustr_komanda([zapros])
+        sv = json.load(open(SVOJ, encoding='utf-8'))
+        imya, p = 'твой трек ' + os.path.basename(zapros), {'ustrojstvo': sv['ustrojstvo'], 'bpm': sv['bpm']}
+    elif naid and P[naid[0]].get('ustrojstvo'):
+        imya, p = naid[0], P[naid[0]]
+    elif zapros:
+        print('Устройства «%s» ещё нет — разбираю (Demucs, ~2 мин, вне эфира).' % zapros)
+        if ustr_komanda(a) != 0:
+            return 1
+        P = pasporta()
+        naid = [k for k in P if zapros.lower() in k.lower()] or [max(P, key=lambda k: len(set(k.lower().split()) & set(zapros.lower().split())))]
+        imya, p = naid[0], P[naid[0]]
+    else:
+        print('obrazec priemy "Артист — Название" [--zapisat]')
+        return 1
+    U = [x for k, x in P.items() if k != imya and x.get('ustrojstvo')]
+    pr = priemy_iz(imya, p, U)
+    if not pr:
+        print('%s: ничего заметного на фоне %d образцов — слушай ухом.' % (imya, len(U)))
+        return 0
+    print('Приёмы «%s» (на фоне %d разобранных образцов; ноты и строки не берём):' % (imya, len(U)))
+    for i, x in enumerate(pr, 1):
+        print('  %d. %s — %s' % (i, x['chto'], x['zachem']))
+    if not zapis:
+        print('Записать в книгу приёмов: obrazec priemy "%s" --zapisat' % imya)
+        return 0
+    try:
+        bylo = open(KNIGA, encoding='utf-8').read()
+    except OSError:
+        bylo = '# Книга приёмов — знание из разборов, не шаблоны\n'
+    # один и тот же приём из другого образца — тоже в книгу: второй источник подтверждает приём
+    novye = [x for x in pr if 'ЧТО: %s\n  ЗАЧЕМ: %s\n  ОТКУДА: %s\n' % (x['chto'], x['zachem'], imya) not in bylo]
+    if novye:
+        os.makedirs(os.path.dirname(KNIGA), exist_ok=True)
+        with open(KNIGA, 'a', encoding='utf-8') as f:
+            f.write('\n## %s (obrazec priemy, %s)\n' % (imya, time.strftime('%d.%m.%Y')))
+            for x in novye:
+                f.write('- **%s**\n  ЧТО: %s\n  ЗАЧЕМ: %s\n  ОТКУДА: %s\n  ГДЕ ПРОБОВАЛ: —\n' % (
+                    x['chto'].split(':')[0], x['chto'], x['zachem'], imya))
+    print('В книгу: %d новых (%d уже были) — %s' % (len(novye), len(pr) - len(novye), KNIGA))
+    return 0
+
+
 if __name__ == '__main__':
     a = sys.argv[1:]
     if not a or a[0] in ('-h', '--help'):
@@ -548,6 +672,11 @@ if __name__ == '__main__':
             print(e); sys.exit(1)
     elif a[0] == 'uroki':
         uroki()
+    elif a[0] == 'priemy':
+        try:
+            sys.exit(priemy(a[1:]))
+        except RuntimeError as e:
+            print(e); sys.exit(1)
     elif a[0] == 'popravit' and len(a) > 1:
         pol = 'polputi' not in a
         a = [x for x in a if x != 'polputi']

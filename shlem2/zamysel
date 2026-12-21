@@ -4,7 +4,12 @@
   zamysel                 — 3 разных замысла (стиль, темп, тональность, петля, звук, форма, поворот, тема хука)
   zamysel STIL [N]        — N замыслов одного стиля (стили: zamysel stili)
   zamysel stili           — карточки стилей: образцы, что в них главное, ловушки
-  zamysel vzyal "СТИЛЬ ТЕМП ТОНАЛЬНОСТЬ ПЕТЛЯ"   — записать, что начал трек (следующие замыслы уйдут от этого)
+  zamysel vzyal "СТИЛЬ ТЕМП ТОНАЛЬНОСТЬ ПЕТЛЯ" [novoe "…"] [priemy "приём; приём"]
+                          — записать, что начал трек (следующие замыслы уйдут от этого)
+  zamysel priemy          — что zamysel видит в книге приёмов (/root/plus-svoe/ucheba/kniga-priemov.md)
+
+В каждом замысле — 2–3 приёма из книги, из РАЗНЫХ образцов (недавно взятые — в последнюю очередь), и одно НОВОЕ.
+Книгу пополняет `obrazec priemy "Артист — Название" --zapisat` и сам Плюс.
   zamysel istoriya        — что уже было
 
 Карточки — по общему знанию жанров, не по замеру: цифры образца (темп, тональность, громкость) снимай `razbor` с
@@ -12,10 +17,15 @@
 import json
 import os
 import random
+import re
 import sys
 import time
 
 ISTORIYA = os.environ.get('ZAMYSEL_ISTORIYA', '/root/plus-svoe/zamysly.jsonl')
+# 21.12 (Плюс и Александр: «пользоваться разборами как мастерством, а не шаблоном»): книга приёмов — ЧТО/ЗАЧЕМ/ОТКУДА;
+# в каждый замысел — 2–3 приёма из РАЗНЫХ образцов + одно НОВОЕ. Похоже на источник в начале — можно (Александр:
+# «потом в работе сделаем непохожим»); не повторять одни и те же приёмы трек за треком.
+KNIGA = os.environ.get('ZAMYSEL_KNIGA', '/root/plus-svoe/ucheba/kniga-priemov.md')
 
 STILI = {
     'memphis': dict(
@@ -92,6 +102,57 @@ NOVOE = ['звук: полевая запись (улица, дождь, шаг�
          'форма: бит-свитч — вторая половина в другом темпе', 'форма: начать с голоса без бита (а капелла 4 такта)']
 
 
+def priemy_knigi(put=None):
+    """Приёмы из книги: пункт — «N.», «- **…**» или заголовок ###; источник — после «ОТКУДА», иначе ближайший
+    заголовок # / ## выше. Книгу Плюс пишет как удобно — разбор мягкий."""
+    try:
+        stroki = open(put or KNIGA, encoding='utf-8').read().split('\n')
+    except OSError:
+        return []
+    nachalo = re.compile(r'^\s*(\d+[.)]\s+|[-*]\s+\*\*|#{3,4}\s+)')
+    out, razdel, cur = [], '', None
+    def zakryt():
+        if cur and cur['imya']:
+            m = re.search(r'ОТКУДА\W*\s*(.+)', cur['tekst'])
+            cur['otkuda'] = (m.group(1) if m else razdel).strip()[:80]
+            out.append(cur)
+    for l in stroki:
+        if re.match(r'^#{1,2}\s', l):
+            zakryt(); cur = None
+            razdel = l.lstrip('# ').strip()
+            continue
+        if nachalo.match(l):
+            zakryt()
+            imya = re.sub(r'^\s*(\d+[.)]\s+|[-*]\s+|#{3,4}\s+)', '', l).replace('**', '').strip()
+            cur = {'imya': imya[:110], 'tekst': l + '\n'}
+        elif cur is not None:
+            cur['tekst'] += l + '\n'
+    zakryt()
+    return out
+
+
+KATEGORII = ('петл', '808', 'бас', 'малый', 'хэт', 'бочк', 'верх', 'картин', 'ширин', 'гармон', 'саб', 'барабан', 'голос')
+
+
+def vybrat_priemy(rng, bylo, kniga, n=None):
+    """2–3 приёма из разных источников; недавно взятые — в последнюю очередь."""
+    if not kniga:
+        return []
+    n = n or rng.choice((2, 3))
+    pokaz = lambda p: p['imya'] + (' (' + p['otkuda'] + ')' if p['otkuda'] else '')
+    nedavno = {re.sub(r' \([^()]*\)$', '', x) for b in bylo[-6:] for x in (b.get('priemy') or [])}
+    svezhie = [p for p in kniga if p['imya'] not in nedavno] or list(kniga)
+    rng.shuffle(svezhie)
+    vzyato, istochniki, kategorii = [], set(), set()
+    for p in svezhie:                     # разные образцы и разные части бита (не «петля в 1 такт» + «длинная петля»)
+        kat = next((k for k in KATEGORII if k in p['imya'].lower()), p['imya'])
+        if p['otkuda'] not in istochniki and kat not in kategorii:
+            vzyato.append(p); istochniki.add(p['otkuda']); kategorii.add(kat)
+        if len(vzyato) == n:
+            break
+    return [pokaz(p) for p in vzyato]
+
+
 def istoriya():
     try:
         return [json.loads(l) for l in open(ISTORIYA, encoding='utf-8') if l.strip()]
@@ -99,8 +160,9 @@ def istoriya():
         return []
 
 
-def zamysel(stil=None, rng=random, bylo=None):
+def zamysel(stil=None, rng=random, bylo=None, kniga=None):
     bylo = bylo if bylo is not None else istoriya()
+    kniga = priemy_knigi() if kniga is None else kniga
     nedavno = bylo[-3:]
     st_nedavno = [b.get('stil') for b in bylo[-2:]]
     if stil is None:
@@ -119,6 +181,7 @@ def zamysel(stil=None, rng=random, bylo=None):
     bylo_novoe = [b.get('novoe') for b in bylo]
     novoe = rng.choice([n for n in NOVOE if n not in bylo_novoe] or NOVOE)
     return dict(stil=stil, imya=k['imya'], temp=rng.choice(var_t), ton=ton.split()[0], lad=' '.join(ton.split()[1:]), novoe=novoe,
+                priemy=vybrat_priemy(rng, bylo, kniga),
                 petlya=rng.choice(petli), forma=rng.choice(FORMY), povorot=rng.choice(POVOROTY), tema=rng.choice(TEMY),
                 obrazcy=k['obrazcy'], glavnoe=k['glavnoe'], golos=k['golos'], lovushka=k['lovushka'])
 
@@ -128,6 +191,8 @@ def pechat(z, n=None):
     print('   петля: %s' % z['petlya'])
     print('   форма: %s · поворот: %s' % (z['forma'], z['povorot']))
     print('   тема хука: %s' % z['tema'])
+    for p in z.get('priemy') or []:
+        print('   приём из книги: %s' % p)
     print('   НОВОЕ (чего ещё не было): %s' % z['novoe'])
     print('   главное в стиле: %s' % z['glavnoe'])
     print('   голос Александра: %s · ловушка: %s' % (z['golos'], z['lovushka']))
@@ -139,14 +204,23 @@ if __name__ == '__main__':
         for s, k in STILI.items():
             print('%s — %s (%d–%d BPM): %s\n   образцы: %s\n   ловушка: %s' % (s, k['imya'], k['temp'][0], k['temp'][1],
                                                                        k['glavnoe'], k['obrazcy'], k['lovushka']))
+    elif a[:1] == ['priemy']:
+        kn = priemy_knigi()
+        print('В книге %d приёмов из %d источников (%s):' % (len(kn), len({p['otkuda'] for p in kn}), KNIGA))
+        for p in kn:
+            print('  %s — %s' % (p['imya'], p['otkuda']))
     elif a[:1] == ['istoriya']:
         for b in istoriya()[-10:]:
             print(time.strftime('%d.%m', time.localtime(b.get('t', 0))), b.get('stil'), b.get('temp'), b.get('ton'), b.get('petlya'))
     elif a[:1] == ['vzyal'] and len(a) > 1:
         tekst, _, nov = ' '.join(a[1:]).partition(' novoe ')   # zamysel vzyal "СТИЛЬ ТЕМП ТОН ПЕТЛЯ" novoe "что нового"
+        nov, _, pr = nov.partition(' priemy ')                  # … priemy "приём 1; приём 2" — следующие замыслы возьмут другие
+        tekst, _, pr0 = tekst.partition(' priemy ')
+        pr = pr or pr0
         sl = tekst.split(None, 3)
         z = {'t': time.time(), 'stil': sl[0] if sl else '', 'temp': int(sl[1]) if len(sl) > 1 and sl[1].isdigit() else None,
-             'ton': sl[2] if len(sl) > 2 else '', 'petlya': sl[3] if len(sl) > 3 else '', 'novoe': nov}
+             'ton': sl[2] if len(sl) > 2 else '', 'petlya': sl[3] if len(sl) > 3 else '', 'novoe': nov,
+             'priemy': [x.strip() for x in pr.split(';') if x.strip()]}
         os.makedirs(os.path.dirname(ISTORIYA), exist_ok=True)
         with open(ISTORIYA, 'a', encoding='utf-8') as f:
             f.write(json.dumps(z, ensure_ascii=False) + '\n')
