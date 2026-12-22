@@ -2231,7 +2231,7 @@ def demon():
         threading.Thread(target=g.gotovit, daemon=True).start()
     threading.Thread(target=g.progret, daemon=True).start()
     threading.Thread(target=g.slushat_mik, daemon=True).start()
-    st = os.path.getmtime(ME)
+    st = versii()
     n = 0
     while True:
         try:
@@ -2240,14 +2240,14 @@ def demon():
             log('сбой шага:', type(e).__name__, e)
         n += 1
         if n % 50 == 0:                      # ~2 с: обновили golos — перезапуск в тишине
-            try:
-                nov = os.path.getmtime(ME)
-            except OSError:
-                nov = st
+            nov = versii()
             if nov != st and not g.q and not g.igrok:
                 time.sleep(1)
                 try:
-                    compile(open(ME).read(), ME, 'exec')
+                    for f in (ME, TITR):
+                        if os.path.exists(f):
+                            with open(f, encoding='utf-8') as fh:
+                                compile(fh.read(), f, 'exec')
                     log('golos обновлён — перезапуск')
                     z.close()
                     os.execv(sys.executable, [sys.executable, ME])
@@ -2255,6 +2255,17 @@ def demon():
                     log('новый golos с ошибкой:', e)
                     st = nov
         time.sleep(0.04)
+
+
+def versii():
+    """Время правки golos и titr: titr загружен модулем один раз, и без перезапуска подписи шли бы старым кодом (22.12)."""
+    out = []
+    for f in (ME, TITR):
+        try:
+            out.append(os.path.getmtime(f))
+        except OSError:
+            out.append(None)
+    return out
 
 
 def proba(tekst):
