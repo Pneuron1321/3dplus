@@ -1535,6 +1535,23 @@ _PL = r'(?:п?люс|plus)'
 _RAZD = r'[\s,.!?…:;«»"\'-]*'
 SOVED = re.compile(r'^' + _RAZD + r'(?:' + _PL + r'[\s,.!?…-]+' + _PL + r'[\s,.!?…-]+)?'
                    r'(?:со[\s-]*ве[дт][уюо][щш]\w*|со[\s-]*вед\w*|co[\s-]?host\w*)(?!\w)' + _RAZD, re.I)
+# 22.12 (Александр): «кул кул» — ей напрямую, минуя Плюса: мост 2.8.39 помечает фразу how "ved"; без него — «плюс плюс, кул кул…».
+KUL = re.compile(r'^' + _RAZD + r'(?:' + _PL + r'[\s,.!?…-]+' + _PL + r'[\s,.!?…-]+)?' + r'(?:кул[ьл]?|cool|kul|kool|coul)[\s,.!?…«»\"-]*(?:кул[ьл]?|cool|kul|kool|coul)(?![а-яёa-z])[\s,.!?…:;»\"-]*', re.I)
+# так Whisper пишет «кул кул» без подсказки — срезаем, только когда зов уже услышал мост
+KUL_KRIVO = re.compile(r'^' + _RAZD + r'(?:ку\w{0,3}[\s,-]*ку\w{0,3}|кук\w{0,3}|кулак\w*|гу-?гу|у-ку|пульку|пойко\w*)(?!\w)' + _RAZD, re.I)
+KUL_LOZHNO = re.compile(r'^' + _RAZD + r'(круто|гол|укол|куда|кулак|стул|сколько|только|кола|был)[\s,.!-]+\1(?!\w)', re.I)
+
+
+def kul(t):
+    try:
+        subprocess.Popen([VED_BIN, 'kul', '--', t], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=open('/tmp/vedushchiy-sprosi.log', 'a'), start_new_session=True)
+        return True
+    except OSError as e:
+        print(time.strftime('%H:%M:%S'), 'кул-кул не запустился:', type(e).__name__, flush=True)
+        return False
+
+
 # управление соведущей (Плюс выполняет vedushchiy vkl/vykl/kazhdye): «соведущий, давай», «соведущего выключи»
 SOVED_KOMANDA = re.compile(r'^(?:давай|раз в \d+|каждые \d+|вкл\w*|выкл\w*|включ\w*|выключ\w*|отключ\w*|'
                            r'замолч\w*|не нужн\w*|пока не|хватит)(?!\w)', re.I)
@@ -1900,6 +1917,7 @@ def handle(e, sluh):
         propustit()
     elif kind == 'pauza':               # 2.8.5: «плюс пауза» из моста — пауза / продолжить
         pauza_golosa()
+    k_ney = kind == 'text' and e.get('how') == 'ved'      # «кул кул» услышал мост
     chek = kind == 'chek'           # «чек чек плюс»: плёнка уйдёт и без слов
     lead, syroy = 0.0, ''           # слова вызова, с; текст Whisper как есть
     if kind in ('text', 'chek'):
@@ -1969,18 +1987,29 @@ def handle(e, sluh):
             w, t = None, ''
         if w:
             t = w.strip(' .!?…').strip()
-            if chuzhoy_razgovor(t, syroy, dosluh, lead):
+            if not k_ney and chuzhoy_razgovor(t, syroy, dosluh, lead):
                 print(time.strftime('%H:%M:%S'), 'чужой разговор (не по-русски, без «плюс») — не отправляю', flush=True)
                 fraza_zapis(e, 'chuzhoy')
                 if not chek:
                     return
-        elif rech_f < 0.25 and not t:
+        elif rech_f < 0.25 and not t and not k_ney:
             print(time.strftime('%H:%M:%S'),
                   'речи нет — не отправляю', flush=True)
             if not chek:
                 return
-        elif not t and not chek:
+        elif not t and not chek and not k_ney:
             say('Не расслышал.')
+    if k_ney or kind == 'text' and t and KUL.match(t):
+        signal(G_DALSHE)                     # Плюс, если говорил, договаривает: звали не его
+        if k_ney and KUL_LOZHNO.match(syroy or t):
+            print(time.strftime('%H:%M:%S'), 'это не «кул кул» — не передаю:', t[:60], flush=True)
+            return
+        ost = KUL.sub('', t, count=1) if KUL.match(t) else KUL_KRIVO.sub('', t, count=1) if k_ney else t
+        ved_dialog(t, 'ved')
+        print(time.strftime('%H:%M:%S'), 'кул-кул:', ost[:80] or '(позвал)', flush=True)
+        if kul(ost.strip()):
+            metka('vpisal', e['id'])
+        return
     if kind == 'text' and t and VO_FRAZE.search(t):
         t = komandy_vo_fraze(t)          # 02.12: «плюс тихо / мимо» посреди фразы
         if not t:

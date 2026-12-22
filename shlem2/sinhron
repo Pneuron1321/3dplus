@@ -35,6 +35,7 @@ import http.client
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -120,8 +121,13 @@ KOROTKIE = re.compile(r'^\W*(?:спасибо|thank you|thanks|you|ага|угу
 # Подсказка Whisper — имена письмом того языка, на котором голос говорил в прошлый раз. Игре — никакой:
 # 16.10 русская подсказка заставила Whisper писать английскую игру по-русски («Мы близко к победе» —
 # и перевод «на русский» второй строкой), а на шуме он повторял саму подсказку («Саша, Александр, Твич»).
-NAMES = 'Плюс, Саша, Александр, GTA, Twitch. '
-NAMES_EN = 'Plus, Sasha, Alexander, GTA, Twitch. '
+# 22.12: «Кул-кул» — зов смешной соведущей (Александр: «обращаться к ней и включать не через Плюса»). С подсказкой Whisper
+# узнаёт его в 18 случаях из 20, без неё — в 6; «круто-круто» не путает (проба четырьмя голосами).
+NAMES = 'Плюс, Кул-кул, Саша, Александр, GTA, Twitch. '
+NAMES_EN = 'Plus, Cool-cool, Sasha, Alexander, GTA, Twitch. '
+KUL_RE = re.compile(r'(?:кул[ьл]?|cool|kul|kool|coul)[\s,.!?…«»\"-]*(?:кул[ьл]?|cool|kul|kool|coul)(?![а-яёa-z])[\s,.!?…:;»\"-]*', re.I)
+KUL_KONEC = 2.0        # с: столько тишины после зова и фразы — отдать ей
+VED_BIN = os.environ.get('SINHRON_VED', '/usr/local/bin/vedushchiy')
 # Слова вызова Плюса — не в кадр: «плюс плюс», «копи-копи», «плюс, тихо» вырезаются из текста, остальное идёт как
 # есть. 19.10 ночью было «вся фраза в окне вызова — мимо», и разговор с Плюсом пропал из субтитров целиком —
 # Александр: «я думал, ты уберёшь только сами триггер-фразы».
@@ -298,6 +304,7 @@ class Sinhron:
         self.staroe = False                   # приложение без /titry/rech (старше 2.5.0)
         # черновик → чистовик
         self.id_da = None                     # мост понимает реплики (/titr ответил "id":true) — None: ещё не знаю
+        self.kul_bufer = None                 # «кул-кул, …»: [что после зова, когда был последний кусок]
         self.repliki = {}                     # голос → открытая реплика
         self.repl_po_id = {}                  # id → реплика (и закрытые — пока живут)
         self.n_repl = 0
@@ -499,6 +506,8 @@ class Sinhron:
         self.poslednee[f.golos] = (tekst, time.time())
         self.prompt[f.golos] = tekst[-200:]
         self.yaz[f.golos] = yazyk
+        if f.golos == 'ya':
+            self.kul_kusok(tekst)
         with self.lock:
             meta = self._v_repliku(f, tekst, yazyk)
             self.perevod.append((f.golos, tekst, yazyk, time.time(), meta))
@@ -536,6 +545,10 @@ class Sinhron:
         """Тишина после реплики — вся реплика полной моделью одним запросом; строка заменяется чистовиком."""
         while True:
             time.sleep(0.25 * SEK)
+            b = self.kul_bufer
+            if b and time.time() - b[1] >= KUL_KONEC * SEK and not any(f.golos == 'ya' for f in list(self.ochered)):
+                self.kul_bufer = None
+                self.kul(b[0])
             r = None
             with self.lock:
                 now = time.time()
@@ -560,6 +573,23 @@ class Sinhron:
                 self.schet['oshibok'] += 1
                 self.oshibka = 'чистовик: %s %s' % (type(e).__name__, str(e)[:60])
                 log(self.oshibka)
+
+    def kul_kusok(self, tekst):
+        """Кусок его речи: зов — начать собирать, дальше — всё подряд, пока не помолчит KUL_KONEC."""
+        m = KUL_RE.search(tekst)
+        if m:
+            self.kul_bufer = [tekst[m.end():], time.time()]
+        elif self.kul_bufer:
+            self.kul_bufer = [self.kul_bufer[0] + ' ' + tekst, time.time()]
+
+    def kul(self, tekst):
+        """«Кул-кул, …» в его речи — смешной соведущей: всё, что после зова (vedushchiy сам отсеет повтор из ушей моста)."""
+        try:
+            subprocess.Popen([VED_BIN, 'kul', '--', tekst.strip()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            log('кул-кул: передала соведущей')
+        except OSError as e:
+            log('кул-кул:', type(e).__name__)
 
     def _chist_byudzhet(self, cena):
         now = time.time()
@@ -646,7 +676,7 @@ class Sinhron:
                 t = re.sub(r'\s{2,}', ' ', KOMANDA_RE.sub(' ', t)).strip(' ,.!-—')
                 if len(slova(t)) < 1:
                     continue
-            if (GALLYU.search(t) or (KOROTKIE.match(t) and nsp > 0.3) or cr > 2.4 or ekho(t, podskazka)
+            if (GALLYU.search(t) or (KOROTKIE.match(t) and nsp > 0.3) or cr > 2.4 or ekho(t, podskazka) and not (ya and nsp < 0.3 and KUL_RE.fullmatch(t))
                     or ya and mezhdometiya(t)
                     or podpis_zvuka(t) or igra and (len(set(slova(t))) <= 1 or GALLYU_IGRA.search(t))):
                 self.schet['vydumki'] += 1

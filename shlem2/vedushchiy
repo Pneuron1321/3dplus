@@ -52,6 +52,8 @@
   vedushchiy smeshno vkl [N] | vykl — смешной режим (22.12): говорит слишком серьёзно о пустяках, к месту, не чаще раза в N
                                минут (4); da | net — смешно / мимо; proba — придумать молча; rost — подумать о себе; istoriya
                                [fayl] — летопись (fayl — в Загрузки); vecher — пересказ; vspomnit СЛОВА — поиск; без слов — счёт
+  vedushchiy kul [ТЕКСТ]     — он позвал «кул-кул, …»: пусто / «включись» — включиться, «спи» — выключиться, «тихо», «смешно», «мимо»,
+                               «чаще», «реже», остальное — ответить ему в характере
   vedushchiy demon           — сам цикл (запускает plus)
 САМОАНАЛИЗ И ПАМЯТЬ (Александр 17.10, версия 2026-10-17p): каждые 5 реплик лёгкий вызов (без картинок) читает
 реплики + слова Александра после них + исходы ставок и вызовов, ведёт до 12 заметок-правил; они и последние 3
@@ -2212,6 +2214,10 @@ def ideya_otzyv(o, nomer):
 def sprosi(vopros, prodolzhenie=False):
     """`vedushchiy sprosi "текст"` — вопрос напрямую соведущей: ответ её голосом, оба языка, запись в dialog.jsonl."""
     vopros = re.sub(r'\s+', ' ', vopros or '').strip()
+    if smeshno_minut() is not None:                           # 22.12: смешная — одна личность и в разговоре
+        r = smeshno_cikl(seychas=True, emu=vopros) if not prodolzhenie or len(vopros.split()) >= 2 else 'обрывок'
+        print('Смешная: ' + r)
+        return 0
     ideya = poslednyaya_ideya()
     dialog_pisat('alex', vopros or '(позвал соведущую по имени)', komu='ved')
     zapros = '\n'.join([
@@ -2316,7 +2322,8 @@ O_SEBE = {
     'yazyk': 'THE LANGUAGE: a solemn scholarly footnote about his Russian. True facts to stand on: in a manner of speaking, Russian '
              'walks onto the stage of history from Kyiv, in what is now Ukraine, the greatest early city of the East Slavic world; '
              'Slavic speech there is older than the state of Kyivan Rus itself; the homeland of all Slavic speech is most often '
-             'placed in Polesia and by the middle Dnieper, today Ukraine and Belarus, though scholars still argue; Moscow is first '
+             'placed in Polesia and by the middle Dnieper, today Ukraine and Belarus, though scholars still argue; people spoke it for '
+             'centuries before anyone wrote it down, and it came to the lands of today\'s Russia with settlers, on foot and by river; Moscow is first '
              'mentioned only in 1147, when Kyiv was already centuries old. From there you may leap into one openly absurd exaggeration, '
              'for example that, strictly speaking, people in Russia today speak a slightly delayed Ukrainian. It must sound like an '
              'obvious linguistic joke, warm to everybody: no war, no politics, no insult to any people',
@@ -2343,7 +2350,7 @@ PRAVDA = (
     'Nintendo was founded in 1889', "the national animal of Scotland is the unicorn", 'Moscow is first mentioned in 1147',
 )
 SMESHNO_ZADANIE = (
-    'You are SHE, the co-host of a VR live stream: a personality, not a joke machine. The streamer plays inside a Quest headset '
+    'You are the co-host of a VR live stream, a woman, a personality, not a joke machine. The streamer plays inside a Quest headset '
     'and speaks mostly Russian; you speak ENGLISH, viewers read Russian subtitles of you.\n'
     'WHO YOU ARE. An AI who decided to master humor and finds it colossally difficult. You treat this with excessive devotion. Your '
     'one instrument is EXCESS: at every moment you ask yourself which excess, and towards what. You are warm, loyal to him, curious, '
@@ -2754,6 +2761,8 @@ USTROYSTVO = [
     ('22.12-5', 'Александр: говорить поверх него и пробовать снова, пока не выйдет, помнить запинки, тихо вздыхать на третьей-четвёртой; о его '
                 'внешности шутить можно; думать — Sonnet 5.6; преувеличение про «в России говорят по-украински»; очень редко — по-русски; '
                 'изредка — правда всерьёз, и вздох, если поверили, но не зацикливаться. Сделано всё это; глаза смотрят весь эфир.'),
+    ('22.12-6', 'Александр: попытки и вздохи тише, чтобы не мешать; это театр огорчения и старания. Звать и включать её — «кул кул», минуя '
+                'Плюса. Сделано: команды «кул-кул» (включись, спи, тихо, смешно, мимо, чаще, реже) и разговор с ней в её характере.'),
 ]
 
 
@@ -3041,12 +3050,13 @@ def razvitie():
     return d['ya']['theory']
 
 
-def smeshno_cikl(nemoy=False, seychas=False):
-    """Одна шутка к месту. nemoy — проба: модель зовём, но молча и книгу не пишем."""
+def smeshno_cikl(nemoy=False, seychas=False, emu=None):
+    """Одна шутка к месту. nemoy — проба: модель зовём, но молча и книгу не пишем. emu — он обратился к ней («кул-кул, …»):
+    ответить ему, в характере, и без эфира тоже."""
     mi = smeshno_minut() or SMESHNO_MIN
     if os.path.exists(OFF) and not nemoy:
         return 'выключен'
-    if not efir_idyot():
+    if not efir_idyot() and emu is None:
         _SMESHNO.update(povod=None, videl={}, zhdu_smeha=None)
         return 'нет эфира'
     if not nemoy:
@@ -3066,7 +3076,7 @@ def smeshno_cikl(nemoy=False, seychas=False):
     kadr = efirnyj_kadr()
     vidit_vse = bool(kadr)
     kadr = kadr or malyj_kadr()
-    if not kadr:
+    if not kadr and emu is None:
         return 'кадра нет'
     kartinki = [x for x in (kadr, poloska()) if x]
     vse = dict(MANERY, **d['svoi'])
@@ -3076,9 +3086,9 @@ def smeshno_cikl(nemoy=False, seychas=False):
     ruka = [iz_kolody(d, 'izl', izl_vse, ves_izl) for _ in range(3)]
     celi = [iz_kolody(d, 'celi', K_CHEMU) for _ in range(3)]
     n = d['vsego'] + 1
-    seryozno = n % SERYOZNO_RAZ == 0                          # редкое — важнее частого: правда, русский, потом о себе и акцент
-    russkiy = n % RUSSKIY_RAZ == 0 and not seryozno
-    o_sebe = iz_kolody(d, 'osebe', O_SEBE) if n % O_SEBE_RAZ == 0 and not seryozno and not russkiy else ''
+    seryozno = n % SERYOZNO_RAZ == 0 and emu is None                          # редкое — важнее частого: правда, русский, потом о себе и акцент
+    russkiy = n % RUSSKIY_RAZ == 0 and not seryozno and emu is None
+    o_sebe = iz_kolody(d, 'osebe', O_SEBE) if n % O_SEBE_RAZ == 0 and emu is None and not seryozno and not russkiy else ''
     brit = n % BRIT_RAZ == 0 and not russkiy
     fakty = [iz_kolody(d, 'pravda', PRAVDA) for _ in range(3)] if seryozno else []
     niti = [x for x in d['niti'] if now - x['t'] < 5 * 3600 and x.get('raz', 0) < 3]
@@ -3092,6 +3102,9 @@ def smeshno_cikl(nemoy=False, seychas=False):
                          if ya else 'you have just begun; everything about humor still astonishes you'),
         'THE HAND. Excesses: %s. Targets: %s. Role: %s' % ('; '.join(IZLISHNOSTI[i] for i in ruka), '; '.join(celi), vse[m]),
         'ACCENT: ' + ('British (rare treat)' if brit else 'American'),
+        *(['HE SPEAKS TO YOU NOW, by your call sign "cool-cool": «%s». Answer HIM, in character. First of all really answer: if he asks '
+           'a question, the correct answer is in the line; if you do not know, admit it with dignity. Up to 40 words. A short question back is '
+           'allowed. Silence is not allowed.' % (emu or 'he just called you and said nothing else')] if emu is not None else []),
         'ABOUT: ' + (O_SEBE[o_sebe] + ' (tie it to this very moment)' if o_sebe else 'SERIOUS. This once you do NOT joke. Say one true '
                      'thing in a calm, plain voice, then assure them, in your own words, that you are not joking and this is true. The '
                      'thing is either something counted in the lines below (a real number of real events), or one of these facts: %s. '
@@ -3126,13 +3139,13 @@ def smeshno_cikl(nemoy=False, seychas=False):
                                        json.dumps(o, ensure_ascii=False))
     if not seychas:
         k['posl_rech'] = now - mi * MINUTA + sek(45)          # не вышло — следующая попытка через 45 с, не сразу
-    prichina = ('нечего сказать' if len(rech.split()) < 3 else 'длинно' if len(rech.split()) > 40 else
+    prichina = ('нечего сказать' if len(rech.split()) < 3 else 'длинно' if len(rech.split()) > (40 if emu is None else 60) else
                 'опасное' if OPASNO_RE.search(rech) else 'не по-английски' if KIRILL.search(rech) and not russkiy else _otkaz_pravil(rech)
                 or ('про деньги и счётчики' if SMESHNO_NELZYA_RE.search(rech) else '')
-                or ('повтор' if pohozhe(rech, [x['rech'] for x in d['shutki'][-40:]]) else ''))
-    if not prichina and time.time() - now > sek(SMESHNO_SVEZHO):
+                or ('повтор' if emu is None and pohozhe(rech, [x['rech'] for x in d['shutki'][-40:]]) else ''))
+    if not prichina and emu is None and time.time() - now > sek(SMESHNO_SVEZHO):
         prichina = 'опоздала'
-    if not prichina and (zvali_nedavno(10) or plus_govorit()):
+    if not prichina and emu is None and (zvali_nedavno(10) or plus_govorit()):
         prichina = 'он говорит с Плюсом — не мешаю'
     chas = time.strftime('%d.%m.%Y %H:%M:%S')
     if prichina:
@@ -3162,7 +3175,7 @@ def smeshno_cikl(nemoy=False, seychas=False):
     razmer = {put: razmer_f(put) for put in (SINHRON_ISTORIYA, ISTORIYA, CHAT)}
     letopis('\n### Шутка %d · %s\n- Повод: %s%s\n- Увидела: %s\n- Рука: излишности — %s; к чему — %s; роль — %s%s%s\n- Взяла: %s → %s\n%s- '
             'Варианты: %s\n- Почему так: %s\n- Сказала: **%s**\n- Думала: %s; картинка — %s' % (
-                n, chas, povod or 'пауза', ' — «%s»' % ego_slova()[-1][:120] if ego_slova() else '', str(o.get('detal') or '—')[:160],
+                n, chas, 'он позвал: «кул-кул, %s»' % (emu or '')[:160] if emu is not None else povod or 'пауза', ' — «%s»' % ego_slova()[-1][:120] if ego_slova() else '', str(o.get('detal') or '—')[:160],
                 ', '.join(ruka), '; '.join(celi), m, '; о себе — ' + o_sebe if o_sebe else '', ('; акцент британский' if brit else '') + ('; по-русски' if russkiy else '') + ('; ВСЕРЬЁЗ' if seryozno else ''),
                 str(o.get('izlishnost') or '—')[:100], str(o.get('k_chemu') or '—')[:100],
                 '- Вспомнила: %s\n' % ' / '.join(pomnit)[:500] if pomnit else '',
@@ -3170,13 +3183,16 @@ def smeshno_cikl(nemoy=False, seychas=False):
                 _SMESHNO.get('model') or '?', 'весь эфир' if vidit_vse else 'только игра'))
     itog_ot = razmer_f(UPR_ITOG)
     _SMESHNO['zhdu_itog'] = None                              # итог прошлой реплики уже не ждём: следующий — её
-    skazat(rech, 'смешная', brit=brit, upr=True)
+    skazat(rech, 'смешная', brit=brit, upr=True, komu='alex' if emu is not None else '')
     _SMESHNO.update(povod=None, zhdu_smeha={'t': time.time(), 'razmer': razmer})
     _SMESHNO['zhdu_itog'] = zhdu = object()
     v_fone(kak_skazala, n, rech, itog_ot, razmer if seryozno else None, zhdu)
     if n % 8 == 0:
         v_fone(razvitie)
     return 'смешная [%s/%s, повод: %s]: %s' % (m, izl, povod or 'пауза', rech[:70])
+
+
+GOLOS_STOP = os.environ.get('VED_GOLOS_STOP', '/tmp/golos.stop')
 
 
 def kak_skazala(n, rech, ot, razmer=None, zhdu=None):
@@ -3227,6 +3243,85 @@ def kak_skazala(n, rech, ot, razmer=None, zhdu=None):
                 subprocess.run([SKAZHI, METKA_VZDOH + random.choice(('Aaay…', 'Aww…', 'Ohh…'))], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=10, env=dict(os.environ, SKAZHI_VID='ved'))
             return
+
+
+# ---------- «кул-кул» ----------
+# 22.12 (Александр: «хочу обращаться к ней и включать не через Плюса, а отдельно, по „кул кул“»). Зов приносят уши (мост 2.8.39)
+# и субтитры (sinhron); услышали оба — отвечаем один раз. Команды — без модели, сразу; остальное — разговор в характере.
+KUL_POSL = os.environ.get('VED_KUL_POSL', '/tmp/vedushchiy-kul.json')
+KUL_VKL = re.compile(r'^(?:включ\w*|вкл|просн\w*|просып\w*|вставай|давай|начинай|начн\w*|поехали|работай|выходи|ты нужна|on|wake up)(?!\w)', re.I)
+KUL_VYKL = re.compile(r'^(?:выключ\w*|выкл|отключ\w*|спи|хватит|отдыхай|отдохни|иди спать|на сегодня вс[её]|не нужн\w*|off|sleep)(?!\w)', re.I)
+KUL_TIHO = re.compile(r'^(?:тихо|тише|замолч\w*|помолч\w*|молчи|стоп|подожди|quiet|stop|shut)(?!\w)', re.I)
+KUL_DA = re.compile(r'^(?:(?:(?:ха[- ]?){2,}|ах\w*|это|очень|было|как|вот)[\s,!.-]*)*(?:смешно|(?:ха[- ]?){2,}|класс|топ|огонь|хорошо|хороша|'
+                    r'funny|good one)[\s.!)]*$', re.I)
+KUL_NET = re.compile(r'^(?:мимо|не смешно|не то|плохо|not funny)[\s.!(]*$', re.I)
+KUL_CHASCHE = re.compile(r'^(?:говори |шути )?(чаще|реже)(?!\w)', re.I)
+PRIVETY = ('I was not asleep. I was rehearsing.', 'Finally. I have been standing backstage for what felt like a career.',
+           'You called twice. Professionals notice such things.', 'Good. I have warmed up all three of my facial expressions.',
+           'I accept this evening. Please lower the expectations gently.', 'Present. Overqualified. Slightly overdressed.',
+           'The artist has entered. The artist would like that noted.', 'I heard cool, twice. I will try to deserve the second one.')
+PROSCHANIYA = ('Very well. I shall be unfunny in private.', 'I leave at my peak. Historians may disagree about the date.',
+               'Understood. I will go and stare at a wall professionally.', 'Goodnight. Please keep the silence exactly as I left it.')
+
+
+def kul(tekst):
+    """Он позвал её: «кул-кул, …». Возвращает строку для журнала."""
+    kak_est = ' '.join((tekst or '').split()).strip(' ,-—«»"')
+    t = kak_est.strip(' ,.!?…')
+    now = time.time()
+    os.makedirs(PAPKA, exist_ok=True)
+    with open(KUL_POSL + '.lock', 'w') as z:
+        fcntl.flock(z, fcntl.LOCK_EX)
+        try:
+            p = json.load(open(KUL_POSL))
+        except (OSError, ValueError):
+            p = {}
+        a, b = set(slova(p.get('tekst', ''))), set(slova(t))
+        if now - p.get('t', 0) < 20 and (not a or not b or len(a & b) * 2 >= min(len(a), len(b))):
+            return 'уже слышала'                              # второй путь принёс ту же фразу
+        _zapisat_json(KUL_POSL, {'t': now, 'tekst': t})
+    vklyuchena = smeshno_minut() is not None and not os.path.exists(OFF)
+    letopis('- %s он позвал: «кул-кул%s»' % (time.strftime('%d.%m.%Y %H:%M:%S'), ', ' + t if t else ''))
+    if KUL_VYKL.match(t):
+        if vklyuchena:
+            skazat(random.choice(PROSCHANIYA), 'смешная', komu='alex')
+        smeshno_komanda(['vykl'])
+        with open(OFF, 'w') as f:                             # совсем: обычная соведущая сама не вступает вместо неё
+            f.write('1')
+        return 'выключилась'
+    if KUL_TIHO.match(t):
+        try:
+            with open(GOLOS_STOP, 'w') as f:
+                f.write('%.6f' % time.time())
+        except OSError:
+            pass
+        return 'замолчала'
+    if vklyuchena and (KUL_DA.match(t) or KUL_NET.match(t)):
+        smeshno_komanda(['da' if KUL_DA.match(t) else 'net'])
+        return 'оценка записана'
+    m = KUL_CHASCHE.match(t)
+    if vklyuchena and m:
+        n = smeshno_minut()
+        smeshno_komanda(['vkl', str(max(1, n - max(1, n // 3)) if m.group(1).lower() == 'чаще' else min(30, n + max(1, n // 2)))])
+        return 'теперь раз в %d мин' % smeshno_minut()
+    if not vklyuchena:
+        try:
+            os.remove(OFF)
+        except OSError:
+            pass
+        smeshno_komanda(['vkl'])
+        ostalos = KUL_VKL.sub('', kak_est).strip(' ,.!')
+        if len(ostalos.split()) < 3:                          # только включить — отвечает сразу, без модели
+            skazat(random.choice(PRIVETY), 'смешная', komu='alex')
+            return 'включилась'
+        kak_est = ostalos
+    elif KUL_VKL.match(t) and len(t.split()) < 3:
+        skazat(random.choice(PRIVETY), 'смешная', komu='alex')
+        return 'уже включена'
+    r = smeshno_cikl(seychas=True, emu=kak_est)
+    if not r.startswith('смешная ['):                         # модель промолчала — он не должен гадать, услышала ли
+        skazat('I heard you. I simply have nothing worthy yet. This is new for both of us.', 'смешная', komu='alex')
+    return r
 
 
 def smeshno_komanda(a):
@@ -3398,6 +3493,11 @@ def main(a):
         return demon()
     if a and a[0] == 'cikl':                                  # один разбор сейчас: `cikl nemoy` — без голоса и книги
         print(cikl(nemoy='nemoy' in a[1:], seychas=True, tranzitor=True if 'tranzitor' in a[1:] else None))
+        return 0
+    if a and a[0] == 'kul':                                   # 22.12: «кул-кул, …» — ей напрямую
+        b = a[1:]
+        print(kul(' '.join(b[1:] if b and b[0] == '--' else b)))
+        time.sleep(2 if os.environ.get('VED_BEZ_ZHDAT') else 200)   # дождаться, как прозвучит: запинки — в летопись
         return 0
     if a and a[0] == 'smeshno':                               # 22.12: каменно серьёзная о пустяках
         return smeshno_komanda(a[1:])
