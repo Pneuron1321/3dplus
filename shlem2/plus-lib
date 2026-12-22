@@ -1223,6 +1223,16 @@ def most3_avto_min():
         return MOST3_AVTO_MIN
 
 
+def termux_nabor():
+    """Когда он последний раз нажимал клавишу в окне Плюса (tmux: и Termux, и окно терминала моста), с; 0 — не знаю.
+    То, что печатают уши (send-keys), сюда не входит."""
+    try:
+        r = subprocess.run(['tmux', 'list-clients', '-F', '#{client_activity}'], capture_output=True, text=True, timeout=3)
+        return max([int(x) for x in r.stdout.split() if x.isdigit()] or [0])
+    except (OSError, subprocess.SubprocessError):
+        return 0
+
+
 def most3_avto_shag(sost, now=None):
     """Шаг сторожа (уши, раз в 5 с). Ответ — 'igra' (поставил игру в эфир), 'fokus' (вернул обычный режим) или None."""
     now = time.time() if now is None else now
@@ -1238,6 +1248,23 @@ def most3_avto_shag(sost, now=None):
         return None
     rez, akt = d.get('efir_rezhim'), bool(d.get('okno_aktivno'))
     igra = bool((d.get('video') or {}).get('idyot'))
+    nabor = termux_nabor()
+    nazhal, sost['nabor'] = 'nabor' in sost and nabor > sost['nabor'], nabor
+    if 'efir_avto' in d:                           # Мост 3 3.3.7 решает сам (и без Плюса) — мы только сообщаем про Termux
+        sost.pop('t0', None)
+        if nazhal:
+            zapros(most3_url(), '/efir?snaruzhi=%d' % (nabor * 1000), 3)
+        if vkl:                                    # «vsegda» остался от старого сторожа — вернуть обычный режим
+            if rez == 'vsegda':
+                zapros(most3_url(), '/efir?rezhim=fokus', 8)
+            try:
+                os.remove(MOST3_AVTO_VKL)
+            except OSError:
+                pass
+        return None
+    if nazhal:                                     # печатает в Termux — работает вне Моста 3: счёт с нуля, игру — убрать
+        sost.pop('t0', None)
+        akt = akt or vkl
     if vkl:
         if rez != 'vsegda':                        # он сам сменил режим — это его решение
             try:
@@ -1269,7 +1296,21 @@ def most3_avto_shag(sost, now=None):
     return None
 
 
-def most3_avto_opisanie():
+def most3_avto_opisanie(d=None):
+    if d and 'avto' in d:                                 # Мост 3 3.3.7
+        if not d['avto']:
+            return 'Сам на игру не переходит (most3 efir avto 90 — включить).'
+        t = 'Ты вне Моста 3 и ничего не нажимаешь %s с — игра в эфир сама; нажал снаружи — весь шлем.' % (
+            d.get('fokus_sek') if d.get('fokusirovka') else d['avto'])
+        t += ' Фокусировка %s.' % ('включена' if d.get('fokusirovka') else 'выключена (с ней — %s с)' % d.get('fokus_sek'))
+        if not d.get('nazhatiya'):
+            t += ' Нажатия в других окнах не вижу: нужен мост 2.8.40, и он должен быть открыт.'
+        elif not d.get('sluzhba'):
+            t += (' Вижу нажатия только в окнах моста и в Termux. Для браузера и остальных: в мосте кнопка «СТРИМ: видеть мои '
+                  'нажатия вне Моста 3».')
+        if (d.get('tishina_sek') or -1) >= 0:
+            t += ' Последнее действие снаружи — %s с назад.' % d['tishina_sek']
+        return t
     n = most3_avto_min()
     if os.path.exists(MOST3_AVTO_VKL):
         return 'Авто: окно Моста 3 было не активно — игра в эфире сама; вернёшься к окну — обычный режим.'
@@ -1511,16 +1552,27 @@ def most3(a):
     if c == 'efir':
         # Мост 3 3.2.3 (Александр 21.11: «на стриме чисто Мост 3, не видно, куда я смотрю»): что берёт эфир
         a2 = a[1] if len(a) > 1 else ''
+        if a2 in ('fokusirovka', 'fokusirovku'):          # 3.3.7: смотрит только Мост 3 — игра через 10 с тишины снаружи
+            v = a[2] if len(a) > 2 else 'vkl'
+            q = '/efir?fokusirovka=' + ('0' if v in ('vykl', '0', 'net') else '1') + ('&fokus_sek=' + v if v.isdigit() and v != '0' else '')
+            r = zapros(U, q, 8)
+            if r is None:
+                return 1, [MOST3_MOLCHIT], None
+            d = razobrat(r[1]) or {}
+            if 'fokusirovka' not in d:
+                return 1, ['Нужен Мост 3 версии 3.3.7.'], None
+            return 0, [most3_avto_opisanie(d)], None
         if a2 not in ('', 'fokus', 'vsegda', 'shlem', 'avto'):
-            return 1, ['most3 efir avto [3] — игра в эфир, пока окно Моста 3 активно, а забыл окно на 3 мин — игра сама '
-                       '(по умолчанию); fokus — без авто: окно не активно — вид шлема; vsegda — игра всегда; '
+            return 1, ['most3 efir avto [90] — игра в эфир, пока ты в Мосте 3 или 90 с ничего не нажимаешь снаружи; нажал снаружи — '
+                       'весь шлем (по умолчанию; число до 10 — минуты, больше — секунды); fokusirovka vkl|vykl — вместо 90 с 10 с; fokus — без авто: окно не активно — вид шлема; vsegda — игра всегда; '
                        'shlem — всегда вид шлема.'], None
         if a2 == 'avto':
-            m = (a[2] if len(a) > 2 else '3').replace(',', '.')
+            m = (a[2] if len(a) > 2 else '90').replace(',', '.')
             try:
-                float(m)
+                sek = float(m) * (60 if float(m) <= 10 else 1)      # «5» — минуты, «90» — секунды
+                m = '%g' % round(sek / 60, 3)
             except ValueError:
-                return 1, ['most3 efir avto 3 — через сколько минут без окна эфир сам переходит на игру (0 — выключить).'], None
+                return 1, ['most3 efir avto 90 — через сколько секунд тишины снаружи игра сама идёт в эфир (0 — выключить).'], None
             with open(MOST3_AVTO, 'w') as f:
                 f.write(m + '\n')
             a2 = 'fokus'
@@ -1533,7 +1585,8 @@ def most3(a):
                 os.remove(MOST3_AVTO_VKL)              # режим выбрал он — сторож его не откатывает
             except OSError:
                 pass
-        r = zapros(U, '/efir' + ('?rezhim=' + a2 if a2 else ''), 8)
+        avto_q = '&avto=%d' % (round(most3_avto_min() * 60)) if a2 == 'fokus' else ''      # старый Мост 3 лишнее не читает
+        r = zapros(U, '/efir' + ('?rezhim=' + a2 + avto_q if a2 else ''), 8)
         if r is None:
             return 1, [MOST3_MOLCHIT], None
         if r[0] == 404:
@@ -1542,7 +1595,7 @@ def most3(a):
         zh = d.get('fokus_zhurnal') or []                 # Мост 3 3.3.4: что Quest сообщал про окно
         return 0, (['Мост 3: %s. Сейчас эфир %s.' % (d.get('otvet') or d.get('rezhim'),
                     'берёт игру из Моста 3' if d.get('otdayu') else 'показывает вид шлема')]
-                   + ([most3_avto_opisanie()] if d.get('rezhim') == 'fokus' or os.path.exists(MOST3_AVTO_VKL) else [])
+                   + ([most3_avto_opisanie(d)] if d.get('rezhim') == 'fokus' or os.path.exists(MOST3_AVTO_VKL) else [])
                    + (['Окно Моста 3 (последнее): ' + '; '.join(zh[-6:])] if zh else [])), None
     if c == 'podklyuchit':
         r = zapros(U, '/podklyuchit', 15)
