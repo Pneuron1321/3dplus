@@ -73,6 +73,11 @@ CHIST_DEN_MIN = 300     # у полной модели на сегодня ме�
 # 20.12 (sluh.log 18.12: с 17:39 до ночи лимит Groq исчерпан у обеих моделей, 27 фраз Александра ушли черновиком Vosk):
 # дневной лимит запросов делят субтитры и уши. Меньше этого остатка — субтитры молчат, запросы — ушам. Раз в час — проба.
 REZERV_USHAM = int(os.environ.get('SINHRON_REZERV', 150))
+# 22.12: бесплатный Groq с 14.12 — 100 запросов в день на модель (было 2000): запас 150 больше всего лимита, и субтитры
+# молчали всегда. Пороги — от лимита, который сообщает сам Groq (x-ratelimit-limit-requests), не от констант.
+REZERV_DOLYA = 0.15
+MALYJ_LIMIT = 500      # лимит дня не больше — игру не подписываем, темп и звук — по урезанному бесплатному уровню
+MALYJ_RPM, MALYJ_ASH = 9.0, 1700.0
 REZERV_PROBA = float(os.environ.get('SINHRON_REZERV_PROBA', 3600))   # с: через сколько одна проба — не обновился ли лимит
 POROG_TIHIH = 0.12     # «тихих» кусков меньше — музыка, не речь (только игра)
 ZHDAT_PEREVOD = 1.2    # перевод — пачкой: ждём столько с первой фразы
@@ -278,6 +283,7 @@ class Sinhron:
         self.rezerv_s = 0.0                   # когда субтитры отдали остаток лимита ушам (20.12)
         self.pauza_do = 0.0                   # 429 — ждать до
         self.ostalos_den = None               # запросов Whisper на сегодня (из ответа Groq)
+        self.limit_den = None                 # лимит запросов в день у модели субтитров (из ответа Groq)
         self.ostalos_perevod = None
         self.perevod_model = 0
         self.mertvye = set()      # модели перевода, ответившие 404
@@ -331,13 +337,23 @@ class Sinhron:
 
     # ---------- очередь и бюджет ----------
 
+    def malyj(self):
+        return self.limit_den is not None and self.limit_den <= MALYJ_LIMIT
+
+    def rezerv(self):
+        """Сколько запросов дня оставить ушам: 150, но не больше 15 % настоящего лимита."""
+        return REZERV_USHAM if self.limit_den is None else min(REZERV_USHAM, int(self.limit_den * REZERV_DOLYA))
+
+    def molchit(self):
+        return self.ostalos_den is not None and self.ostalos_den < self.rezerv()
+
     def vzyat(self):
         """Следующая фраза для Whisper (или склейка); ждёт; None — ничего."""
         with self.lock:
             while True:
                 now = time.time()
                 self.ochered = [f for f in self.ochered if self._svezhaya(f, now)]
-                if self.ostalos_den is not None and self.ostalos_den < REZERV_USHAM:
+                if self.molchit():
                     if not self.rezerv_s:
                         self.rezerv_s = now
                     if now - self.rezerv_s > REZERV_PROBA:    # час молчали — лимит мог обновиться: одна проба
@@ -346,14 +362,16 @@ class Sinhron:
                         if self.ochered:
                             self.schet['rezerv'] = self.schet.get('rezerv', 0) + len(self.ochered)
                             self.ochered = []
-                        if 'rezerv' not in self.skazano:
-                            self.skazano.add('rezerv')
+                        if 'rezerv' + time.strftime('%F') not in self.skazano:      # раз в день, а не раз за запуск
+                            self.skazano.add('rezerv' + time.strftime('%F'))
                             v_uho('Субтитры: у Groq на сегодня осталось %d запросов — берегу их для ушей, субтитры '
                                   'молчат до обновления лимита.' % self.ostalos_den)
                         self.lock.wait(5 * SEK)
                         continue
-                malo = self.ostalos_den is not None and self.ostalos_den < 200
-                ochen_malo = self.ostalos_den is not None and self.ostalos_den < 60
+                elif self.ostalos_den is not None:
+                    self.rezerv_s = 0.0                       # запас есть — следующая пауза отсчитается заново
+                malo = self.malyj() or self.ostalos_den is not None and self.ostalos_den < 200
+                ochen_malo = self.malyj() or self.ostalos_den is not None and self.ostalos_den < 60
                 shum = now < self.igra_pauza_do
                 for f in list(self.ochered):
                     if f.golos == 'igra' and (f.tihih < POROG_TIHIH or malo or shum):
@@ -407,9 +425,11 @@ class Sinhron:
 
     def _dolit(self, now):
         dt = (now - self.korzinaT) / max(SEK, 0.001)
-        self.korzina = min(3.0, self.korzina + dt * rpm() / 60.0)
-        self.igra_korzina = min(1.0, self.igra_korzina + dt * rpm() / 60.0 * IGRA_DOLYA)
-        a = ash()
+        v_min, a = rpm(), ash()
+        if self.malyj():
+            v_min, a = min(v_min, MALYJ_RPM), min(a or MALYJ_ASH, MALYJ_ASH)
+        self.korzina = min(3.0, self.korzina + dt * v_min / 60.0)
+        self.igra_korzina = min(1.0, self.igra_korzina + dt * v_min / 60.0 * IGRA_DOLYA)
         if not a:
             self.zvuk = self.igra_zvuk = None     # платный уровень — секунды не считаем
         else:
@@ -679,9 +699,15 @@ class Sinhron:
                     self.ostalos_polnaya = int(float(v))
                 elif chto == 'whisper':
                     self.ostalos_den = int(float(v))
-                    if self.ostalos_den < 200 and 'malo' not in self.skazano:
-                        self.skazano.add('malo')
-                        v_uho('Субтитры: у Groq на сегодня осталось меньше двухсот запросов. Игру больше не '
+                    try:
+                        self.limit_den = int(float(h.get('x-ratelimit-limit-requests')))
+                    except (TypeError, ValueError):
+                        pass
+                    if self.ostalos_den < 200 and 'malo' + time.strftime('%F') not in self.skazano:
+                        self.skazano.add('malo' + time.strftime('%F'))
+                        v_uho('Субтитры: у бесплатного Groq только %d запросов в день. Игру не подписываю, только тебя '
+                              'и гостей; осталось %d.' % (self.limit_den, self.ostalos_den) if self.malyj() else
+                              'Субтитры: у Groq на сегодня осталось меньше двухсот запросов. Игру больше не '
                               'подписываю, только тебя и гостей.')
                 else:
                     self.ostalos_perevod = int(float(v))
@@ -806,7 +832,8 @@ class Sinhron:
         while True:
             try:
                 d = dict(self.schet, rpm=rpm(), ash=ash(), zvuk=None if self.zvuk is None else round(self.zvuk),
-                         ostalos_den=self.ostalos_den, ostalos_perevod=self.ostalos_perevod,
+                         ostalos_den=self.ostalos_den, limit_den=self.limit_den,
+                         rezerv_ushej=self.rezerv(), molchit=self.molchit(), ostalos_perevod=self.ostalos_perevod,
                          v_ocheredi=len(self.ochered), pauza=max(0, round(self.pauza_do - time.time())),
                          most=self.zhiv_most, staroe=self.staroe, oshibka=self.oshibka, model=model(),
                          igra_pauza=max(0, round((self.igra_pauza_do - time.time()) / max(SEK, 0.001))),
@@ -907,6 +934,13 @@ def main(a):
         ('секунд звука в час — %g; копилка на минуту: %s из %d с (пополняется сама, это не остаток часа)'
          % (s['ash'], s.get('zvuk'), round(min(60.0, max(MIN_SEK, s['ash'] / 60.0))))) if s.get('ash') else 'секунды звука не считаю',
         od if od is not None else 'не знаю (ещё не спрашивал)'))
+    if s.get('molchit'):
+        print('СУБТИТРЫ МОЛЧАТ: осталось %s из %s запросов в день — последние %s берегу для ушей.' % (
+            od, s.get('limit_den') or '?', s.get('rezerv_ushej')))
+    elif s.get('limit_den'):
+        print('Лимит Groq: %d запросов в день на модель%s.' % (s['limit_den'],
+              ' — это мало: игру не подписываю, хватит примерно на %d фраз' % max(0, (od or 0) - (s.get('rezerv_ushej') or 0))
+              if s['limit_den'] <= MALYJ_LIMIT else ''))
     print('Игра: не больше трети бюджета; шум без речи пропущено %d%s.' % (
         s.get('shum', 0), (', пауза ещё %d с' % s['igra_pauza']) if s.get('igra_pauza') else ''))
     print('Фраз пришло %d, распознано запросами %d, субтитров %d; музыка игры мимо %d, выдумки %d, тишина %d, '
