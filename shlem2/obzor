@@ -29,6 +29,7 @@ LOCK = os.environ.get('OBZOR_LOCK', '/tmp/obzor.lock')
 ISTORIYA = os.environ.get('OBZOR_ISTORIYA', '/tmp/titr-istoriya.log')   # слова Александра (субтитры)
 CLAUDE = os.environ.get('OBZOR_CLAUDE', 'claude')
 MODEL = os.environ.get('OBZOR_MODEL', 'haiku')
+SMESHNO = os.environ.get('OBZOR_SMESHNO', '/root/.vedushchiy/smeshno')
 SEK_V_MIN = float(os.environ.get('OBZOR_SEK_V_MIN', 60))  # в проверке — быстрее
 PO_UMOLCHANIYU = 8                                          # минут, пока Александр не задал другое
 HODY = ('выигрывает', 'проигрывает', 'ровно')
@@ -165,6 +166,14 @@ def vzglyad():
     return interes, boy, chto, hod
 
 
+def smotrit_soveduschaya(n):
+    """Смешной режим соведущей включён, и журнал свежее нашего срока — свой взгляд не нужен."""
+    try:
+        return os.path.exists(SMESHNO) and time.time() - os.path.getmtime(LOG) < n * SEK_V_MIN
+    except OSError:
+        return False
+
+
 def demon():
     z = open(LOCK, 'w')
     try:
@@ -181,7 +190,9 @@ def demon():
             log('выключен — выхожу')
             return 0
         if time.time() >= sled and efir_idyot():
-            if tesno():                                      # эфиру тесно — взгляд через минуту
+            if smotrit_soveduschaya(n):                      # 22.12: её глаза пишут в этот же журнал — второй раз не платим
+                sled = time.time() + SEK_V_MIN
+            elif tesno():                                      # эфиру тесно — взгляд через минуту
                 log('тесно — автопросмотр подождёт')
                 sled = time.time() + 60
             else:
