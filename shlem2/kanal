@@ -6,6 +6,7 @@
   kanal kat ИГРА              — категория на Twitch и Kick разом («категорию на GTA San Andreas»)
   kanal nazvanie              — название-табло сейчас: «Day N · игра · $собрано/$цель»
   kanal nazvanie TEKST        — своё название (табло выключается до `kanal nazvanie tablo`)
+  kanal nazvanie 1 | 2        — взять предложенное в начале эфира (22.12); kanal nazvanie predlozhi — предложить сейчас
   kanal den N [kick M]        — какой сегодня день эфиров (Twitch N, Kick M); дальше растёт сам в полночь
   kanal klip                  — клип Twitch (последние ~30 с) + полное качество с камеры телефона за то же время;
                                 ссылка на клип — в чат
@@ -491,6 +492,64 @@ def tablo(pl, igra):
 
 def tablo_vkl():
     return not os.path.exists(os.path.join(PAPKA, 'svoe-nazvanie'))
+
+
+# ---------- название в начале каждого эфира (22.12, Александр: «чтобы Плюс на начале каждого эфира предлагал обновить
+# название стрима на площадках») ----------
+NAZV = os.path.join(PAPKA, 'nazvanie-efir.json')
+NOVYY_EFIR = 1800        # с: перерыв дольше — новый эфир (переподключение и перезапуск моста — тот же)
+NAZV_CHEREZ = 60         # с: столько после начала — он успел начать
+ZADANIE_NAZV = (
+    'You write titles for a VR live stream (Meta Quest headset; the co-host is an AI called Plus). Audience: worldwide, so ENGLISH. '
+    'Give two different titles for the stream that is starting now: the first — clear, says what is going on and why to click; the '
+    'second — funny, deadpan, far too serious for a video game. Each up to 90 characters, contains the game name, true (do not '
+    'promise what is not in the data; the current and previous titles may be about ANOTHER game — take no facts from them), no hashtags, no money, no personal names. Do not repeat the current and previous titles. '
+    'Answer with JSON only: {"varianty": ["", ""]}')
+
+
+def nazv_seychas():
+    """{площадка: (название, категория)} — где есть вход."""
+    out = {}
+    for pl, p in (('tw', TW), ('kick', KI)):
+        if p.est():
+            k = p.kanal()
+            out[pl] = ((k.get('title') if pl == 'tw' else k.get('stream_title')) or '',
+                       (k.get('game_name') if pl == 'tw' else (k.get('category') or {}).get('name')) or '')
+    return out
+
+
+def nazv_predlozhit():
+    """Придумать два названия, запомнить и сказать ему в ухо. False — не к кому (нет входа)."""
+    s = nazv_seychas()
+    if not s:
+        return False
+    d = chitat(NAZV) or {}
+    nazv, igra = s.get('tw') or s['kick']
+    bylo = (d.get('bylo') or [])[-6:]
+    o = haiku(ZADANIE_NAZV, 'Game (category): %s\nCurrent title: %s\nPrevious titles: %s' % (igra or '?', nazv or '—', ' | '.join(bylo) or '—'),
+              timeout=40)
+    v = [' '.join(str(x).split()).strip('"«»')[:140] for x in ((o or {}).get('varianty') or []) if str(x).strip()][:2]
+    d.update(varianty=v, predlozheno=time.time())
+    zapisat(NAZV, d)
+    f = 'Новый эфир. Название сейчас: %s. ' % (nazv or 'пусто')
+    if igra:
+        f += 'Категория: %s. ' % igra
+    f += ' '.join('%s: %s.' % (n, x.rstrip('.')) for n, x in zip(('Один', 'Два'), v)) + (' ' if v else '')
+    f += 'Скажи: название один, два, своё или оставь.' if len(v) == 2 else 'Обновить? Скажи название или «оставь».'
+    v_uho(f)
+    log('название: предложено', v or 'без вариантов')
+    return True
+
+
+def nazv_postavit(t):
+    """Своё название на всех площадках с входом: табло выключается. Возвращает строки для показа."""
+    with open(os.path.join(PAPKA, 'svoe-nazvanie'), 'w') as f:
+        f.write(t)
+    d = chitat(NAZV) or {}
+    d['bylo'] = ((d.get('bylo') or []) + [t])[-12:]
+    zapisat(NAZV, d)
+    st = ['%s %s' % (imya, 'ok' if p.nazvanie(t) else 'не вышло') for imya, p in (('Twitch', TW), ('Kick', KI)) if p.est()]
+    return st + ['YouTube — входа нет: название там меняет он сам (YouTube Studio).']
 
 
 # ---------- агент чата (п. 6, 7) ----------
@@ -1046,6 +1105,7 @@ class Kanal:
         self.posl = {'tablo': 0.0, 'follow': 0.0, 'nagrady': 0.0, 'obyavlenie': now, '3xxx': now, 'chat': 0.0,
                      'urok': now}
         self.nazvanie_bylo = {}
+        self.efir_s = None                # с какого времени идёт этот эфир (для названия)
         self.follow_videl = None          # логины фолловеров Twitch, уже виденные (первый опрос — не новость)
         self.ochered = []                 # сообщения чата для агента
         self.idei = []
@@ -1072,6 +1132,10 @@ class Kanal:
             self.ochered = []
             return
         ideya_dostavit()
+        try:
+            self.nazvanie_efira(now)
+        except Exception as e:
+            log('название эфира сбой:', type(e).__name__, str(e)[:100])
         for imya, raz, f in (('follow', RAZ_FOLLOW, self.follovery), ('nagrady', RAZ_NAGRADY, self.zakazy),
                              ('tablo', RAZ_TABLO, self.tablo), ('obyavlenie', RAZ_OBYAVLENIE, self.obyavlenie),
                              ('chat', RAZ_CHAT, self.agent), ('3xxx', RAZ_3XXX, self.tri_x),
@@ -1082,6 +1146,23 @@ class Kanal:
                     f()
                 except Exception as e:
                     log(imya, 'сбой:', type(e).__name__, str(e)[:100])
+
+    def nazvanie_efira(self, now):
+        """Раз за эфир, через минуту после начала: предложить новое название. Раунд или занятое ухо — подождёт."""
+        d = chitat(NAZV) or {}
+        if now - d.get('posl_efir', 0) > NOVYY_EFIR * SEK:
+            d.update(nachalo=now, zhdyot=True)
+        novaya_minuta = now - d.get('posl_efir', 0) > 20 * SEK
+        if d.get('zhdyot') and now - d.get('nachalo', now) > 3600 * SEK:
+            d['zhdyot'] = False                            # час не было свободного уха — уже не «начало»
+        pora = d.get('zhdyot') and now - d.get('nachalo', now) >= NAZV_CHEREZ * SEK and not v_raunde() and uho_svobodno(8)
+        if pora:
+            d['zhdyot'] = False
+        if pora or novaya_minuta:
+            d['posl_efir'] = now
+            zapisat(NAZV, d)
+        if pora:
+            nazv_predlozhit()
 
     def tablo(self):
         if not tablo_vkl():
@@ -1310,11 +1391,18 @@ def main(a):
             print('Название — табло: обновлю в эфире сам (не чаще раза в 10 минут).')
             return 0
         if len(a) > 1:
+            if a[1:] == ['predlozhi']:
+                print('Предложил в ухо.' if nazv_predlozhit() else 'Нет входа ни на Twitch, ни на Kick.')
+                return 0
             t = ' '.join(a[1:])
-            open(os.path.join(PAPKA, 'svoe-nazvanie'), 'w').write(t)
-            for imya, p in (('Twitch', TW), ('Kick', KI)):
-                if p.est():
-                    print(imya, 'ok' if p.nazvanie(t) else 'не вышло')
+            if a[1:] in (['1'], ['2']):
+                v = (chitat(NAZV) or {}).get('varianty') or []
+                if len(v) < int(t):
+                    print('Предложенных названий нет: kanal nazvanie predlozhi.')
+                    return 1
+                t = v[int(t) - 1]
+                print('Ставлю: ' + t)
+            print('\n'.join(nazv_postavit(t)))
             print('Табло выключено до «kanal nazvanie tablo».')
             return 0
         for pl, imya, p in (('tw', 'Twitch', TW), ('kick', 'Kick', KI)):
@@ -1322,6 +1410,9 @@ def main(a):
                 k = p.kanal()
                 igra = (k.get('game_name') if pl == 'tw' else (k.get('category') or {}).get('name')) or ''
                 print('%s: %s' % (imya, tablo(pl, igra)))
+        v = (chitat(NAZV) or {}).get('varianty') or []
+        if v:
+            print('Предложено в этом эфире: ' + ' | '.join('%d) %s' % (i, x) for i, x in enumerate(v, 1)))
         return 0
     if a and a[0] == 'igra-den' and len(a) >= 3 and a[-1].isdigit():
         f = os.path.join(PAPKA, 'igra-dni.json')
