@@ -79,8 +79,10 @@ class Server(private val port: Int) {
         "/karta/ruchki" -> 200 to ruchki(q)
         "/svet" -> 200 to SvetMost3.upr(q["v"], System.currentTimeMillis())   // 3.3.3: свет входа — vkl | vykl | proba
         "/efir" -> {                                        // 3.2.3: что берёт эфир — fokus | vsegda | shlem
+            q["avto"]?.toIntOrNull()?.let { Most.efirAvto(it) }          // 3.3.7
+            q["snaruzhi"]?.toLongOrNull()?.let { Struny.fokus.snaruzhi(minOf(it, System.currentTimeMillis()), "Termux") }   // уши: печатает в Termux
             val o = q["rezhim"]?.let { Most.efirRezhim(it) } ?: Most.efirRezhimOpisanie()
-            200 to "{\"rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"otdayu\":${Struny.otdavat()},\"otvet\":${Json.str(o)},\"fokus_zhurnal\":${Struny.fokus.json()}}"
+            200 to "{\"rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"otdayu\":${Struny.otdavat()},\"otvet\":${Json.str(o)},\"avto\":${Struny.avto},\"tishina_sek\":${Struny.fokus.tishinaSek(System.currentTimeMillis())},\"nazhatiya\":${Struny.nazhatiyaEst},\"fokus_zhurnal\":${Struny.fokus.json()}}"
         }
         "/klip" -> {
             q["vkl"]?.let { Most.klip(it == "1" || it == "vkl") }

@@ -207,6 +207,11 @@ class MainActivity : Activity() {
             efK.text = "…"; Most.vFone { val o = Most.efirRezhim(sl); ui.post { efK.text = Most.efirRezhimOpisanie(); stroka.text = o } }
         }
         addView(efK)
+        lateinit var avK: Button                         // 3.3.7: 90 с без нажатий в окнах моста и Termux — игра в эфир сама
+        avK = knopka(Most.avtoNadpis()) {
+            Most.efirAvto(if (Struny.avto > 0) 0 else Struny.AVTO); avK.text = Most.avtoNadpis(); efK.text = Most.efirRezhimOpisanie()
+        }
+        addView(avK)
     }
 
     /** Ползунок: имя настройки, подпись, диапазон, как взять и как поставить. */
@@ -423,6 +428,7 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(est); Struny.fokus.fokus(est, System.currentTimeMillis())
         SvetMost3.fokus(est, System.currentTimeMillis())             // 3.3.3: вернулся в окно — свет входа
     }
+    override fun onStart() { super.onStart(); Struny.fokus.pokazano() }
     override fun onStop() { super.onStop(); Struny.fokus.skryto(System.currentTimeMillis()) }
 
     override fun onDestroy() {

@@ -226,7 +226,11 @@ object Most {
         } catch (e: Exception) { efirRezhimOpisanie() + " (мост 2 не ответил — режим сработает, когда он откроется)" }
     }
     fun efirRezhimOpisanie() = when (Struny.rezhim) {
-        "vsegda" -> "В эфир: игра всегда"; "shlem" -> "В эфир: вид шлема"; else -> "В эфир: игра, пока окно активно" }
+        "vsegda" -> "В эфир: игра всегда"; "shlem" -> "В эфир: вид шлема"
+        else -> if (Struny.avtoSek() > 0) "В эфир: сам (игра через ${Struny.avtoSek()} с)" else "В эфир: игра, пока окно активно" }
+    /** 3.3.7: через сколько секунд тишины вне окна игра идёт в эфир сама; 0 — выключить. */
+    fun efirAvto(sek: Int) { Struny.avto = sek.coerceIn(0, 3600); sohranit() }
+    fun avtoNadpis() = "Сам на игру: ${if (Struny.avto > 0) "вкл (${Struny.avto} с)" else "выкл"}"
     @Synchronized fun bystro(v: Boolean) {
         if (zvukBystro == v) return
         zvukBystro = v; sohranit()
@@ -350,7 +354,7 @@ object Most {
         return "{\"versiya\":\"$VERSIYA\",\"karta\":${k?.let { Json.str(it.ustr.productName.orEmpty()) } ?: "null"}," +
             "\"video\":${video?.status() ?: "null"},\"klip\":${klip?.status() ?: "null"},\"zvuk\":${zvuk?.status() ?: zvukOshibka?.let { "{\"idyot\":false,\"oshibka\":${Json.str(it)}}" } ?: "null"},\"zvuk_vkl\":$zvukVkl," +
             "\"usb2\":${k?.let { usb2(it) } ?: false},\"ruchnoj\":${ruchnoj != null},\"profil\":\"${profil.imya}\",\"pokaz_fps\":${Json.num(polka.pokazFps)},\"okno\":\"${polka.oknoW}x${polka.oknoH}\",\"sravnenie\":$sravnenie,\"srednyaya\":${Json.num(polka.srednyaya, 3)}," +
-            "\"avto_teni\":${Json.num(polka.avtoTeni, 3)},\"mjpeg_ms\":${Json.num(polka.mjpegMs)},\"mjpeg_propuskov\":${polka.mjpegPropuskov},\"efir\":${Json.str(Struny.sostoyanie)},\"efir_rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"fokus_zhurnal\":${Struny.fokus.json()},\"efir_kadrov\":${Struny.kadrov},\"kartinka\":${nastrojkiJson()}," +
+            "\"avto_teni\":${Json.num(polka.avtoTeni, 3)},\"mjpeg_ms\":${Json.num(polka.mjpegMs)},\"mjpeg_propuskov\":${polka.mjpegPropuskov},\"efir\":${Json.str(Struny.sostoyanie)},\"efir_avto\":${Struny.avto},\"efir_rezhim\":\"${Struny.rezhim}\",\"okno_aktivno\":${Struny.oknoAktivno},\"fokus_zhurnal\":${Struny.fokus.json()},\"efir_kadrov\":${Struny.kadrov},\"kartinka\":${nastrojkiJson()}," +
             "\"oshibka_pokaza\":${oshibkaPokaza?.let { Json.str(it) } ?: "null"}," +
             "\"oshibka\":${oshibka?.let { Json.str(it) } ?: "null"}}"
     }
@@ -379,6 +383,9 @@ object Most {
             z.getOrNull(1)?.toFloatOrNull()?.let { gromkost = it }
         } catch (e: Exception) { }
         try { File(d, "efir-rezhim").readText().trim().takeIf { it in Struny.REZHIMY }?.let { Struny.rezhim = it } } catch (e: Exception) { }
+        val av = File(d, "efir-avto")                             // 3.3.7; первый запуск: «всегда игра» мог оставить сторож ушей — снять
+        if (av.exists()) try { Struny.avtoIzStroki(av.readText()) } catch (e: Exception) { }
+        else { if (Struny.rezhim == "vsegda") Struny.rezhim = "fokus"; try { av.writeText(Struny.avto.toString()) } catch (e: Exception) { } }
         SvetMost3.zagruzit(d)                                    // 3.3.3: свет входа в игру — вкл/выкл
     }
 
@@ -386,12 +393,13 @@ object Most {
         val d = dir ?: return
         try { File(d, "kartinka").writeText(nastrojki.vStroku()) } catch (e: Exception) { }
         try { File(d, "efir-rezhim").writeText(Struny.rezhim) } catch (e: Exception) { }
+        try { File(d, "efir-avto").writeText(Struny.avto.toString()) } catch (e: Exception) { }
         try { File(d, "zvuk").writeText("${if (zvukVkl) 1 else 0} $gromkost ${if (klipVkl) 1 else 0} ${profil.imya} ${if (zvukPryamo) "pryamo" else "okno"} ${if (zvukShagi) 1 else 0} ${if (zvukRovno) 1 else 0} ${if (zvukBystro) 1 else 0}") } catch (e: Exception) { }
     }
 
     const val PORT = 8767
     /** = versionName в app/build.gradle.kts (сборка сверяет). */
-    const val VERSIYA = "3.3.6"
+    const val VERSIYA = "3.3.7"
 }
 
 /**

@@ -22,6 +22,7 @@ object Struny {
     private const val PAKET = "com.questclaude.bridge2"
     private const val KOD_POVERHNOST = 1
     private const val KOD_POKOLENIE = 2
+    private const val KOD_NAZHATIE = 3                  // мост 2 2.8.40: когда он последний раз нажимал в окнах моста
 
     @Volatile private var dver: IBinder? = null
     @Volatile private var pokolenie = 0
@@ -42,7 +43,22 @@ object Struny {
     val fokus = OknoFokus()
     val oknoAktivno: Boolean get() = fokus.aktivno
     val REZHIMY = listOf("fokus", "vsegda", "shlem")
-    fun otdavat(): Boolean = otdavatIgru(rezhim, oknoAktivno)
+    fun otdavat(): Boolean = otdavatIgru(rezhim, fokus.igra(System.currentTimeMillis(), avtoSek()))
+
+    /** 3.3.7: через сколько секунд тишины вне Моста 3 игра сама идёт в эфир; 0 — сама не переходит. */
+    @Volatile var avto = AVTO
+    const val AVTO = 90
+    fun avtoSek() = avto
+    /** Мост 2 умеет сообщать нажатия в своих окнах (2.8.40+). */
+    @Volatile var nazhatiyaEst = false; private set
+    fun avtoIzStroki(t: String) { t.trim().toIntOrNull()?.let { avto = it.coerceIn(0, 3600) } }
+
+    private fun nazhatiya() {
+        val b = dver ?: run { nazhatiyaEst = false; return }
+        val o = zapros(b, KOD_NAZHATIE) { it.readLong() }
+        nazhatiyaEst = o != null
+        if (o != null && o > 0) fokus.snaruzhi(o, "окно моста")
+    }
 
     @Volatile private var privyazan = false
     @Volatile private var popytkaMs = 0L
@@ -60,9 +76,12 @@ object Struny {
         app = ctx.applicationContext
         privyazat()
         Thread({
+            var n = 0
             while (true) {
                 try {
-                    Thread.sleep(2000)
+                    Thread.sleep(400)
+                    nazhatiya()
+                    if (++n % 5 != 0) continue
                     if (dver == null && System.currentTimeMillis() - popytkaMs > 10_000) { otvyazat(); privyazat() }   // 3.1.4
                     proverit()
                 } catch (e: InterruptedException) { break } catch (e: Exception) { }

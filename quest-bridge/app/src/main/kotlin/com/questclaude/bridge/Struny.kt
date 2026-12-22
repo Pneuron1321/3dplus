@@ -23,6 +23,7 @@ import java.io.File
 object Struny {
     const val KOD_POVERHNOST = 1         // ответ: int поколение, int есть(0/1), Surface (если есть)
     const val KOD_POKOLENIE = 2          // ответ: int поколение
+    const val KOD_NAZHATIE = 3           // 2.8.40: long — когда он последний раз нажимал в окнах моста (0 — ещё нет)
     private const val FAJL = "efir-osnova"
 
     @Volatile private var razvilka: Razvilka? = null
@@ -80,6 +81,7 @@ class StrunySluzhba : Service() {
             val r = reply ?: return super.onTransact(code, data, reply, flags)
             when (code) {
                 Struny.KOD_POKOLENIE -> r.writeInt(Struny.pokolenie)
+                Struny.KOD_NAZHATIE -> r.writeLong(Nazhatiya.ms)
                 Struny.KOD_POVERHNOST -> {
                     val p = Struny.pokolenie
                     val s = Struny.poverhnost()

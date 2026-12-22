@@ -47,6 +47,7 @@
     </queries>
 
     <application
+        android:name=".Prilozhenie"
         android:allowBackup="false"
         android:label="Quest Claude Bridge 2"
         android:networkSecurityConfig="@xml/set"

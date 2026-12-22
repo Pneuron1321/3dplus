@@ -42,4 +42,64 @@ class OknoFokusTest {
         assertEquals(OknoFokus.MAKS, f.zhurnal().size)
         assertTrue(f.json().startsWith("[\"") && f.json().endsWith("\"]"))
     }
+
+    // ---------- 3.3.7 (22.12): 90 с тишины снаружи — игра сама, нажал снаружи — вид шлема ----------
+
+    @Test fun rabotaetSnaruzhiVidenVesShlem() {
+        val f = OknoFokus()
+        f.kasanie(1_000)
+        assertTrue(f.igra(2_000, 90))
+        f.fokus(false, 5_000)                                 // ушёл к другому окну
+        assertFalse(f.igra(5_100, 90))
+        for (t in 10_000L..400_000L step 60_000) {            // работает там 6 минут, нажимая раз в минуту
+            f.snaruzhi(t, "Termux")
+            assertFalse(f.igra(t + 59_000, 90))
+        }
+    }
+
+    @Test fun tishina90SekundIgraSamaINazhatieVozvrashchaet() {
+        val f = OknoFokus()
+        f.fokus(false, 10_000)
+        assertFalse(f.igra(99_000, 90))
+        assertTrue(f.igra(100_000, 90))                       // 90 с тишины
+        assertTrue(f.zhurnal().last().contains("игра в эфир сама"))
+        f.snaruzhi(120_000, "окно моста")                     // нажал снаружи — сразу весь шлем (22.12: раньше стрим застревал)
+        assertFalse(f.igra(120_100, 90))
+        assertFalse(f.igra(209_000, 90))
+        assertTrue(f.igra(210_000, 90))
+    }
+
+    @Test fun vyklyucheno() {
+        val f = OknoFokus()
+        f.snaruzhi(10_000, "x")
+        assertFalse(f.igra(9_000_000, 0))                     // 0 — сам не переходит
+    }
+
+    @Test fun nazhatieSnaruzhiSilneeZastryavshegoFokusa() {   // режим фокусировки Quest: «фокус ушёл» не пришёл вовсе
+        val f = OknoFokus()
+        f.kasanie(10_000)
+        f.snaruzhi(10_500, "x")
+        assertFalse(f.igra(10_600, 90)); assertFalse(f.aktivno)
+        f.kasanie(12_000)                                     // нажал в Мост 3 — сразу игра, 90 с не ждём
+        assertTrue(f.igra(12_010, 90)); assertTrue(f.aktivno)
+        f.snaruzhi(11_000, "x")                               // опоздавшее старое нажатие не перебивает
+        assertTrue(f.igra(12_100, 90))
+    }
+
+    @Test fun svernutoNikogdaNeIgra() {
+        val f = OknoFokus()
+        f.skryto(1_000)
+        assertFalse(f.igra(900_000, 90))
+        f.pokazano()                                          // снял и надел шлем, фокус не пришёл
+        assertTrue(f.igra(900_001, 90))
+    }
+
+    @Test fun nastroykiPerezhivayutPerezapusk() {
+        val bylo = Struny.avto
+        assertEquals(90, bylo)
+        Struny.avtoIzStroki("45\n"); assertEquals(45, Struny.avto)
+        Struny.avtoIzStroki("0"); assertEquals(0, Struny.avto)
+        Struny.avtoIzStroki("мусор"); assertEquals(0, Struny.avto)
+        Struny.avto = bylo
+    }
 }
