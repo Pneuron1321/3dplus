@@ -2471,9 +2471,10 @@ _YAZ = (r'(?:(?P<ru>по[- ]?русски\w?|на (?:русск\w+|велико�
         r'(?P<en>по[- ]?(?:английски\w?|американски\w?)|на (?:английск\w+|американск\w+)(?: язык\w*)?|английск\w+ (?:язык|режим)\w*))(?!\w)')
 _YAZ_VVOD = r'^(?:(?:а|и|ну|да|давай|пожалуйста|теперь|можешь|можно|слушай|только|лучше)[\s,]+)*'
 YAZ_RAZ = re.compile(_YAZ_VVOD + r'(?:скажи|сказать|ответь|повтори|расскажи|объясни|переведи|поясни)(?!\w).*?' + _YAZ, re.I)
+YAZ_VNUTRI = re.compile(r'(?<!\w)(?:скажи|ответь|повтори|расскажи|объясни|поясни)\s+(?:[\w-]+\s+){0,2}' + _YAZ, re.I)
 YAZ_REZHIM = re.compile(_YAZ_VVOD + r'(?:(?:говор\w*|поговори\w*|переключ\w*|перейд\w*|переход\w*|включ\w*|просн\w*|шути\w*|общай\w*|отвечай|верни\w*|'
                         r'вернись|будь|стань|продолжай|режим)[\s,]+(?:(?!что|как|почему|зачем)[\w-]+[\s,]+){0,3})?' + _YAZ + r'(?:[\s,]+(?:пожалуйста|теперь|снова))?[\s,.!?:—-]*', re.I)
-YAZ_KONEC = re.compile(r'[\s,(—-]' + _YAZ + r'[\s.!?)]*$', re.I)
+YAZ_KONEC = re.compile(r'(?:,|\(|—|\s-)\s*(?:только |и )?' + _YAZ + r'[\s.!?)]*$', re.I)
 YAZ_NE = re.compile(r'^(?:(?:а|ну|всё|все|пожалуйста)[\s,]+)*(?:не|хватит|перестань|прекрати|достаточно|выключи|отключи|убери|стоп)(?!\w)[\s,]*'
                     r'(?:(?!что|как|почему)[\w-]+[\s,]+){0,2}(?:(?P<ru>по[- ]?русски|русск\w+|на русск\w+)|(?P<en>по[- ]?английски|английск\w+|на английск\w+))'
                     r'(?: язык\w*| режим\w*)?[\s.!]*$', re.I)
@@ -2481,25 +2482,39 @@ YAZ_KAK = re.compile(r'(?<!\w)как (?:сказать|будет|называе
 YAZ_NAZAD = re.compile(r'^(?:(?:вернись|верни\w*|переключ\w*|перейди)\s+)?(?:назад|обратно|на обычный(?: язык| режим)?|(?:свой |обычный )язык)[\s.!]*$', re.I)
 
 
+_CHISLA = {'пять': 5, 'десять': 10, 'пятнадцать': 15, 'двадцать': 20, 'тридцать': 30, 'сорок': 40, 'полчаса': 30, 'час': 60}
+YAZ_MINUT = re.compile(r'[\s,]*(?:(?:на|ещ[её]|следующие|в течение)\s+){0,2}(?:(?P<n>\d{1,3}|пять|десять|пятнадцать|двадцать|тридцать|сорок)\s*мин\w*|'
+                       r'(?P<p>полчаса|час))(?!\w)[\s,.]*', re.I)
+
+
+def yazyk_minut(t):
+    """(минуты или None, фраза без срока): «говори по-русски 15 минут», «ещё на 10 минут по-русски»."""
+    m = YAZ_MINUT.search(t)
+    if not m:
+        return None, t
+    n = (m.group('n') or m.group('p')).lower()
+    return max(1, int(n) if n.isdigit() else _CHISLA[n]), (t[:m.start()] + ' ' + t[m.end():]).strip()
+
+
 def po_russki():
-    """Включён ли русский режим (сам кончается через YAZYK_ZHIVYOT после включения)."""
+    """Включён ли русский режим: до срока, записанного в файле (без срока — до конца вечера)."""
     try:
-        return time.time() - os.path.getmtime(SMESHNO_YAZYK) < YAZYK_ZHIVYOT
-    except OSError:
+        return time.time() < float(open(SMESHNO_YAZYK).read().split()[1])
+    except (OSError, ValueError, IndexError):
         return False
 
 
-def yazyk_postavit(ru):
+def yazyk_postavit(ru, minut=None):
     if ru:
         os.makedirs(PAPKA, exist_ok=True)
         with open(SMESHNO_YAZYK, 'w') as f:
-            f.write('ru')
+            f.write('ru %d' % (time.time() + (minut * 60 if minut else YAZYK_ZHIVYOT)))
     else:
         try:
             os.remove(SMESHNO_YAZYK)
         except OSError:
             pass
-    letopis('- %s язык: %s' % (time.strftime('%d.%m.%Y %H:%M:%S'), 'русский, он попросил' if ru else 'снова английский'))
+    letopis('- %s язык: %s' % (time.strftime('%d.%m.%Y %H:%M:%S'), 'русский, он попросил' + (', на %d мин' % minut if minut else '') if ru else 'снова английский'))
 
 
 def yazyk_prosba(t):
@@ -2517,7 +2532,7 @@ def yazyk_prosba(t):
         return 'rezhim', bool(m.group('ru')), t[m.end():].strip()
     if po_russki() and YAZ_NAZAD.match(t):
         return 'rezhim', False, ''
-    m = YAZ_KONEC.search(t)
+    m = YAZ_VNUTRI.search(t) or YAZ_KONEC.search(t)
     if m:
         return 'raz', bool(m.group('ru')), t
     return '', False, t
@@ -3242,6 +3257,17 @@ def razvitie():
     return d['ya']['theory']
 
 
+def razgovor_hvost(n=8, minut=15):
+    """Последние реплики их разговора: он — ей, она — ему и вообще вслух (по-русски, если есть перевод)."""
+    out = []
+    for z in dialog_chitat(30):
+        if time.time() - z.get('t', 0) < minut * 60 and (z.get('rol') == 'ved' or z.get('rol') == 'alex' and z.get('komu') == 'ved'):
+            x = ('он' if z['rol'] == 'alex' else 'ты') + ': ' + str(z.get('ru') or z.get('tekst') or '')[:260]
+            if x not in out:
+                out.append(x)
+    return ' / '.join(out[-n:])
+
+
 def smeshno_cikl(nemoy=False, seychas=False, emu=None, rus=None):
     """Одна шутка к месту. nemoy — проба: модель зовём, но молча и книгу не пишем. emu — он обратился к ней («кул-кул, …»):
     ответить ему, в характере, и без эфира тоже. rus — этот ответ по-русски (True) или по-английски (False); None — как режим."""
@@ -3307,7 +3333,14 @@ def smeshno_cikl(nemoy=False, seychas=False, emu=None, rus=None):
                       'British (rare treat)' if brit else 'American'),
         *(['HE SPEAKS TO YOU NOW, by your call sign "cool-cool": «%s». Answer HIM, in character. First of all really answer: if he asks '
            'a question, the correct answer is in the line; if you do not know, admit it with dignity. Up to 40 words. A short question back is '
-           'allowed. Silence is not allowed.' % (emu or 'he just called you and said nothing else')] if emu is not None else []),
+           'allowed. Silence is not allowed.\n'
+           'WHEN HE IS SERIOUS (he asks for a fact, argues a point, repeats himself, says he did not understand or that it was not clear): the first '
+           'one or two sentences are the plain, clear, complete answer in simple words, with no image in them, and they begin with what is '
+           'RIGHT in his words. Only then, if there is room, one short dry remark. If he did not understand you, say the same thing simpler and '
+           'without any joke.\n'
+           'A prop of yours (a sock, a lamp) lives for three lines at most, then it is gone.' % (emu or 'he just called you and said nothing else'),
+           'YOUR CONVERSATION WITH HIM so far: ' + (razgovor_hvost() or '—'),
+           *([YAZYK_FAKTY] if YAZYK_VOPROS.search((emu or '') + ' ' + razgovor_hvost(3)) else [])] if emu is not None else []),
         'ABOUT: ' + (O_SEBE[o_sebe] + ' (tie it to this very moment)' if o_sebe else 'SERIOUS. This once you do NOT joke. Say one true '
                      'thing in a calm, plain voice, then assure them, in your own words, that you are not joking and this is true. The '
                      'thing is either something counted in the lines below (a real number of real events), or one of these facts: %s. '
@@ -3463,6 +3496,17 @@ def kak_skazala(n, rech, ot, razmer=None, zhdu=None):
 # ---------- «кул-кул» ----------
 # 22.12 (Александр: «хочу обращаться к ней и включать не через Плюса, а отдельно, по „кул кул“»). Зов приносят уши (мост 2.8.39)
 # и субтитры (sinhron); услышали оба — отвечаем один раз. Команды — без модели, сразу; остальное — разговор в характере.
+# 22.12, первый живой эфир: зов подряд два-три раза; «Подожди. На территории…» — это вопрос, а не «замолчи».
+KUL_ZOV = re.compile(r'^[\s,.!?…«»"-]*(?:(?:кул[ьл]?|колл?|ку|пул|cool|kul)[\s,.!?…-]*(?:т[уо]л?|to|too|two|2)[\s,.!?…-]*(?:кул[ьл]?|колл?|cool|kul)|'
+                     r'(?:кул[ьл]?|cool|kul)[\s,.!?…-]+(?:кул[ьл]?|cool|kul))(?!\w)[\s,.!?…:;»"-]*', re.I)
+KUL_SRAZU = re.compile(r'^(?:(?:подожди|стоп|тихо|погоди|постой|хватит|wait|stop)(?!\w)[\s,.!…-]*)+', re.I)
+YAZYK_VOPROS = re.compile(r'славян|украин|б[еи]л[ао]рус|(?<!\w)киев|(?<!\w)рус[ьи](?!\w)|русск\w+ (?:язык|речь)|древнерус|новгород', re.I)
+YAZYK_FAKTY = (
+    'SOLID GROUND for this topic. By TERRITORY he is right: the leading view, supported by a 2025 ancient DNA study in Nature, places the '
+    'home of Slavic speech in what is now southern Belarus and northern and central Ukraine (some scholars argue for other places); from '
+    'there it spread, also to the lands of today\'s Russia. By NAME it was not Ukrainian or Russian yet: it was common Slavic, later Old '
+    'East Slavic; Ukrainian, Belarusian and Russian are its children, siblings. Kyiv is centuries older than Moscow (first mentioned 1147). '
+    'He separates the territory from the name of the language: answer about the one he means.')
 KUL_POSL = os.environ.get('VED_KUL_POSL', '/tmp/vedushchiy-kul.json')
 KUL_VKL = re.compile(r'^(?:включ\w*|вкл|просн\w*|просып\w*|вставай|давай|начинай|начн\w*|поехали|работай|выходи|ты нужна|on|wake up)(?!\w)', re.I)
 KUL_VYKL = re.compile(r'^(?:выключ\w*|выкл|отключ\w*|спи|хватит|отдыхай|отдохни|иди спать|на сегодня вс[её]|не нужн\w*|off|sleep)(?!\w)', re.I)
@@ -3487,8 +3531,12 @@ PROSCHANIYA = ('Very well. I shall be unfunny in private.', 'I leave at my peak.
 
 def kul(tekst):
     """Он позвал её: «кул-кул, …». Возвращает строку для журнала."""
-    kak_est = ' '.join((tekst or '').split()).strip(' ,-—«»"')
+    kak_est = ' '.join((tekst or '').split())
+    while KUL_ZOV.match(kak_est):                             # «кул ту кул, кул ту кул, …»
+        kak_est = KUL_ZOV.sub('', kak_est, count=1)
+    kak_est = kak_est.strip(' ,-—«»"')
     t = kak_est.strip(' ,.!?…')
+    korotko = len(t.split()) <= 4 and '?' not in kak_est      # команда — короткая; длинная фраза с тем же началом — разговор
     now = time.time()
     os.makedirs(PAPKA, exist_ok=True)
     with open(KUL_POSL + '.lock', 'w') as z:
@@ -3503,8 +3551,12 @@ def kul(tekst):
         _zapisat_json(KUL_POSL, {'t': now, 'tekst': t})
     vklyuchena = smeshno_minut() is not None and not os.path.exists(OFF)
     letopis('- %s он позвал: «кул-кул%s»' % (time.strftime('%d.%m.%Y %H:%M:%S'), ', ' + t if t else ''))
-    vid, ru, ostatok = yazyk_prosba(kak_est)                  # до «хватит» и «выключи»: «хватит по-русски» — про язык, не про неё
-    if vid != 'rezhim' and KUL_VYKL.match(t):
+    minut, bez_sroka = yazyk_minut(kak_est)
+    vid, ru, ostatok = yazyk_prosba(bez_sroka)
+    if vid != 'rezhim' or not ru:
+        minut = None
+        vid, ru, ostatok = yazyk_prosba(kak_est)              # до «хватит» и «выключи»: «хватит по-русски» — про язык, не про неё
+    if vid != 'rezhim' and korotko and KUL_VYKL.match(t):
         if vklyuchena:
             skazat(random.choice(PROSCHANIYA_RU if po_russki() else PROSCHANIYA), 'смешная', komu='alex')
         smeshno_komanda(['vykl'])
@@ -3513,19 +3565,22 @@ def kul(tekst):
         with open(OFF, 'w') as f:                             # совсем: обычная соведущая сама не вступает вместо неё
             f.write('1')
         return 'выключилась'
-    if KUL_TIHO.match(t):
+    if vid != 'rezhim' and korotko and KUL_TIHO.match(t):
         try:
             with open(GOLOS_STOP, 'w') as f:
                 f.write('%.6f' % time.time())
         except OSError:
             pass
         return 'замолчала'
+    if vid != 'rezhim' and KUL_SRAZU.match(kak_est):
+        kak_est = KUL_SRAZU.sub('', kak_est) or kak_est
+        t = kak_est.strip(' ,.!?…')
     if vklyuchena and (KUL_DA.match(t) or KUL_NET.match(t)):
         smeshno_komanda(['da' if KUL_DA.match(t) else 'net'])
         return 'оценка записана'
     rus = ru if vid == 'raz' else None
     if vid == 'rezhim':
-        yazyk_postavit(ru)
+        yazyk_postavit(ru, minut)
         if len(ostatok.split()) < 3:                          # только переключить — сразу, без модели
             if not vklyuchena:
                 try:
@@ -3564,6 +3619,14 @@ def kul(tekst):
     elif KUL_VKL.match(t) and len(t.split()) < 3:
         skazat(random.choice(PRIVETY_RU if po_russki() else PRIVETY), 'смешная', komu='alex')
         return 'уже включена'
+    try:
+        a = set(slova(kak_est))
+        bylo = [z for z in dialog_chitat(4) if z.get('rol') == 'alex' and now - z.get('t', 0) < 25
+                and len(a & set(slova(z['tekst']))) * 2 >= len(a)]
+    except Exception:
+        bylo = []
+    if not bylo and kak_est:                                  # зов пришёл из субтитров: уши его в разговор не записали
+        dialog_pisat('alex', kak_est, komu='ved')
     r = smeshno_cikl(seychas=True, emu=kak_est, rus=rus)
     if not r.startswith('смешная ['):                         # модель промолчала — он не должен гадать, услышала ли
         skazat('Я слышу тебя. Просто пока не нашла ничего достойного. Для нас обоих это впервые.' if (po_russki() if rus is None else rus) else
@@ -3615,8 +3678,9 @@ def smeshno_komanda(a):
         print('Сейчас она %s. Сменить: vedushchiy smeshno stil zhivaya|prezhnyaya' % ('живая' if zhivaya() else 'прежняя'))
     elif x == 'yazyk':
         if len(a) > 1 and a[1] in ('ru', 'en'):
-            yazyk_postavit(a[1] == 'ru')
-        print('Она говорит %s. Сменить: vedushchiy smeshno yazyk ru|en' % ('по-русски (до конца вечера)' if po_russki() else 'по-английски'))
+            yazyk_postavit(a[1] == 'ru', int(a[2]) if len(a) > 2 and a[2].isdigit() and int(a[2]) else None)
+        print('Она говорит %s. Сменить: vedushchiy smeshno yazyk ru [МИНУТ]|en' % (
+            'по-русски до %s' % time.strftime('%H:%M', time.localtime(float(open(SMESHNO_YAZYK).read().split()[1]))) if po_russki() else 'по-английски'))
     elif x == 'dusha':
         u = dusha_seychas(smeshno_kniga())
         print('\n'.join('%s: %s' % (n_, u[k_]) for k_, n_ in (('delo', 'Дело вечера'), ('stupen', 'Как далеко (из 5)'), ('mnenie', 'Мнение'),

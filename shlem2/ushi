@@ -1540,6 +1540,7 @@ SOVED = re.compile(r'^' + _RAZD + r'(?:' + _PL + r'[\s,.!?…-]+' + _PL + r'[\s,
 KUL = re.compile(r'^' + _RAZD + r'(?:' + _PL + r'[\s,.!?…-]+' + _PL + r'[\s,.!?…-]+)?' + r'(?<![а-яёa-z])(?:(?:[кп]ул?[ьл]?|cool|kul|kool|coul)[\s,.!?…«»\"-]*(?:(?:т[уо]л?|to|too|two|2)[\s,.!?…«»\"-]*)?(?:кул[ьл]?|cool|kul|kool|coul)|кул[\s-]+ку)(?![а-яёa-z])[\s,.!?…:;»\"-]*', re.I)
 # так Whisper пишет «кул кул» без подсказки — срезаем, только когда зов уже услышал мост
 KUL_KRIVO = re.compile(r'^' + _RAZD + r'(?:ку\w{0,3}[\s,-]*(?:ту[\s,-]*)?ку\w{0,3}|култу\w*|куту\w*|пультук\w*|кук\w{0,3}|кулак\w*|гу-?гу|у-ку|пульку|пойко\w*)(?!\w)' + _RAZD, re.I)
+KUL_PERED = re.compile(r'^' + _RAZD + r'(?:(?:плюс|мимо|темп|тем|пропусти)(?!\w)[\s,.!?…—-]*)+', re.I)
 KUL_LOZHNO = re.compile(r'^' + _RAZD + r'(круто|гол|укол|куда|кулак|стул|сколько|только|кола|был)[\s,.!-]+\1(?!\w)', re.I)
 
 
@@ -2000,6 +2001,8 @@ def handle(e, sluh):
                 return
         elif not t and not chek and not k_ney:
             say('Не расслышал.')
+    if kind == 'text' and t and not k_ney and not KUL.match(t) and KUL.match(KUL_PERED.sub('', t, count=1)):
+        t = KUL_PERED.sub('', t, count=1)    # 22.12: «плюс мимо, кул ту кул, …» — всё равно ей, а не Плюсу
     if k_ney or kind == 'text' and t and KUL.match(t):
         signal(G_DALSHE)                     # Плюс, если говорил, договаривает: звали не его
         if k_ney and KUL_LOZHNO.match(syroy or t):
