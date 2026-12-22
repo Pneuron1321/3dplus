@@ -1481,6 +1481,7 @@ class Golos:
             self.st = st
             self.stop_igrok()
             self.vybrosit(lambda k: k.t < st)
+            self.upr_ostanovili()
             self.vnesh, self.dl = 0.0, max(self.dl, st)   # «тихо» снимает и паузу
             self.zhdu_dosluh = False       # оборвал сам — секунду не слушаем
             log('тихо')
@@ -1618,6 +1619,7 @@ class Golos:
         self.plus_ostatok = None
         self.vnesh, self.dl = 0.0, time.time()             # и пауза снята: следующий — без ожидания
         self.zhdu_dosluh = False
+        self.upr_ostanovili()
         log('темп: ответ пропущен, дальше — следующий')
 
     def pauza_perebil(self, uid=None):
@@ -1858,6 +1860,7 @@ class Golos:
         """Можно ли начать упрямую порцию: первая попытка — сразу, даже поверх него; потом — в щель или через несколько секунд."""
         now = time.time()
         st = self.upr.setdefault(k.uid, self.upr_novaya())
+        st['kusok'] = st.get('kusok') if k.vzdoh else k
         if now - st['nachalo'] > UPR_MAKS:
             uid = k.uid
             self.vybrosit(lambda x: x.uid == uid)
@@ -1886,6 +1889,17 @@ class Golos:
             tishe(tih, UPR_GROMKOST)
             k.mp3['tiho'] = tih
         return tih
+
+    def upr_ostanovili(self):
+        """«Тихо» или «плюс темп» посреди её попыток — тоже итог: летопись должна знать."""
+        with self.cv:
+            zhivy = {x.uid for x in self.q}
+        for uid in [u for u in self.upr if u not in zhivy]:
+            k = self.upr[uid].get('kusok')
+            if k is None:
+                self.upr.pop(uid, None)
+            else:
+                self.upr_itog(k, 'остановили')
 
     def upr_itog(self, k, itog):
         st = self.upr.pop(k.uid, None) or self.upr_novaya()
