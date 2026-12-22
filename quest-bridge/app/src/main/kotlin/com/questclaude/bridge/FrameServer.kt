@@ -453,7 +453,7 @@ class FrameServer(
                     KlipSlovo.postavitProbu(pr) or KlipSlovo.postavitPorog(query["porog"], query["varianty"])   // 2.8.26
                 val kk = Hub.klipKalibr                        // 2.8.37: &kalibr=start|stop|sbros — калибровка по его голосу
                 val itog = when (query["kalibr"]) {
-                    "start" -> { kk.nachat(); "калибровка: скажи фразу клипа ${KlipKalibrovka.NADO} раз за ${KlipKalibrovka.SEK} с" }
+                    "start" -> { kk.nachat(); "калибровка: скажи фразу клипа один раз (жду ${KlipKalibrovka.SEK} с)" }
                     "stop" -> kk.zakonchit()
                     "sbros" -> { kk.sbrosit(); "калибровка снята — клип по прежним правилам" }
                     else -> null

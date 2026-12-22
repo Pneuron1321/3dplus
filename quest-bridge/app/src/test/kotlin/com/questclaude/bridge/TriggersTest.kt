@@ -1,7 +1,9 @@
 package com.questclaude.bridge
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Правила кодовых фраз — те же, что в assets/triggers.json. */
@@ -116,6 +118,27 @@ class TriggersTest {
         assertNull(c.wakeAtStart("ru", slova))                                   // это не «плюс плюс»
         assertEquals(Triggers.CHEK, c.match("ru", "чек чек плюс", listOf(0.9, 0.9, 0.9))?.action)
         assertEquals("plenka:7", c.match("ru", "чек чек", listOf(0.9, 0.9))?.action)
+    }
+
+    @Test fun kulTuKulZovyotSoveduschuyu() {
+        // 2.8.39: «кул ту кул» — ей, минуя Плюса; порог мягче, у «плюс плюс» — прежний
+        val c = Triggers(0.75, mapOf("ru" to mapOf("плюс плюс" to "wake", "кул ту кул" to Triggers.VED)), porogi = mapOf(Triggers.VED to 0.6))
+        assertEquals(Triggers.VED, c.match("ru", "кул ту кул", listOf(0.62, 0.9, 0.62))?.action)
+        assertNull(c.match("ru", "кул ту кул", listOf(0.9, 0.9, 0.5)))
+        assertNull(c.match("ru", "плюс плюс", listOf(0.62, 0.62)))
+        assertEquals(1.4, c.wakeAtStart("ru", w("кул" to 0.65, "ту" to 0.7, "кул" to 0.65, "[unk]" to 1.0), action = Triggers.VED)!!, 1e-9)
+        assertNull(c.wakeAtStart("ru", w("кул" to 1.0, "[unk]" to 1.0), action = Triggers.VED))
+        assertNull(c.wakeAtStart("ru", w("кул" to 1.0, "ту" to 1.0, "кул" to 1.0, "[unk]" to 1.0)))      // это не «плюс плюс»
+        assertTrue(listOf("wake", Triggers.CHEK, Triggers.JOY, Triggers.VED).all(Triggers::vyzov))
+        assertFalse(Triggers.vyzov("tiho"))
+    }
+
+    /** Одно уверенное слово на весь итог — тоже фраза (odno); в середине речи — нет. */
+    @Test fun odnoSlovo() {
+        val c = Triggers(0.75, emptyMap(), odno = mapOf("ru" to mapOf("кул" to (Triggers.VED to 0.9))))
+        assertEquals(Triggers.VED, c.match("ru", "кул", listOf(1.0))?.action)
+        assertNull(c.match("ru", "кул", listOf(0.8)))
+        assertTrue(c.grammar("ru").contains("\"кул\""))
     }
 
     @Test fun wakeAtStartOfLongerUtterance() {

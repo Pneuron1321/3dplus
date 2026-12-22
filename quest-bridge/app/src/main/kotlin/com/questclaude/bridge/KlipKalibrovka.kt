@@ -6,10 +6,10 @@ import java.io.File
  * 2.8.37 (Александр 20.12: «клип сохраняется очень часто, случайно, когда я говорю. Я один раз запишу, как хочу
  * говорить, — пусть это будет калибровкой»). Обычная JVM — KlipKalibrovkaTest.
  *
- * Калибровка: [nachat] — 90 с уши не сохраняют клипы, а запоминают, как они слышат его фразу клипа (каждый итог
- * грамматики, где есть слова клипа). Набралось [NADO] — [zakonchit] сама: правило по его голосу —
- *  - сколько слов клипа он говорит (меньшее из образцов, но не меньше 2, если везде было 2+);
- *  - порог уверенности — самая слабая из его образцов минус [ZAPAS];
+ * Калибровка: [nachat] — до 60 с уши не сохраняют клипы и ждут, пока он ОДИН раз скажет фразу клипа; как услышали —
+ * [zakonchit] сама: правило по тому, как уши её услышали —
+ *  - сколько слов клипа (на одно меньше можно, если их 3+);
+ *  - порог уверенности — его уверенность минус [ZAPAS];
  *  - «отдельно»: в его образцах вокруг фразы почти нет других слов и [unk] (обычная речь — сплошь [unk]) — значит
  *    и потом клип только так; посреди речи — нет. Именно этим ложные клипы отсекаются.
  * После калибровки клип зовёт только [sovpadaet]; старые правила («кс-кс-кс», «клип клип», «все варианты») молчат.
@@ -60,15 +60,18 @@ class KlipKalibrovka(private val fajl: File? = null) {
     /** Конец калибровки: из 3+ образцов — правило (и в файл); меньше — как было. Ответ — что вышло, словами. */
     @Synchronized fun zakonchit(): String {
         doMs = 0L
-        if (sobrano.size < MIN_OBRAZCOV) return "Калибровка клипа: услышал ${sobrano.size} раз из $NADO — мало, оставил как было."
-        val minSlov = sobrano.minOf { it.slov }.let { if (it < 2 && sobrano.count { o -> o.slov >= 2 } >= sobrano.size - 1) 2 else it }
+        if (sobrano.size < MIN_OBRAZCOV) return "Калибровка клипа: фразы клипа не услышал — оставил как было."
+        // 20.12 Александр: «один раз сказал фразу — и это триггер». По одному образцу — запас на живую разницу:
+        // слов клипа может быть на одно меньше (если их 3+), уверенность — на ZAPAS ниже его
+        val slov = sobrano.minOf { it.slov }
+        val minSlov = if (slov >= 3) slov - 1 else slov
         val porog = (sobrano.minOf { it.minConf } - ZAPAS).coerceIn(0.4, 0.95)
         val chuzhihMaks = sobrano.maxOf { it.chuzhih }
         val otdelno = chuzhihMaks <= 1
         val okno = (sobrano.maxOf { it.dlitMs } * 3 / 2 + 400).coerceIn(800, 6000)
         pravilo = Pravilo(minSlov, porog, otdelno, if (otdelno) 1 else chuzhihMaks + 2, okno)
         zapisat()
-        return "Калибровка клипа: ${sobrano.size} образцов — теперь клип на $minSlov+ слова клипа, уверенность от ${"%.2f".format(java.util.Locale.ROOT, porog)}" +
+        return "Калибровка клипа: запомнил твою фразу — теперь клип на $minSlov+ слова клипа, уверенность от ${"%.2f".format(java.util.Locale.ROOT, porog)}" +
             (if (otdelno) ", сказанные отдельно (посреди речи — нет)." else ".")
     }
 
@@ -116,9 +119,9 @@ class KlipKalibrovka(private val fajl: File? = null) {
     }
 
     companion object {
-        const val NADO = 5
-        const val MIN_OBRAZCOV = 3
-        const val SEK = 90
-        const val ZAPAS = 0.05
+        const val NADO = 1                  // Александр 20.12: один раз сказал — и это триггер
+        const val MIN_OBRAZCOV = 1
+        const val SEK = 60
+        const val ZAPAS = 0.10
     }
 }

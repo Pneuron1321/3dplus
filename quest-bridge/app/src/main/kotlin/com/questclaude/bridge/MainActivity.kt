@@ -86,12 +86,12 @@ class MainActivity : Activity() {
             addView(gK)
             // 2.8.37 (Александр 20.12: «клип сохраняется случайно, когда я говорю — один раз запишу, как говорю»)
             fun kkNadpis(): String { val k = Hub.klipKalibr; return when {
-                k.idyot() -> "🎬 КАЛИБРОВКА КЛИПА: слушаю ${k.skolko()} из ${KlipKalibrovka.NADO} — скажи фразу клипа (нажми — закончить)"
+                k.idyot() -> "🎬 КАЛИБРОВКА КЛИПА: слушаю — скажи фразу клипа один раз (нажми — отменить)"
                 k.pravilo != null -> "🎬 КЛИП ОТКАЛИБРОВАН под твой голос (нажми — заново, держи — снять)"
-                else -> "🎬 КАЛИБРОВКА КЛИПА: нажми и скажи фразу клипа ${KlipKalibrovka.NADO} раз" } }
+                else -> "🎬 КАЛИБРОВКА КЛИПА: нажми и скажи фразу клипа один раз" } }
             val kkK = button(kkNadpis()) {
                 val k = Hub.klipKalibr
-                if (k.idyot()) { efirStatus = k.zakonchit() } else { k.nachat(); efirStatus = "Калибровка клипа: скажи фразу клипа ${KlipKalibrovka.NADO} раз, как обычно (клипы пока не сохраняются)." }
+                if (k.idyot()) { efirStatus = k.zakonchit() } else { k.nachat(); efirStatus = "Калибровка клипа: скажи фразу клипа один раз, как обычно." }
             }.apply { setOnLongClickListener { Hub.klipKalibr.sbrosit(); efirStatus = "Калибровка клипа снята — клип по прежним правилам."; true } }
             nadpisi += { kkNadpis().let { if (kkK.text != it) kkK.text = it } }
             addView(kkK)

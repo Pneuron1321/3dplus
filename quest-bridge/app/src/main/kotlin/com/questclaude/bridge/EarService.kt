@@ -348,7 +348,7 @@ class EarService : Service() {
                             if (h != null) {
                                 if (h.action != "stop") hits += h          // «копи копи» — только внутри фразы
                                 if (h.action == "wake" && !uho) bare += h
-                                if (h.action == "wake" || h.action == Triggers.CHEK || h.action == Triggers.JOY) {
+                                if (Triggers.vyzov(h.action)) {
                                     (if (uho) words.getOrNull(1) ?: words.lastOrNull() else words.lastOrNull())
                                         ?.let { wakeAt[h] = e.base + (it.end * RATE).toLong() }
                                     words.firstOrNull()?.let { wakeFrom[h] = e.base + (it.start * RATE).toLong() }
@@ -356,7 +356,7 @@ class EarService : Service() {
                                 }
                             } else {
                                 // «плюс плюс …» или «чек чек плюс …» в начале итога, дальше уже фраза
-                                for (a in listOf("wake", Triggers.CHEK, Triggers.JOY)) {
+                                for (a in listOf("wake", Triggers.CHEK, Triggers.JOY, Triggers.VED)) {
                                     val end = triggers.wakeAtStart(e.lang, words, action = a) ?: continue
                                     val w = Triggers.Hit(a, e.lang, triggers.minConf)
                                     hits += w
@@ -432,7 +432,7 @@ class EarService : Service() {
                     val pre = if (from == null) ShortArray(0) else kolco.since(from)
                     ears.forEach { fresh(it, triggers, from ?: kolco.total) }   // вторая модель не повторит то же
                     when {
-                        h.action == "wake" || h.action == Triggers.CHEK || h.action == Triggers.JOY -> {
+                        Triggers.vyzov(h.action) -> {
                             Hub.say?.stop()                  // голос через приложение — замолкает сразу
                             if (Hub.naedine.nachalo(Hub.ear.maxSec)) status = "Уши: наедине — тебя нет в эфире до «копи-копи»."
                             val wake = Hub.ear.post("wake")          // Ава замолкает; момент — для плёнки
@@ -443,12 +443,12 @@ class EarService : Service() {
                             // Whisper слышит и сами слова вызова (Termux срежет «плюс плюс» в тексте):
                             // слитно «плюс плюсокно» Vosk ставил конец вызова внутрь «окно» — Whisper
                             // получал «кно» («Так, ну»). Начало вызова надёжно, конец — нет.
-                            val leadFrom = if (h.action != "wake" || from == null) null
+                            val leadFrom = if ((h.action != "wake" && h.action != Triggers.VED) || from == null) null
                                 else wakeFrom[h]?.let { maxOf(0L, it - LEAD_MARGIN, from - LEAD_MAX) }
                             val lead = if (leadFrom == null || leadFrom >= from!!) ShortArray(0)
                                 else kolco.since(leadFrom).let { it.copyOfRange(0, maxOf(0, it.size - pre.size)) }
                             // 2.8.14: «плюс джой» — фраза помечена how "joy": уши отдают её Джою
-                            nachatFrazu(pre, lead, if (h.action == Triggers.JOY) "joy" else how[h].orEmpty(), h.action == Triggers.CHEK)
+                            nachatFrazu(pre, lead, when (h.action) { Triggers.JOY -> "joy"; Triggers.VED -> "ved"; else -> how[h].orEmpty() }, h.action == Triggers.CHEK)
                         }
                         h.action.startsWith("rezhim:") -> {
                             beep(Signal.Kind.HEARD)
@@ -663,6 +663,7 @@ class EarService : Service() {
         val commands = mutableMapOf<String, Map<String, String>>()
         val seriya = mutableMapOf<String, Triggers.Seriya>()
         val povtory = mutableMapOf<String, List<Triggers.Povtor>>()
+        val odno = mutableMapOf<String, Map<String, Pair<String, Double>>>()
         val assetsByLang = linkedMapOf<String, String>()
         val present = assets.list("")?.toSet() ?: emptySet()
         for (lang in models.keys()) {
@@ -686,13 +687,17 @@ class EarService : Service() {
                 povtory[lang] = (0 until pa.length()).map { pa.getJSONObject(it) }
                     .map { Triggers.Povtor(it.getString("slovo"), it.optInt("skolko", 2), it.optString("action", "klip")) }
             }
+            m.optJSONObject("odno")?.let { oo ->                   // 2.8.39: «кул» целиком — быстрое «кул кул»
+                odno[lang] = oo.keys().asSequence().associateWith { k -> oo.getJSONObject(k).let { it.getString("action") to it.optDouble("porog", 0.9) } }
+            }
             val asset = m.getString("asset")
             if (asset in present) assetsByLang[lang] = asset
         }
         val bonus = o.optJSONObject("phraseBonus")
         val phraseBonus = bonus?.keys()?.asSequence()?.associateWith { bonus.getDouble(it) } ?: emptyMap()
         return Triggers(o.optDouble("minConf", 0.6), phrases, decoys, phraseBonus, stop, stopOne, commands,
-            o.optInt("earlyChunks", 3), o.optInt("bareWaitChunks", 5), seriya, povtory) to assetsByLang
+            o.optInt("earlyChunks", 3), o.optInt("bareWaitChunks", 5), seriya, povtory,
+            o.optJSONObject("porogi")?.let { p -> p.keys().asSequence().associateWith { p.getDouble(it) } } ?: emptyMap(), odno) to assetsByLang
     }
 
     private fun text(json: String, key: String = "text"): String =
@@ -738,7 +743,7 @@ class EarService : Service() {
         if (kk.idyot()) {                                   // 2.8.37: калибровка — клипов нет, слушаем, как он говорит
             if (kk.primer(words, svoi)) {
                 beep(Signal.Kind.HEARD)
-                status = "Уши: калибровка клипа — услышал ${kk.skolko()} из ${KlipKalibrovka.NADO}."
+                status = "Уши: калибровка клипа — фразу услышал."
                 Pamyat.zapis("калибровка клипа: образец ${kk.skolko()}: ${slovaTekstom(words)}")
             }
             return null

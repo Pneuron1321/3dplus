@@ -17,6 +17,8 @@ package com.questclaude.bridge
  *   plenka:7     «чек чек» — плёнка 7 кадров (±1,5 с), plenka:13 «зум чек» — 13 (±3 с)
  *   wake:chek    «чек чек плюс» — плёнка 7 кадров и 1,5 с речи после команды (CHEK_MS)
  *   wake:joy     «плюс джой» — как «плюс плюс», но фраза — Джою (2.8.14)
+ *   wake:ved     «кул ту кул» (cool to cool) — вызов смешной соведущей, минуя Плюса (2.8.39): фраза уходит ей (how "ved");
+ *                порог мягче ([porogi]): 73 из 84 голосов, ложных 0 из 240 его фраз. «кул кул» рядом — хуже, оба не ставить
  *   klip         «клип клип клип» — клип (если слово клипа — «клип», KlipSlovo)
  *   klip:sks     «кс-кс-кс» — клип (2.8.17–2.8.19): правило, не фраза (Seriya); «клип клип» — тоже klip (Povtor)
  *
@@ -37,7 +39,13 @@ class Triggers(
     val bareWaitChunks: Int = 5,
     val seriya: Map<String, Seriya> = emptyMap(),
     val povtory: Map<String, List<Povtor>> = emptyMap(),
+    /** 2.8.39: свой порог уверенности у действия (нет — minConf). */
+    val porogi: Map<String, Double> = emptyMap(),
+    /** 2.8.39: одно слово на весь итог — тоже фраза: язык → слово → (действие, порог). */
+    val odno: Map<String, Map<String, Pair<String, Double>>> = emptyMap(),
 ) {
+
+    fun porog(action: String) = porogi[action] ?: minConf
 
     /**
      * Клип словом «кс-кс-кс» (2.8.17–2.8.19). Таких слов нет в словаре модели ушей (Vosk small-ru); его живой голос она
@@ -128,6 +136,10 @@ class Triggers(
         const val CHEK = "wake:chek"
         /** 2.8.14 (Александр 25.11): «плюс джой» — вызов Джоя, творческого режима Плюса: фраза уходит ему (how "joy"). */
         const val JOY = "wake:joy"
+        /** 2.8.39 (Александр 22.12: «обращаться к ней и включать не через Плюса, а отдельно, по „кул кул“… „А cool to cool?“»). */
+        const val VED = "wake:ved"
+        /** Вызовы, после которых слушаем фразу. */
+        fun vyzov(a: String) = a == "wake" || a == CHEK || a == JOY || a == VED
         /** 2.8.17: «кс-кс-кс» — клип (KlipSlovo решает, какое слово клипа сейчас). */
         const val SKS = "klip:sks"
         const val CHEK_MS = 1500L
@@ -150,7 +162,7 @@ class Triggers(
         for (p in phrases[lang].orEmpty().filterValues { it == action }.keys) {
             val w = p.split(' ')
             if (words.size > w.size && words.take(w.size).map { it.word } == w &&
-                (!needConf || words.take(w.size).all { it.conf >= minConf })) return words[w.size - 1].end
+                (!needConf || words.take(w.size).all { it.conf >= porog(action) })) return words[w.size - 1].end
         }
         return null
     }
@@ -183,7 +195,7 @@ class Triggers(
      */
     /** [sSeriej] — слова «кс-кс-кс» в грамматике (слово клипа sks), [sPrimankami] — и их приманки. */
     fun grammar(lang: String, sSeriej: Boolean = true, sPrimankami: Boolean = true): String =
-        (phrases[lang].orEmpty().keys + commands[lang].orEmpty().keys +
+        (phrases[lang].orEmpty().keys + odno[lang].orEmpty().keys + commands[lang].orEmpty().keys +
             (if (sSeriej) seriya[lang]?.slova.orEmpty().plus(seriya[lang]?.vstavki.orEmpty()) else emptySet()) +
             (if (sSeriej && sPrimankami) seriya[lang]?.primanki.orEmpty() else emptyList()) +
             decoys[lang].orEmpty() + "[unk]").distinct()
@@ -194,11 +206,12 @@ class Triggers(
      * уверено не меньше minConf: «зум» не станет «зум зум», а «плюс один» — вызовом.
      */
     fun match(lang: String, text: String, confs: List<Double>): Hit? {
+        odno[lang]?.get(text.trim())?.let { (a, p) -> return if (confs.size == 1 && confs[0] >= p) Hit(a, lang, confs[0]) else null }
         val action = phrases[lang]?.get(text.trim()) ?: return null
         val words = text.trim().split(' ').size
         if (confs.size != words) return null
         val worst = confs.minOrNull() ?: return null
-        return if (worst >= minConf) Hit(action, lang, worst) else null
+        return if (worst >= porog(action)) Hit(action, lang, worst) else null
     }
 
     /** Короткая команда целиком в первой части фразы, каждое слово уверено. */

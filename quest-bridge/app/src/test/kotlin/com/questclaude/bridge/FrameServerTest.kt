@@ -442,10 +442,10 @@ class FrameServerTest {
         Hub.klipKalibr = KlipKalibrovka()
         try {
             val r = String(get("/ear/klip?kalibr=start").body, Charsets.UTF_8)
-            assertTrue(r, r.contains("\"kalibrovka\":{\"idyot\":true,\"sobrano\":0,\"nado\":5"))
-            assertTrue(r, r.contains("\"itog\":\"калибровка: скажи фразу клипа 5 раз"))
+            assertTrue(r, r.contains("\"kalibrovka\":{\"idyot\":true,\"sobrano\":0,\"nado\":1"))
+            assertTrue(r, r.contains("\"itog\":\"калибровка: скажи фразу клипа один раз"))
             val s2 = String(get("/ear/klip?kalibr=stop").body, Charsets.UTF_8)
-            assertTrue(s2, s2.contains("мало, оставил как было") && s2.contains("\"idyot\":false"))
+            assertTrue(s2, s2.contains("не услышал") && s2.contains("\"idyot\":false"))
             assertTrue(String(get("/ear/klip?kalibr=sbros").body, Charsets.UTF_8).contains("калибровка снята"))
         } finally { Hub.klipKalibr = bylo }
     }
