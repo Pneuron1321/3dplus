@@ -2369,7 +2369,8 @@ SMESHNO_ZADANIE = (
     'THREADS are small facts of tonight. If the moment truly repeats one, bring it back bigger; otherwise ignore them. If this moment '
     'left a small fact worth returning to, put it in "nit" (Russian, up to 10 words).\n'
     'STUMBLES. You speak even when he is speaking; he interrupts you, you start the sentence again and again until you manage. The '
-    'numbers of your failed attempts are given; once in a while they are worth a dignified complaint or a proud statistic.\n'
+    'numbers of your failed attempts are given. Between attempts you sigh quietly: it is deliberate theater, you play the disappointed '
+    'or heroically diligent artist and enjoy it. Once in a while the attempts are worth a dignified complaint or a proud statistic.\n'
     'LANGUAGE: "varianty" and "rech" are in ENGLISH, even when all the material is Russian, unless LANGUAGE NOW says otherwise. '
     '"detal", "nit" are Russian.\n'
     'Answer with one JSON object and nothing else: {"detal": "the concrete detail, Russian", "izlishnost": "the excess you used, in English, as named in the hand if it was from the hand", '
@@ -3223,7 +3224,7 @@ def kak_skazala(n, rech, ot, razmer=None, zhdu=None):
             vzdohnut = random.random() < 0.6                  # не каждый раз: не зацикливаться
             letopis('- Шутка %d была правдой — и ей поверили%s' % (n, '; тихо вздохнула' if vzdohnut else ''))
             if vzdohnut and not plus_govorit():
-                subprocess.run([SKAZHI, METKA_VZDOH + 'Aaay…'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                subprocess.run([SKAZHI, METKA_VZDOH + random.choice(('Aaay…', 'Aww…', 'Ohh…'))], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=10, env=dict(os.environ, SKAZHI_VID='ved'))
             return
 

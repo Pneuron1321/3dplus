@@ -214,8 +214,11 @@ UPR_TISHINA = 0.4                  # с: он на столько умолк —
 UPR_VSYO_RAVNO = (2.5, 6.0)        # с: не умолкает — через столько лезет всё равно (с каждым разом ждёт дольше)
 UPR_MAKS = 180.0                   # с: дольше не пытается — шутка давно не к месту
 UPR_VZDOH = (3, 4)                 # на какой запинке в одном предложении тихо вздыхает
-VZDOHI = ('Aaay…', 'Aww…', 'Ahh…', 'Aaay, aaay…')
-VZDOH_GROMKOST = 0.4
+# 22.12 (Александр: «как если бы она намеренно делала вид, что огорчается или усердно старается… тише, чем обычно говорит, чтобы
+# не мешать мне»): вздохи — театр, по очереди без повтора; и вздохи, и сами попытки поверх него — вполголоса, в тишине — полный голос.
+VZDOHI = ('Aaay…', 'Aww…', 'Okay… okay…', 'Ahh…', 'Hmm… once more.', 'Aaay, aaay…', 'Deep breath…', 'Ohh…')
+VZDOH_GROMKOST = 0.35
+UPR_GROMKOST = 0.5                 # попытка, пока он говорит
 PLAY = os.environ.get('GOLOS_PLAY', '/data/data/com.termux/files/usr/bin/play-audio')
 TITR = os.environ.get('GOLOS_TITR', '/usr/local/bin/titr')     # субтитры эфира (приложение 2.2.7)
 # Темп Авы (решение Александра 05.10): обычная речь +15 % — это новые «100 %»;
@@ -1836,7 +1839,8 @@ class Golos:
                 if st['podryad'] >= st['vzdoh_na']:
                     st['vzdoh_na'] += random.choice(UPR_VZDOH)
                     st['vzdohov'] += 1
-                    v = Kusok(random.choice(VZDOHI), k.uid, k.t, False)
+                    self.vzdohi = getattr(self, 'vzdohi', None) or random.sample(VZDOHI, len(VZDOHI))
+                    v = Kusok(self.vzdohi.pop(), k.uid, k.t, False)
                     v.golos, v.vid, v.uho, v.vzdoh, v.upr = k.golos, k.vid, k.uho, True, True
                     self.q.insert(0, v)
             self.cv.notify_all()
@@ -1861,12 +1865,27 @@ class Golos:
             return False
         if k.vzdoh:
             return now >= st['ne_ranshe'] - 0.4
-        if not st['zapinok']:
-            return True
+        if not st['zapinok']:                                 # сразу; лишь бы микрофон успел сказать, говорит ли он (громкость)
+            return self.mik_ot is not None or not self.mik_zhiv or now - st['nachalo'] > 0.4
         if now < st['ne_ranshe']:
             return False
         tiho_ = self.mik_ot is None or now - self.mik_gromko >= UPR_TISHINA
         return tiho_ or now >= st['vsyo_ravno']
+
+    def vpolgolosa(self, k, put):
+        """Он сейчас говорит — звук этой попытки вполголоса (копия рядом, делается один раз). Молчит — как есть."""
+        if k.vzdoh or self.mik_ot is None or time.time() - self.mik_gromko >= UPR_TISHINA:
+            return put
+        tih = k.mp3.get('tiho')
+        if not tih or not os.path.exists(tih):
+            tih = put[:-4] + '.tiho.mp3'
+            try:
+                shutil.copyfile(put, tih)
+            except OSError:
+                return put
+            tishe(tih, UPR_GROMKOST)
+            k.mp3['tiho'] = tih
+        return tih
 
     def upr_itog(self, k, itog):
         st = self.upr.pop(k.uid, None) or self.upr_novaya()
@@ -2005,6 +2024,8 @@ class Golos:
             metka('zvuk', k.uid, self.rezhim)
             k.pervyy = False
         temp = k.temp
+        if k.upr:
+            put = self.vpolgolosa(k, put)
         uho = self.rezhim == 'uho' or k.uho
         if k.uho:
             try:
