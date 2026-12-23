@@ -2488,6 +2488,12 @@ def yazyk_prosba(t):
     return '', False, t
 
 
+# 22.12, весь вечер: 32 шутки, начатые самой, — 32 раза тишина, 0 смеха. Поэтому сама не вступает, пока он не скажет «говори сама».
+SMESHNO_SAMA = os.path.join(PAPKA, 'smeshno-sama')
+KUL_SAMA = re.compile(r'^(?:можешь\s+)?(?:(?P<da>говори сама|шути сама|вступай сама|не жди)|(?P<net>молчи,? пока не позову|не говори сама|сама не (?:говори|вступай|шути)|'
+                      r'только когда (?:позову|зову)))[\s.!]*$', re.I)
+
+
 def stil_seychas():
     try:
         t = open(SMESHNO_STIL).read().strip()
@@ -3288,7 +3294,8 @@ def bystraya(povod, emu, rus):
     n = d['vsego'] + 1
     ru = po_russki() if rus is None else rus
     svoy = emu is None
-    seryozno = svoy and n % SERYOZNO_RAZ == 0
+    seryozno = svoy and n % SERYOZNO_RAZ == 0 and d.get('pravda_n') != n      # не вышло с этого раза — не долбить (22.12: 12 подряд за 45 минут)
+    d['pravda_n'] = n if seryozno else d.get('pravda_n')
     redko_ru = svoy and not ru and not seryozno and n % RUSSKIY_RAZ == 0
     brit = n % BRIT_RAZ == 0 and not ru and not redko_ru
     o_sebe = iz_kolody(d, 'osebe', O_SEBE) if svoy and n % (2 * O_SEBE_RAZ) == 0 and not seryozno and not redko_ru else ''
@@ -3344,7 +3351,7 @@ def bystraya(povod, emu, rus):
     if not prichina and svoy and (zvali_nedavno(10) or plus_govorit()):
         prichina = 'он говорит с Плюсом — не мешаю'
     svezh = smeshno_kniga()                                   # пока думала, могли записать смех, рост, другой ответ
-    for i in ('osebe', 'pravda', 'stili'):
+    for i in ('osebe', 'pravda', 'pravda_n', 'stili'):
         svezh[i] = d[i]
     for i in d:
         if i.startswith('posl_'):
@@ -3394,6 +3401,8 @@ def smeshno_cikl(nemoy=False, seychas=False, emu=None, rus=None):
     k = kniga()
     now = time.time()
     if not (nemoy or seychas):
+        if zhivaya() and not os.path.exists(SMESHNO_SAMA):
+            return 'молчит, пока не позовут'
         proshlo = now - max(k['posl_rech'], NACHALO[0] or now)
         if proshlo < mi * MINUTA:
             return 'рано'
@@ -3416,7 +3425,8 @@ def smeshno_cikl(nemoy=False, seychas=False, emu=None, rus=None):
     ruka = [iz_kolody(d, 'izl', izl_vse, ves_izl) for _ in range(3)]
     celi = [iz_kolody(d, 'celi', K_CHEMU) for _ in range(3)]
     n = d['vsego'] + 1
-    seryozno = n % SERYOZNO_RAZ == 0 and emu is None                          # редкое — важнее частого: правда, русский, потом о себе и акцент
+    seryozno = n % SERYOZNO_RAZ == 0 and emu is None and d.get('pravda_n') != n
+    d['pravda_n'] = n if seryozno else d.get('pravda_n')
     rezhim_ru = po_russki() if rus is None else rus
     russkiy = n % RUSSKIY_RAZ == 0 and not seryozno and emu is None and not rezhim_ru     # редкая гордая фраза в английском режиме
     o_sebe = iz_kolody(d, 'osebe', O_SEBE) if n % O_SEBE_RAZ == 0 and emu is None and not seryozno and not russkiy else ''
@@ -3459,7 +3469,7 @@ def smeshno_cikl(nemoy=False, seychas=False, emu=None, rus=None):
         return 'смешная: модель молчит'
     svezh = smeshno_kniga()                                   # пока думала, могли записать запинки, смех, рост — их не затираем
     for i in d:
-        if i in ('koloda', 'izl', 'celi', 'osebe', 'pravda', 'krugov') or i.startswith('posl_'):
+        if i in ('koloda', 'izl', 'celi', 'osebe', 'pravda', 'pravda_n', 'krugov') or i.startswith('posl_'):
             svezh[i] = d[i]
     svezh.pop('vspomnit', None)
     d, n = svezh, svezh['vsego'] + 1
@@ -3638,6 +3648,12 @@ def kul(tekst):
     vklyuchena = smeshno_minut() is not None and not os.path.exists(OFF)
     letopis('- %s он позвал: «кул-кул%s»' % (time.strftime('%d.%m.%Y %H:%M:%S'), ', ' + t if t else ''))
     minut, bez_sroka = yazyk_minut(kak_est)
+    m = KUL_SAMA.match(t)
+    if m:
+        smeshno_komanda(['sama', 'vkl' if m.group('da') else 'vykl'])
+        skazat(('Хорошо, буду вступать сама.' if m.group('da') else 'Хорошо. Молчу, пока не позовёшь.') if po_russki() else
+               ('All right, I will speak up myself.' if m.group('da') else 'All right. Silent until you call.'), 'смешная', komu='alex')
+        return 'говорит сама' if m.group('da') else 'молчит, пока не позовут'
     vid, ru, ostatok = yazyk_prosba(bez_sroka)
     if vid != 'rezhim' or not ru:
         minut = None
@@ -3773,6 +3789,14 @@ def smeshno_komanda(a):
             letopis('\n## %s · %s' % (time.strftime('%d.%m.%Y %H:%M'), 'характер: ' + STILI_RU[t] if t in STILI else 'характеры по очереди' if t == 'zhivaya' else 'снова прежняя'))
         print('Сейчас она %s. Сменить: vedushchiy smeshno stil suhaya|naparnitsa|seryoznaya|zhivaya (по очереди)|prezhnyaya' %
               dict(STILI_RU, zhivaya='живая, характеры по очереди', prezhnyaya='прежняя')[stil_seychas()])
+    elif x == 'sama':
+        if len(a) > 1 and a[1] in ('vkl', 'vykl'):
+            if a[1] == 'vkl':
+                os.makedirs(PAPKA, exist_ok=True)
+                open(SMESHNO_SAMA, 'w').close()
+            elif os.path.exists(SMESHNO_SAMA):
+                os.remove(SMESHNO_SAMA)
+        print('Сама %s. Сменить: vedushchiy smeshno sama vkl|vykl' % ('вступает' if os.path.exists(SMESHNO_SAMA) else 'молчит, пока не позовут'))
     elif x == 'yazyk':
         if len(a) > 1 and a[1] in ('ru', 'en'):
             yazyk_postavit(a[1] == 'ru', int(a[2]) if len(a) > 2 and a[2].isdigit() and int(a[2]) else None)
