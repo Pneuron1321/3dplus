@@ -298,9 +298,26 @@ class FrameServerTest {
         assertEquals("application/json", s.type)
         assertEquals("{\"capturing\":false,\"width\":0,\"height\":0,\"frames\":0,\"ageMs\":-1," +
             "\"stale\":false,\"ear\":\"off\",\"micDb\":-1,\"lastWakeMs\":0," +
-            "\"dosluh\":{\"okno\":1.0,\"db\":38,\"otkryto\":0,\"zagovoril\":0},\"umeet\":[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\"]}",
+            "\"dosluh\":{\"okno\":1.0,\"db\":38,\"otkryto\":0,\"zagovoril\":0},\"umeet\":[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\",\"telo\"]}",
             String(s.body))
         assertEquals(404, get("/frame.jpg").code)
+    }
+
+    @Test fun telo() {
+        // 2.8.41: мост не запущен — всё честно null, а не нули
+        val s = get("/telo")
+        assertEquals(200, s.code)
+        assertEquals("{\"procent\":null,\"vattchas\":null,\"volt\":null,\"amper\":null,\"vatt\":null,\"gradus\":null," +
+            "\"provod\":null,\"zaryazhaetsya\":null,\"teplo\":${Hub.teplo},\"povorot\":null,\"zamer\":null}", String(s.body))
+        // разряд: минус у тока, микроамперы
+        val r = Telo.json(71, 3910, -2_300_000, 385, false, false, 1)
+        assertTrue(r, r.contains("\"procent\":71,\"vattchas\":13.8,\"volt\":3.91,\"amper\":2.30,\"vatt\":9.0,\"gradus\":38.5,\"provod\":false"))
+        // тот же ток в миллиамперах и с плюсом
+        assertTrue(Telo.json(71, 3910, 2300, 385, true, true, 1).contains("\"amper\":2.30,\"vatt\":9.0"))
+        assertTrue(Telo.json(71, 3910, 2300, 385, true, true, 1, 640, 0).endsWith("\"teplo\":1,\"povorot\":640,\"zamer\":0}"))
+        // чепуха от системы — null
+        val n = Telo.json(140, 5, Int.MIN_VALUE, 0, null, null, -1)
+        assertTrue(n, n.startsWith("{\"procent\":null,\"vattchas\":null,\"volt\":null,\"amper\":null,\"vatt\":null,\"gradus\":null"))
     }
 
     @Test fun servesLatestFrame() {
@@ -381,7 +398,7 @@ class FrameServerTest {
         ear.micDb = 42
         val s = String(get("/status").body)
         assertTrue(s, s.endsWith(",\"stale\":true,\"ear\":\"listening\",\"micDb\":42,\"lastWakeMs\":0," +
-            "\"dosluh\":{\"okno\":1.0,\"db\":38,\"otkryto\":0,\"zagovoril\":0},\"umeet\":[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\"]}"))
+            "\"dosluh\":{\"okno\":1.0,\"db\":38,\"otkryto\":0,\"zagovoril\":0},\"umeet\":[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\",\"telo\"]}"))
     }
 
     @Test fun earEvents() {

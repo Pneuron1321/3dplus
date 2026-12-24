@@ -56,6 +56,7 @@ class Kompas(ctx: Context) : SensorEventListener {
         thread?.quitSafely()
         thread = null
         syroy = null
+        Hub.povoroty.sbrosit()
     }
 
     /** «Север здесь»: куда смотришь сейчас — север. */
@@ -68,6 +69,7 @@ class Kompas(ctx: Context) : SensorEventListener {
         SensorManager.remapCoordinateSystem(r, SensorManager.AXIS_X, SensorManager.AXIS_Z, r2)
         SensorManager.getOrientation(r2, o)
         val a = Radar.norm(Math.toDegrees(o[0].toDouble()).toFloat())
+        Hub.povoroty.azimut(System.currentTimeMillis(), a)
         val b = syroy
         if (b == null) {
             syroy = a

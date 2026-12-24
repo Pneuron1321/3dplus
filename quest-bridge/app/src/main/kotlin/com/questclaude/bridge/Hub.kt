@@ -31,6 +31,8 @@ object Hub {
     @Volatile var dispetcher = Dispetcher()
     /** Тепловой статус шлема (PowerManager: 0 — норма … 6), ставит служба глаз; -1 — не знаем. */
     @Volatile var teplo = -1
+    /** Движение головы (2.8.41) — копит Kompas, читает /telo. */
+    val povoroty = Povoroty()
     /** Микрофон ушей для эфира: EarService отдаёт каждый кусок (16 кГц моно), пока эфир идёт. */
     @Volatile var micTap: ((ShortArray, Int) -> Unit)? = null
     /** Ещё слушатели микрофона (2.5.0): гости (их смесь), субтитры (Rech «ya»). Кусок — свой, можно хранить. */

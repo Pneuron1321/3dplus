@@ -286,7 +286,7 @@ class FrameServer(
         /** Громкость голоса по умолчанию (Efir.Opts.MIC; здесь — без Android). */
         const val MIC_EFIR = 3f
         /** Что умеет это приложение сверх 2.3.8 — /status «umeet» (скрипты проверяют перед новым). */
-        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\"]"
+        const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\",\"telo\"]"
         /** Как умеет звучать голос — /say/status «rezhimy» (голос-демон: «oba» — «вслух» через приложение). */
         const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\"]"
 
@@ -416,6 +416,7 @@ class FrameServer(
                     ",\"dosluh\":${ear?.dosluh?.status() ?: "null"},\"umeet\":$UMEET}"
                 reply(out, 200, "application/json", json.toByteArray())
             }
+            "/telo" -> reply(out, 200, "application/json", Telo.seychas(Hub.app).toByteArray())      // 2.8.41: батарея, ток, тепло
             "/ear" -> {
                 val e = ear
                 fun seen() {
