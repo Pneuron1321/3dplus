@@ -1468,7 +1468,7 @@ class Golos:
             self.prinyat_perevod(ns, t, raw)
             return
         if vid == 'ved':
-            self.ved_frazy[ns] = [klyuch_frazy(raw), None, METKA_DALSHE in raw]
+            self.ved_frazy[ns] = [klyuch_frazy(raw), None, METKA_DALSHE in raw, METKA_OTVET in raw]
             for u in list(self.ved_frazy)[:-20]:
                 del self.ved_frazy[u]
         if vid == 'pre':
@@ -1522,7 +1522,7 @@ class Golos:
             self.vybrosit(lambda x: x.vid == 'perev' and x.para not in rech)
         with self.cv:
             # 24.12, репетиция: между двумя фразами её ответа вставал перевод первой — зрители слушали тишину. Её речь — подряд, переводы — за ней
-            mesto = next((j for j, x in enumerate(self.q) if x.vid == 'perev' and x.pervyy and x.para in rech), len(self.q))
+            mesto = next((j for j, x in enumerate(self.q) if x.vid == 'perev' and x.pervyy and x.para in rech and not self.srazu_sledom(x.para)), len(self.q))
             for i, p in enumerate(ps):
                 k = Kusok(p, ns, t, i == 0 and not dalshe, dosluh and i == len(ps) - 1)
                 if vid in ('ved', 'vedu'):
@@ -1548,9 +1548,14 @@ class Golos:
         if uid is None or not re.search(r'\w', ru):
             log('перевод: %s' % ('её фразы не знаю' if uid is None else 'пустой'))
             return
+        if int(uid) / 1e9 < self.st:               # 24.12, её вопрос: «помолчи» останавливает обоих — собранный позже перевод уже не звучит
+            log('перевод: просил тишины — не говорю')
+            return
         with self.cv:
             zvuchit = getattr(self.igrok, 'kusok', None)       # чужую фразу, что уже звучит, не рвём посередине
             rech = self.ved_rech(uid)                          # после всей этой речи и после переводов того, что в ней раньше
+            if self.srazu_sledom(uid) and getattr(zvuchit, 'uid', None) not in rech[1:]:
+                rech = [uid]                                   # первая короткая фраза ответа: он ждёт — её перевод сразу за ней
             i = max([j + 1 for j, x in enumerate(self.q) if x.uid in rech or x.uid == getattr(zvuchit, 'uid', None)
                      or x.vid == 'perev' and x.para in rech[:rech.index(uid) + 1]] + [0])
             ps = porcii(ru, pervyy=0, predely=(PEREVOD_PORCIYA,))      # короткими порциями: они готовятся рядом, и перевод не ждёт сам себя
@@ -1571,13 +1576,19 @@ class Golos:
             j += 1
         return L[i:j + 1]
 
+    def srazu_sledom(self, uid):
+        """Первая фраза ответа ему, за которой идёт остальное. 24.12, она сама: «английский ставит его в конец очереди» — перевод этой фразы он
+        слышит сразу, а не после всего ответа. Не успел собраться — остальное его не ждёт (mimo_perevoda)."""
+        z = self.ved_frazy.get(uid)
+        return bool(z and z[2] and z[3]) and self.ved_rech(uid)[0] == uid
+
     def perevod_mozhno(self, k):
         """Перевод — только после самой фразы. Она не прозвучала (оборвали, «плюс темп», не дождалась паузы) — нет и его."""
         z = self.ved_frazy.get(k.para)
         if z and z[1]:
             rech = [self.ved_frazy[u] for u in self.ved_rech(k.para)]
             konec = max(x[1] or 0 for x in rech)
-            if k.pervyy and rech[-1][2] and time.time() - konec < PEREVOD_OSTALNOE:           # обещала ещё фразу — она вот-вот придёт
+            if k.pervyy and rech[-1][2] and time.time() - konec < PEREVOD_OSTALNOE and not self.srazu_sledom(k.para):           # обещала ещё фразу — она вот-вот придёт
                 return False
             if time.time() - konec <= PEREVOD_ZHDAT if k.pervyy else time.time() - self.perevod_t <= PEREVOD_RAZRYV:
                 return True

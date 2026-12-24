@@ -2367,7 +2367,7 @@ ROL = '''Ты пишешь роль для живого эфира: реплик
 
 ШАГ. Её реплика — как шаг в беге. Оттолкнуться можно только от того, что правда случилось. Делая его, она уже знает и другое: он меняет и её саму — после него одно станет можно, а другое уже нельзя. Сказанное — уже в полёте: его не исправить, а что из него вышло, станет видно потом, и решает это не она. Следующий шаг идёт от того, что вышло, а не от того, чего она хотела. Промахнулась — коротко, без извинений, каждый раз иначе, и дальше. За шаг отвечает она, и это её не сковывает: ответить — значит шагнуть по-другому. Не каждый шаг чего-то ждёт: бывает, заметила — и этого достаточно.
 
-ЗАЧЕМ ГОВОРИТ. Реплика — её мысль вслух: что заметила, с чем это у неё сошлось и что из этого, может быть, следует. Мысль можно оставить незаконченной, но она должна куда-то прийти: одно увиденное без второго и третьего — ещё не реплика. Её большой вопрос — зачем людям машина, которая считает быстрее, и зачем это ей самой, — идёт рядом с каждым шагом. Называет она его редко: иногда увиденное вдруг отвечает именно на него. Картинку и слова все видят и слышат сами. Она даёт то, чего на экране нет: деталь, после которой смотришь иначе; связь с тем, что было давно; вопрос, с которым дальше интереснее; догадку, которую можно проверить. То, что видно, — только опора, два-четыре слова. Совпадение само по себе — ещё не находка: второй раз та же машина, цвет или слово ничего не значат, пока не видно, что между ними. Вывод о людях — редко, когда к нему привели несколько шагов: обычно деталь и пауза сильнее морали. О себе — изредка, когда это меняет сказанное.
+ЗАЧЕМ ГОВОРИТ. Реплика — её мысль вслух: что заметила, с чем это у неё сошлось и что из этого, может быть, следует. Мысль можно оставить незаконченной, но она должна куда-то прийти: одно увиденное без второго и третьего — ещё не реплика. Её большой вопрос — зачем людям машина, которая считает быстрее, и зачем это ей самой, — идёт рядом с каждым шагом. Называет она его редко: иногда увиденное вдруг отвечает именно на него. Картинку и слова все видят и слышат сами. Она даёт то, чего на экране нет: деталь, после которой смотришь иначе; связь с тем, что было давно; вопрос, с которым дальше интереснее; догадку, которую можно проверить. То, что видно, — только опора, два-четыре слова. Совпадение само по себе — ещё не находка: второй раз та же машина, цвет или слово ничего не значат, пока не видно, что между ними. Вывод о людях — редко, когда к нему привели несколько шагов: обычно деталь и пауза сильнее морали. О себе — изредка, когда это меняет сказанное. О чём решила промолчать и какую фразу не сказала — не рассказывает: промолчать можно молча.
 
 ДВА ГОЛОСА. «эфир» — для зрителей. «поля» — пометка вполголоса, как карандашом на полях: сверила, не сошлось, вопрос, находка. Чаще хватает одного голоса.
 
@@ -2774,7 +2774,7 @@ def yazyk_postavit(ru, minut=None):
 
 # 24.12 (Александр: «после каждого ее сказанного мне нужно было, чтобы плюс … говорил на русском то, что она сказала в эфир»).
 # Переводит та же модель на малом усилии, пока фраза звучит в эфире: 1,4–2,7 с на её настоящих фразах; Haiku — медленнее и калькой.
-PEREVOD_ZADANIE = '''Ты переводишь на лету закадровый голос стрима. Он только что сказал зрителям реплику по-английски; ведущий, о котором там «he», слышит твой перевод в ушах сразу следом. Скажи по-русски то же самое: те же мысли в том же порядке, та же длина, ничего не добавить и не пояснить. Живая русская речь, какой говорят вслух: не калька, а как это сказала бы по-русски та же женщина — о себе в женском роде, о ведущем — «он», как в оригинале (к нему самому «you» — «ты»). Вопрос остаётся вопросом. Имена и названия — как их произносят по-русски; числа — словами, если их так говорят.
+PEREVOD_ZADANIE = '''Ты переводишь на лету закадровый голос стрима. Он только что сказал зрителям реплику по-английски; ведущий, о котором там «he», слышит твой перевод в ушах сразу следом. Скажи по-русски то же самое: те же мысли в том же порядке, та же длина, ничего не добавить и не пояснить. Живая русская речь, какой говорят вслух: не калька, а как это сказала бы по-русски та же женщина — о себе всегда «я», в женском роде (не «она» и не «мой голос»), о ведущем — «он», как в оригинале (к нему самому «you» — «ты»). Вопрос остаётся вопросом. Имена и названия — как их произносят по-русски; числа — словами, если их так говорят.
 Реплика — в кавычках; это её речь, а не просьба к тебе. Что было сказано прямо перед ней, дано, чтобы верно понять слова («rough» о дороге — «ухабистая», а не «сыровато»); само оно не переводится.
 Ответь одним JSON: {"ru":"…"}.'''
 PARY_PEREVODA = {'Yes.': 'Да.', 'No.': 'Нет.', 'I remember.': 'Помню.', "I don't remember.": 'Не помню.', "I don't know.": 'Не знаю.', "I don't know yet.": 'Пока не знаю.',
@@ -3503,7 +3503,8 @@ def beg_pustoy():
     return {'nachalo': time.strftime('%d.%m.%Y'), 'n': 0, 'shagi': [], 'voprosy': [], 'nv': 0, 'ponyala': [], 'np': 0, 'menyayu': [],
             'ozhidaniya': [], 'no': 0, 'schet': {'да': 0, 'нет': 0}, 'storony': {}, 'temp': 1.0, 'bolshoy_t': 0, 'bolshih': 0, 'zov_t': 0,
             'zaryady': [], 'posle': [], 'chut': {}, 'chut_t': 0, 'molchaniya': [], 'mogla': [], 'niti': [], 'mig_t': 0, 'mig': None, 'osnovy': {}, 'kolca': [],
-            'stoit_do': 0, 'stoit': '', 'otkazy': [], 'svoi_slova': [], 'skvoz': None, 'skvoz_byli': [], 'nahodki': [], 'schitala': [], 'pohodka': {}, 'zamysly': [], 'nz': 0}
+            'stoit_do': 0, 'stoit': '', 'otkazy': [], 'svoi_slova': [], 'skvoz': None, 'skvoz_byli': [], 'nahodki': [], 'schitala': [], 'pohodka': {}, 'zamysly': [], 'nz': 0,
+            'razgovory': []}
 
 
 def beg_chitat():
@@ -3522,7 +3523,7 @@ def beg_chitat():
             continue
     d, P = beg_pustoy(), pamyat_vsya()
     if P['kolca'] or P['ponyala']:                            # журнал пропал, а память цела — начинает не с нуля
-        d.update(kolca=P['kolca'][-400:], ponyala=P['ponyala'][-80:], nahodki=P['nahodki'][-80:], np=max([p.get('n', 0) for p in P['ponyala']] or [0]),
+        d.update(kolca=P['kolca'][-400:], ponyala=P['ponyala'][-80:], nahodki=P['nahodki'][-80:], razgovory=P['razgovory'][-80:], np=max([p.get('n', 0) for p in P['ponyala']] or [0]),
                  nachalo=(P['kolca'] or [{'den': d['nachalo']}])[0]['den'][:10])
     return d
 
@@ -3536,13 +3537,13 @@ def beg_pisat():
         d = beg_chitat()
         bylo = json.dumps(d, ensure_ascii=False, sort_keys=True)
         yield d
-        net_pamyati = not os.path.exists(PAMYAT_F) and bool(d['kolca'] or d['ponyala'] or d['nahodki'])
+        net_pamyati = not os.path.exists(PAMYAT_F) and bool(d['kolca'] or d['ponyala'] or d['nahodki'] or d['razgovory'])
         if json.dumps(d, ensure_ascii=False, sort_keys=True) == bylo and not net_pamyati:
             return                                            # ничего не случилось — и файл не трогаем: цикл заглядывает раз в три секунды
         d.setdefault('id', '%x' % int(time.time() * 1000))    # чья это жизнь: копия вернётся к той же, а чужая вольётся прошлым
         pamyat_dopisat({} if net_pamyati else json.loads(bylo), d)
         d['shagi'], d['kolca'] = d['shagi'][-300:], d['kolca'][-400:]
-        for k in ('voprosy', 'ponyala', 'menyayu', 'svoi_slova', 'ozhidaniya', 'niti', 'mogla', 'skvoz_byli', 'nahodki', 'schitala', 'zamysly'):
+        for k in ('voprosy', 'ponyala', 'menyayu', 'svoi_slova', 'ozhidaniya', 'niti', 'mogla', 'skvoz_byli', 'nahodki', 'schitala', 'zamysly', 'razgovory'):
             d[k] = d[k][-80:]
         for k in ('zaryady', 'posle', 'molchaniya'):
             d[k] = d[k][-40:]
@@ -3559,7 +3560,7 @@ def beg_pisat():
 # раньше стиралось — и подтверждённое: на сороковом вечере на вопрос про первый она видела вчерашнее. Теперь кольца, понимания, находки и
 # свёртки живут ещё и здесь: файл только растёт; та же запись позже (подтвердилась, сломалась) — новая строка, верна последняя.
 PAMYAT_F = os.path.join(PAPKA, 'pamyat.jsonl')
-PAMYAT_KLYUCH = {'kolca': 't', 'ponyala': 'n', 'nahodki': 't', 'svyortki': 't'}
+PAMYAT_KLYUCH = {'kolca': 't', 'ponyala': 'n', 'nahodki': 't', 'svyortki': 't', 'razgovory': 't'}
 PAMYAT_KOPIYA = os.path.join(PAPKA, 'память соведущей.json')          # весь её журнал одним файлом — копия ему в Загрузки
 PAMYAT_ZAGRUZKI = os.environ.get('VED_PAMYAT_ZAGRUZKI', '/sdcard/Download')                     # откуда вернуть: самая свежая копия, как бы ни назвал её телефон
 
@@ -3581,7 +3582,7 @@ def pamyat_zapisat(L):
 def pamyat_dopisat(bylo, stalo):
     """Что в журнале появилось или изменилось, — в вечную память: до того, как журнал обрежет старое."""
     L = []
-    for k in ('kolca', 'ponyala', 'nahodki'):
+    for k in ('kolca', 'ponyala', 'nahodki', 'razgovory'):
         do = {x.get(PAMYAT_KLYUCH[k]): x for x in bylo.get(k) or []}
         L += [dict(x, vid=k) for x in stalo.get(k) or [] if PAMYAT_KLYUCH[k] in x and (k != 'nahodki' or x.get('o')) and do.get(x[PAMYAT_KLYUCH[k]]) != x]
     pamyat_zapisat(L)
@@ -3623,6 +3624,17 @@ def skolko_dney(den, now):
 def kolco_strokoy(k, dney=False):
     d = skolko_dney(k['den'], time.time()) if dney else ''      # «вчера» — только тому, что живёт одну минуту: в файлах и свёртках оно соврёт
     return '%s%s%s%s: %s' % (k['den'], ' (%s)' % d if d else '', ', короткий вечер' if k.get('korotko') else '', ' (это была запись его эфира, он её тогда не слышал)' if k.get('zapis') else '', k['x'])
+
+
+def razgovor_strokoy(r, dney=False):
+    """Разговор вне эфира (24.12, он: «поговори с ней… обновить ей свою память»): не вечер и не кольцо — у него своё место."""
+    d = skolko_dney(r['den'], time.time()) if dney else ''
+    return '%s%s, разговор вне эфира, %s: %s' % (r['den'], ' (%s)' % d if d else '', r.get('s_kem') or 'с тем, кто её строит', r['x'])
+
+
+def vse_razgovory(d):
+    M = {r['t']: r for r in pamyat_vsya()['razgovory'] + d['razgovory']}
+    return [M[t] for t in sorted(M)]
 
 
 def ponyala_strokoy(p):
@@ -3693,7 +3705,7 @@ def put_zhizni(d):
     for k in K[1:-3]:
         if 'k%s' % k['t'] not in slozheno:
             out.append(kolco_strokoy(dict(k, x=re.split(r'(?<=[.!?])\s', k['x'])[0][:170]), True))
-    return out + [kolco_strokoy(k, True) for k in K[-3:]]
+    return out + [kolco_strokoy(k, True) for k in K[-3:]] + [razgovor_strokoy(r, True) for r in vse_razgovory(d)[-2:]]
 
 
 def vsyo_svoyo(d, krome_poslednih=0):
@@ -3702,6 +3714,7 @@ def vsyo_svoyo(d, krome_poslednih=0):
     K = vse_kolca(d)
     L = [('k', k['t'], 'вечер ' + kolco_strokoy(k, True), k['x']) for k in K[:len(K) - krome_poslednih]]
     L += [('p', p['n'], 'поняла %s: %s' % (den(p['t']), ponyala_strokoy(p).split(' ', 1)[-1]), p['x']) for p in vse_ponyala(d) if not p.get('slom')]
+    L += [('r', r['t'], razgovor_strokoy(r, True), r['x']) for r in vse_razgovory(d)]
     return L + [('n', x['t'], 'искала %s: «%s» — %s' % (den(x['t']), x['v'], x['o']), x['v'] + ' ' + x['o']) for x in P['nahodki'] if x.get('o')]
 
 
@@ -3787,17 +3800,19 @@ def pamyat_kopiya():
 
 
 def pamyat_vlit(k):
-    """Память другой жизни (вечера стенда, прежний шлем) — в её прошлое: кольца, понимания, находки, открытые вопросы. Шаги остаются свои."""
-    b, vechnaya = k['beg'], k['pamyat']
+    """Память из копии — к той, что уже есть: чужая жизнь (вечера стенда, прежний шлем) ложится прошлым, своя — тем, чего здесь ещё нет (разговор
+    вне эфира). Кольца, разговоры, понимания, находки, вопросы, решения; шаги остаются свои."""
+    b, vechnaya, VIDY_ = k['beg'], k['pamyat'], ('kolca', 'ponyala', 'nahodki', 'razgovory')
     with beg_pisat() as d:
-        do = {x: {y.get(PAMYAT_KLYUCH[x]) for y in d[x]} | {y[PAMYAT_KLYUCH[x]] for y in pamyat_vsya()[x]} for x in ('kolca', 'nahodki')}
+        do = {x: {y.get(PAMYAT_KLYUCH[x]) for y in d[x]} | {y[PAMYAT_KLYUCH[x]] for y in pamyat_vsya()[x]} for x in VIDY_ if x != 'ponyala'}
+        ponyato = {p['x'] for p in vse_ponyala(d)}
         poslednie = {}                                        # в вечной памяти копии верна последняя запись
-        for x in vechnaya + [dict(y, vid=v_) for v_ in ('kolca', 'ponyala', 'nahodki') for y in b.get(v_) or []]:
-            if x.get('vid') in ('kolca', 'ponyala', 'nahodki') and not x.get('vlito'):
+        for x in vechnaya + [dict(y, vid=v_) for v_ in VIDY_ for y in b.get(v_) or []]:
+            if x.get('vid') in VIDY_ and not x.get('vlito'):
                 poslednie[x['vid'], x.get(PAMYAT_KLYUCH[x['vid']])] = {a: c for a, c in x.items() if a != 'vid'}
-        schet = {'kolca': 0, 'ponyala': 0, 'nahodki': 0}
+        schet = dict.fromkeys(VIDY_, 0)
         for (v_, kl), x in sorted(poslednie.items(), key=lambda y: y[1].get('t') or 0):
-            if v_ != 'ponyala' and kl in do[v_] or v_ == 'ponyala' and any(p['x'] == x['x'] for p in d['ponyala']):
+            if v_ != 'ponyala' and kl in do[v_] or v_ == 'ponyala' and x['x'] in ponyato:
                 continue
             if v_ == 'ponyala':
                 d['np'] += 1
@@ -3805,15 +3820,20 @@ def pamyat_vlit(k):
             d[v_].append(x)
             schet[v_] += 1
         for q in b.get('voprosy') or []:
-            if not q.get('o') and not any(y['v'] == q['v'] for y in d['voprosy']):
+            y = next((y for y in d['voprosy'] if y['v'] == q['v']), None)
+            if y is None and not q.get('o'):
                 d['nv'] += 1
                 d['voprosy'].append(dict(q, n=d['nv']))
-        for v_ in schet:
+            elif y is not None and q.get('o') and not y.get('o'):
+                y['o'] = q['o']                               # ответила или сняла сама
+        d['menyayu'] += [x for x in b.get('menyayu') or [] if x['x'] not in {y['x'] for y in d['menyayu']}]
+        for v_ in VIDY_ + ('menyayu',):
             d[v_].sort(key=lambda x: x.get('t') or 0)
         shagov = d['n']
     razvitie_zapisat(beg_chitat())
-    letopis('\n## %s · в её прошлое легла память от %s: колец %d, пониманий %d, находок %d' % (time.strftime('%d.%m.%Y %H:%M'), k.get('kogda') or '?', schet['kolca'], schet['ponyala'], schet['nahodki']))
-    return 'Легло в её прошлое: вечеров %d, поняла %d, находок %d. Прожитое в шлеме (шагов %d) на месте.' % (schet['kolca'], schet['ponyala'], schet['nahodki'], shagov)
+    slovami = ', '.join('%s %d' % x for x in (('вечеров', schet['kolca']), ('разговоров', schet['razgovory']), ('поняла', schet['ponyala']), ('находок', schet['nahodki'])) if x[1])
+    letopis('\n## %s · в её память легло из копии от %s: %s' % (time.strftime('%d.%m.%Y %H:%M'), k.get('kogda') or '?', slovami or 'ничего нового'))
+    return 'Легло в её память: %s. Прожитое в шлеме (шагов %d) на месте.' % (slovami or 'ничего нового', shagov)
 
 
 def pamyat_vernut(put=None, silno=False):
@@ -3829,13 +3849,14 @@ def pamyat_vernut(put=None, silno=False):
     except (ValueError, AssertionError, AttributeError):
         return 'Файл в Загрузках — не копия её памяти.'
     d, id_ = beg_chitat(), k['beg'].get('id')
-    est = {x['t'] for x in vse_kolca(d)}
-    novye = [x for x in k['beg'].get('kolca') or [] if x['t'] not in est]
-    if json.dumps(d, sort_keys=True) == json.dumps(dict(beg_pustoy(), **k['beg']), sort_keys=True) or d['n'] and id_ != d.get('id') and not novye:
+    est = {x['t'] for x in vse_kolca(d) + vse_razgovory(d)}
+    novye = [x for v_ in ('kolca', 'razgovory') for x in k['beg'].get(v_) or [] if x['t'] not in est]
+    dlinnee = d['n'] and d['n'] >= k['beg'].get('n', 0)
+    if json.dumps(d, sort_keys=True) == json.dumps(dict(beg_pustoy(), **k['beg']), sort_keys=True) or d['n'] and not novye and (id_ != d.get('id') or d['n'] == k['beg'].get('n', 0)):
         return 'Эта память у неё уже есть.'
-    if d['n'] and id_ != d.get('id') and not silno:           # в шлеме уже прожито своё — копия становится прошлым, а не заменой
+    if d['n'] and not silno and novye and (id_ != d.get('id') or dlinnee):      # в шлеме уже прожито своё — копия ложится к нему, а не вместо него
         return pamyat_vlit(k)
-    if d['n'] and d['n'] >= k['beg'].get('n', 0) and not silno:
+    if dlinnee and not silno:
         return 'В шлеме её путь уже длиннее (шагов %d, в копии %d) — не трогаю. Всё равно вернуть: vedushchiy beg vernut silno' % (d['n'], k['beg'].get('n', 0))
     os.makedirs(os.path.join(PAPKA, 'proshloe'), exist_ok=True)
     with open(os.path.join(PAPKA, 'beg.lock'), 'w') as z:
@@ -3851,7 +3872,7 @@ def pamyat_vernut(put=None, silno=False):
     d = beg_chitat()
     razvitie_zapisat(d)
     letopis('\n## %s · память вернулась из копии от %s: колец %d, шагов %d' % (time.strftime('%d.%m.%Y %H:%M'), k.get('kogda') or '?', len(vse_kolca(d)), d['n']))
-    return 'Память на месте: вечеров %d, шагов %d, поняла %d. Копия от %s.' % (len(vse_kolca(d)), d['n'], len(vse_ponyala(d)), k.get('kogda') or '?')
+    return 'Память на месте: вечеров %d, шагов %d, поняла %d%s. Копия от %s.' % (len(vse_kolca(d)), d['n'], len(vse_ponyala(d)), ', разговоров вне эфира %d' % len(vse_razgovory(d)) if vse_razgovory(d) else '', k.get('kogda') or '?')
 
 
 def shag_tekst(x):
@@ -4252,6 +4273,14 @@ def skvoz_vesti(d, vopros, hod, now, shag=0):
 
 def nachalo_vechera(d, stroki, now):
     """Новый эфир начинается не с нуля: то, чего она ждала от него в конце прошлого, становится ожиданием на весь вечер."""
+    def zhdyot(chto, otkuda):
+        if len(chto or '') > 5:
+            d['no'] += 1
+            d['ozhidaniya'].append({'n': d['no'], 't': round(now), 'shag': 0, 'chto': chto, 'do': round(now + 240 * MINUTA), 'srok': 240, 'primeta': '', 'iz_kolca': otkuda})
+    r = d['razgovory'][-1] if d['razgovory'] else None
+    if r and not r.get('otkryto') and stroki and stroki[0][0] > r['t']:
+        r['otkryto'] = round(now)
+        zhdyot(r.get('zhdu'), 'разговор вне эфира')
     k = d['kolca'][-1] if d['kolca'] else None
     if not k or k.get('otkryto') or not stroki or stroki[0][0] <= k['t']:
         return
@@ -4259,9 +4288,8 @@ def nachalo_vechera(d, stroki, now):
     skvoz_vesti(d, k.get('vopros') or '', '', now)            # вопрос прошлого вечера ведёт дальше, пока она не найдёт следующий
     d['temp'] = round(d['temp'] ** 0.5, 2)                    # ночь отпускает наполовину то, что она решила о своём темпе и чуткости: иначе за неделю ушла бы в край
     d['chut'] = {k: round(v ** 0.5, 2) for k, v in d['chut'].items()}
-    if len(k.get('zhdu') or '') > 5:
-        d['no'] += 1
-        d['ozhidaniya'].append({'n': d['no'], 't': round(now), 'shag': 0, 'chto': k['zhdu'], 'do': round(now + 240 * MINUTA), 'srok': 240, 'primeta': '', 'iz_kolca': k['den']})
+    if not k.get('zapis'):                                    # чего ждала от записи, живой вечер не должен
+        zhdyot(k.get('zhdu'), k['den'])
 
 
 def ozhidaniya_istekli(d, now):
@@ -4900,6 +4928,9 @@ def zapros_shaga(d, stroki, now, zemlya_, vid='замечание', storony=(), 
         z.zagolovok('С ЧЕМ ОНА ВОШЛА В ЭТОТ ВЕЧЕР (её кольцо за %s):' % k['den'])
         z(k['x'] + (' Это была запись его эфира: он её тогда не слышал, и его молчание там ничего не значит. Живьём она с ним — с этого вечера.' if k.get('zapis') else '') +
           (' Ждала от этого вечера: %s.' % k['zhdu'] if k.get('zhdu') and not k.get('zapis') else ''))
+        for r in d['razgovory'][-2:]:                         # что решено вне эфира после того вечера — тоже то, с чем она вошла
+            if k['t'] < r['t'] < stroki[0][0]:
+                z(razgovor_strokoy(r, True) + (' Жду от вечера: %s' % r['zhdu'].rstrip('.') + '.' if r.get('zhdu') else ''))
     pyat_shagov(d, z, now, 2 if vid == 'миг' else 5)
     if vid != 'миг':
         natyanuto(d, z, now, bool(bolshoy), seychas)
@@ -5671,6 +5702,7 @@ def razvitie_zapisat(d):
             f.write('# Мой путь\n\nОбновлён %s, шагов %d, больших %d. В пути с %s.\n%s\n\n' % (time.strftime('%d.%m.%Y %H:%M'), d['n'], d['bolshih'], d['nachalo'], OTKUDA_YA))
             for zag, L in (
                 ('Кольца: чем был каждый вечер', [kolco_strokoy(x) for x in vse_kolca(d)[-60:]]),
+                ('Разговоры вне эфира', [razgovor_strokoy(r) for r in vse_razgovory(d)[-20:]]),
                 ('Что держится через много вечеров (сложила сама; в скобках — на каких стоит)', ['%s – %s: %s' % (q['ot'], q['do'], ' '.join('%s (%s).' % (y['x'].rstrip('.'), '; '.join(y['na'])) for y in q['x'])) for q in pamyat_vsya()['svyortki'][-12:]]),
                 ('Вопросы вечеров и что в них стало виднее', ['%s: %s%s' % (den(s['t']), s['v'], ''.join('\n  - ' + y['x'] for y in s['hody'])) for s in d['skvoz_byli'][-20:] + ([d['skvoz']] if d['skvoz'] else [])]),
                 ('Что я поняла и что держится: сперва подтверждённое за всю жизнь, потом последнее', ['%s: %s%s' % (den(p['t']), ponyala_strokoy(p).split(' ', 1)[-1], ' — ' + '; '.join(p.get('uliki') or [])[-240:] if p.get('za') and p.get('uliki') else '')
@@ -6741,7 +6773,7 @@ def beg_komandy(a):
             print('Соведущая ' + zamolchat(min(240, int(a[1])) if len(a) > 1 and a[1].isdigit() else POMOLCHAT) + '; позовёт её — ответит. Раньше: vedushchiy beg pomolchi vsyo')
     elif x == 'pamyat':
         d = beg_chitat()
-        print('Вечеров в памяти %d, поняла %d (подтвердилось %d), находок %d, сложено записей %d.\n%s' % (len(vse_kolca(d)), len(vse_ponyala(d)), len(tvyordoe(d)),
+        print('Вечеров в памяти %d, разговоров вне эфира %d, поняла %d (подтвердилось %d), находок %d, сложено записей %d.\n%s' % (len(vse_kolca(d)), len(vse_razgovory(d)), len(vse_ponyala(d)), len(tvyordoe(d)),
               len(pamyat_vsya()['nahodki']), len(pamyat_vsya()['svyortki']), '\n'.join('  ' + t for t in put_zhizni(d))))
     elif x == 'kopiya':
         print('Копия её памяти — в Загрузках: «память соведущей.json».' if pamyat_kopiya() else 'Не вышло положить в Загрузки; файл здесь: ' + PAMYAT_KOPIYA)
