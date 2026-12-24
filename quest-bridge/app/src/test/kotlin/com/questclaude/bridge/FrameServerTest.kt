@@ -97,7 +97,12 @@ class FrameServerTest {
             playing = false
             return if (stopped) "stopped" else "done"
         }
-        override fun stop() { stopped = true }
+        override fun stop() { stopped = true; stopy += "vse" }
+        @Volatile var ryadom = 0
+        val stopy = mutableListOf<String>()
+        override fun ryadom(mp3: ByteArray): String { ryadom++; return "done" }
+        override fun stopOsnovnoy() { stopy += "golos" }
+        override fun stopRyadom() { stopy += "ryadom" }
         val rty = mutableListOf<Double>()
         override fun rot(sek: Double) { rty += sek }
     }
@@ -577,7 +582,7 @@ class FrameServerTest {
     }
 
     @Test fun sayPlaysAndStops() {
-        assertEquals("{\"playing\":false,\"govorit\":false,\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\"]," +
+        assertEquals("{\"playing\":false,\"govorit\":false,\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\",\"ryadom\"]," +
             "\"naedine\":false,\"golos_plusa\":true,\"ved\":{\"angl\":false,\"angl_uho\":true,\"perevod\":true,\"perevod_efir\":false}}", String(get("/say/status").body))
         val mp3 = ByteArray(70_000) { (it % 251).toByte() }
         val c = URI("http://127.0.0.1:$port/say?mode=uho").toURL().openConnection() as HttpURLConnection
@@ -655,6 +660,31 @@ class FrameServerTest {
             get("/say/ved?perevod=0")
             assertEquals("{\"end\":\"done\"}", skazat("?mode=uho&kto=perevod")); assertEquals(n, voice.got.size)
         } finally { Hub.yazyk = bylo; Hub.naedine = byloN }
+    }
+
+    /** 2.8.44: перевод — вторым голосом, пока она говорит в эфир: её речь цела, «кто говорит» для лица — по-прежнему она. */
+    @Test fun perevodRyadomSEyoRechyu() {
+        val bylo = Hub.yazyk; val byloN = Hub.naedine
+        Hub.yazyk = EfirYazyk(); Hub.naedine = Naedine()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            assertTrue(String(get("/say/status").body).contains("\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\",\"ryadom\"]"))
+            get("/say/ved?angl=1&angl_uho=0")
+            val en = pool.submit<String> { skazat("?mode=oba&kto=ved&yaz=en&ryadom=1") }
+            Thread.sleep(100)
+            assertEquals("ved", Hub.ktoGovorit)
+            val t = System.currentTimeMillis()
+            assertEquals("{\"end\":\"done\"}", skazat("?mode=uho&kto=perevod&ryadom=1"))
+            assertTrue("перевод не ждёт её конца", System.currentTimeMillis() - t < 150)
+            assertEquals(1, voice.ryadom); assertTrue(voice.playing); assertEquals("ved", Hub.ktoGovorit)
+            assertEquals("{\"end\":\"done\"}", en.get(2, TimeUnit.SECONDS))
+            assertEquals("ved_zritelyam", voice.got.last().second)
+            // остановить порознь: «ryadom» — только перевод, «golos» — только она, без chto — оба
+            get("/say/stop?chto=ryadom"); get("/say/stop?chto=golos"); get("/say/stop")
+            assertEquals(listOf("ryadom", "golos", "vse"), voice.stopy)
+            get("/say/ved?perevod=0")
+            assertEquals("{\"end\":\"done\"}", skazat("?mode=uho&kto=perevod&ryadom=1")); assertEquals("кнопка выключена — молчит", 1, voice.ryadom)
+        } finally { Hub.yazyk = bylo; Hub.naedine = byloN; pool.shutdownNow() }
     }
 
     /** 2.8.42: нажатие кнопки моста доходит до скрипта шлема сразу, хотя он уже ждёт. */

@@ -1,6 +1,7 @@
 package com.questclaude.bridge
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,26 @@ class EfirYazykTest {
         assertNull(y.rezhim("uho", "perevod", null))                          // выключен — не звучит
     }
 
+    /** 2.8.44: «одновременно с её английской речью», но «если включено и одно и другое — чтобы не накладывалось одно на другое». */
+    @Test fun vmesteToljkoKogdaNiktoNeSlyshitOboih() {
+        val y = EfirYazyk()
+        assertFalse("её английский у него в ушах — по очереди", y.srazu)
+        assertEquals("oba", y.rezhim("oba", "ved", "en", ryadom = true))
+        y.upr(mapOf("angl_uho" to "0"))
+        assertTrue(y.srazu)
+        assertEquals(EfirYazyk.VED_ZRITELYAM, y.rezhim("oba", "ved", "en", ryadom = true))   // гостям в этот миг — перевод
+        assertEquals("голос прежний: перевод после — гости слышат и её", EfirYazyk.VED_EFIR, y.rezhim("oba", "ved", "en"))
+        assertEquals("oba", y.rezhim("oba", "ved", "ru", ryadom = true))
+        assertEquals(EfirYazyk.UHO_GOSTI, y.rezhim("uho", "perevod", null, ryadom = true))
+        y.upr(mapOf("perevod_efir" to "1"))
+        assertFalse("зрители слышали бы обоих — по очереди", y.srazu)
+        assertEquals(EfirYazyk.VED_EFIR, y.rezhim("oba", "ved", "en", ryadom = true))
+        y.upr(mapOf("perevod_efir" to "0", "perevod" to "0"))
+        assertFalse(y.srazu)
+        assertEquals("перевода нет — её слышат и гости", EfirYazyk.VED_EFIR, y.rezhim("oba", "ved", "en", ryadom = true))
+        assertNull(y.rezhim("uho", "perevod", null, ryadom = true))
+    }
+
     @Test fun zapominaet() {
         val f = File.createTempFile("yazyk", ".json").also { it.delete(); it.deleteOnExit() }
         assertEquals("{\"angl\":false,\"angl_uho\":true,\"perevod\":true,\"perevod_efir\":false}", EfirYazyk(f).json())
@@ -42,7 +63,10 @@ class EfirYazykTest {
     @Test fun nadpisiGovoryatChtoSejchas() {
         assertTrue(EfirYazyk.nadpisAngl(true).contains("ВКЛ"))
         assertTrue(EfirYazyk.nadpisUho(false).contains("только эфир и гости"))
+        assertTrue(EfirYazyk.nadpisUho(false, srazu = true).contains("только зрители"))
         assertTrue(EfirYazyk.nadpisPerevod(false).contains("выкл"))
+        assertTrue(EfirYazyk.nadpisPerevod(true, srazu = true).contains("вместе с ней"))
+        assertTrue(EfirYazyk.nadpisPerevod(true).contains("после её слов"))
         assertTrue(EfirYazyk.nadpisKuda(false).contains("ТОЛЬКО МНЕ В УШИ"))
         assertTrue(EfirYazyk.nadpisKuda(true).contains("И В ЭФИРЕ"))
     }

@@ -35,10 +35,12 @@ import kotlin.concurrent.thread
  *   POST /say?mode=uho|vsluh|oba -> play the MP3 body (Ava's voice), reply when it ends:
  *                              {"end":"done|stopped|error"}; uho — not captured by the stream; oba (2.3.9) — into
  *                              the headset like uho and straight into our stream's sound
- *   GET /say/stop, /say/status -> stop the voice; {"playing":…,"rezhimy":[…]}
+ *   GET /say/stop[?chto=ryadom|golos], /say/status -> stop the voice (ryadom — only the translation beside her, golos — only
+ *                              the main voice, nothing — both); {"playing":…,"rezhimy":[…]}
  *   GET /say/ved?angl=&angl_uho=&perevod=&perevod_efir= (1|0|pereklyuchit) -> соведущая в эфир по-английски, её английский
  *                              Александру в уши, перевод голосом Плюса, перевод и в эфир (2.8.42); POST /say…&kto=ved&yaz=en,
- *                              &kto=perevod — кому слышно, решают эти переключатели
+ *                              &kto=perevod — кому слышно, решают эти переключатели; &ryadom=1 (2.8.44) — два голоса сразу:
+ *                              перевод звучит, пока она говорит в эфир, а её английский тогда слышат одни зрители
  *   GET /knopki?posle=N&zhdat=S -> нажатия кнопок моста для скриптов шлема (2.8.42): {"posl":N,"knopki":[{"id","chto"}]}
  *   POST /fon?mode=oba|efir|uho (MP3) -> фоновая музыка кусками, рядом с голосом (2.5.6); ждёт места в очереди
  *   GET /fon/status, /fon/stop, /fon/gromkost?v=|shlem=|efir= (0–150), /fon/duck?v=0.33,
@@ -152,7 +154,14 @@ class FrameServer(
     interface Say {
         /** Играет MP3 и ждёт конца: "done", "stopped" (stop() или вызов) или "error". */
         fun play(mp3: ByteArray, mode: String): String
+        /** 2.8.44: перевод соведущей вторым голосом — ему в ухо и гостям, пока она говорит в эфир; её речь не обрывает. Ответ — как у [play]. */
+        fun ryadom(mp3: ByteArray): String = play(mp3, EfirYazyk.UHO_GOSTI)
+        /** Замолчать совсем: оба голоса. */
         fun stop()
+        /** Только основной голос — перевод рядом договаривает. */
+        fun stopOsnovnoy() = stop()
+        /** Только перевод рядом. */
+        fun stopRyadom() {}
         val playing: Boolean
         /** Ава говорит сама (play-audio Termux, «вслух»): рот лица в эфире — sek секунд; 0 — замолчала. */
         fun rot(sek: Double) {}
@@ -293,7 +302,7 @@ class FrameServer(
         /** Что умеет это приложение сверх 2.3.8 — /status «umeet» (скрипты проверяют перед новым). */
         const val UMEET = "[\"kadr_t\",\"chat_pachka\",\"gosti\",\"titry_rech\",\"fon\",\"vo_fraze\",\"deki\",\"muzdeka\",\"stranica\",\"telo\"]"
         /** Как умеет звучать голос — /say/status «rezhimy» (голос-демон: «oba» — «вслух» через приложение). */
-        const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\"]"
+        const val REZHIMY = "[\"uho\",\"vsluh\",\"efir\",\"oba\",\"ryadom\"]"
 
         /** Строки «k=v&k=v» (как query) — в словари; пустые строки — мимо. */
         fun stroki(telo: String): List<Map<String, String>> = telo.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -783,10 +792,13 @@ class FrameServer(
                     val kto = query["kto"]
                     val nd = Hub.naedine
                     // 2.8.42: английский соведущей и его перевод — кому слышно, решают кнопки (EfirYazyk); null — не играть
+                    val ryadom = query["ryadom"] == "1"                 // 2.8.44: русский — в тот же миг, что и её английский
                     val mode = Hub.yazyk.rezhim(nd.rezhim(when (query["mode"]) { "uho" -> "uho"; "efir" -> "efir"; "oba" -> "oba"; else -> "vsluh" }, kto),
-                        kto, query["yaz"])
+                        kto, query["yaz"], ryadom)
                     // 2.8.36: голос Плюса выключен — не играем («done»: голос не ищет обходной путь); «наедине» — в ухо
-                    val end = if (mode == null || nd.molchat(kto)) "done" else {
+                    val end = if (mode == null || nd.molchat(kto)) "done"
+                        else if (ryadom && kto == "perevod") g.ryadom(mp3)      // ktoGovorit не трогаем: зрителям говорит она
+                        else {
                         Hub.ktoGovorit = kto                               // 2.8.8: «ved» — соведущая, не Плюс
                         try { g.play(mp3, mode) }
                         finally { Hub.ktoGovorit = null }
@@ -896,7 +908,11 @@ class FrameServer(
             "/knopki" -> reply(out, 200, "application/json",   // 2.8.42: нажатия кнопок моста — ушам шлема
                 Hub.knopki.otvet(query["posle"]?.toLongOrNull() ?: -1L, ((query["zhdat"]?.toDoubleOrNull() ?: 0.0) * 1000).toLong()).toByteArray())
             "/say/stop" -> {
-                say?.stop()
+                when (query["chto"]) {                 // 2.8.44: ryadom — только перевод, golos — только основной; без chto — всё
+                    "ryadom" -> say?.stopRyadom()
+                    "golos" -> say?.stopOsnovnoy()
+                    else -> say?.stop()
+                }
                 reply(out, if (say == null) 404 else 200, "application/json", "{\"ok\":${say != null}}".toByteArray())
             }
             "/say/rot" -> {

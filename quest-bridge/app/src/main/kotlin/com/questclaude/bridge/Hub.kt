@@ -25,6 +25,8 @@ object Hub {
     @Volatile var vstavka: Vstavka? = null
     /** Голос Авы «вслух» прямо в звук эфира (2.3.9, режим «oba»): ставит Efir; вызов «плюс плюс» его чистит. */
     @Volatile var vstavkaGolos: Vstavka? = null
+    /** 2.8.44: соведущая одним зрителям — гостям в этот миг звучит перевод (Mikser.shepot). Ставит Efir. */
+    @Volatile var vstavkaZritelyam: Vstavka? = null
     /** 2.8.8: звуки оповещений (фоловер, донат, чат) прямо в звук эфира — не через захват шлема. Ставит Efir. */
     @Volatile var vstavkaZvuki: Vstavka? = null
     /** «Тесно / свободно» (2.3.9): новый на каждый эфир, шагает раз в секунду (Nalozhenie), читает /efir. */
@@ -170,7 +172,10 @@ object Hub {
         if (server == null) {
             val s = FrameServer(PORT, { frame }, { capturing }, { stale }, { variant(it) }, ear, object : FrameServer.Say {
                 override fun play(mp3: ByteArray, mode: String) = say?.play(mp3, mode) ?: "error"
+                override fun ryadom(mp3: ByteArray) = say?.ryadom(mp3) ?: "error"
                 override fun stop() { say?.stop() }
+                override fun stopOsnovnoy() { say?.stopOsnovnoy() }
+                override fun stopRyadom() { say?.stopRyadom() }
                 override val playing get() = say?.playing ?: false
                 override fun rot(sek: Double) { say?.rot(sek) }
                 override val govorit get() = say?.govorit ?: false

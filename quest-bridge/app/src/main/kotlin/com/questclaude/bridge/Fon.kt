@@ -706,11 +706,11 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                     track = sozdat(nash); dlyaEfira = nash
                 }
                 val now = System.currentTimeMillis()
-                val g = (Hub.say as? Golos)?.govoritSeychas
+                val g = Hub.say as? Golos
                 val mic = miks.micGovorit(now)
                 val vEfir = nash && rezhim != "uho"
-                // 2.8.42: соведущая только в эфире — в шлеме музыку не приглушаем (её там не слышно)
-                val got = miks.vzyat(FonMiks.BLOK, shlem, if (vEfir) efir else null, (g != null && g != EfirYazyk.VED_EFIR) || mic, (g != null && g != "uho") || mic)
+                // 2.8.42: музыка уступает там, где говорят: соведущая только в эфире — в шлеме не приглушаем (её там не слышно)
+                val got = miks.vzyat(FonMiks.BLOK, shlem, if (vEfir) efir else null, g?.slyshnoVShleme == true || mic, g?.slyshnoVEfire == true || mic)
                 muzKonecProverit()                                     // 2.8.29: дека A доиграла — следующий трек
                 if (got > 0) { zvuchalaMs = now; tishina = 0 }
                 else {

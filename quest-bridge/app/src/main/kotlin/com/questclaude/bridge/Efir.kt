@@ -132,6 +132,7 @@ class Efir(
     private val mic = Mikrofon()
     private val vstavka = Vstavka()                      // голос только в эфир (ответ донатеру)
     private val vstavkaGolos = Vstavka()                 // Ава «вслух» прямо в эфир (2.3.9, «oba»)
+    private val vstavkaZritelyam = Vstavka()             // 2.8.44: соведущая одним зрителям (гостям в этот миг — перевод)
     private val vstavkaZvuki = Vstavka(30)               // 2.8.8: звуки оповещений прямо в эфир
     private val fonLenta = Lenta()                       // фоновая музыка (2.5.6, Fon)
     private val otpravka = Ploshchadki({ _, url, key ->
@@ -261,12 +262,14 @@ class Efir(
         Hub.micTap = null
         if (Hub.vstavka === vstavka) Hub.vstavka = null
         if (Hub.vstavkaGolos === vstavkaGolos) Hub.vstavkaGolos = null
+        if (Hub.vstavkaZritelyam === vstavkaZritelyam) Hub.vstavkaZritelyam = null
         if (Hub.vstavkaZvuki === vstavkaZvuki) Hub.vstavkaZvuki = null
         vstavkaZvuki.ochistit()
         if (Hub.fonLenta === fonLenta) Hub.fonLenta = null
         fonLenta.ochistit()
         vstavka.ochistit()
         vstavkaGolos.ochistit()
+        vstavkaZritelyam.ochistit()
         otpravka.stop()
         vsurf?.let { try { razvilka.remove(it) } catch (e: Exception) { } }
         try { rec?.stop() } catch (e: Exception) { }
@@ -444,6 +447,7 @@ class Efir(
         Hub.micTap = { b, n -> mic.add(b, n) }
         Hub.vstavka = vstavka
         Hub.vstavkaGolos = vstavkaGolos
+        Hub.vstavkaZritelyam = vstavkaZritelyam
         Hub.vstavkaZvuki = vstavkaZvuki
         Hub.fonLenta = fonLenta
         zvuk = (if (rec != null) "игра + микрофон" else "микрофон (звук игры не дали: $zvukOshibka)")
@@ -513,6 +517,7 @@ class Efir(
                 vstavka.mix(buf, fr)
                 vstavkaGolos.mix(buf, fr)
             }
+            vstavkaZritelyam.mix(buf, fr)                    // 2.8.44: мимо смеси гостей — им в этот миг звучит перевод
             mic.mix(buf, fr, mikrofon * (m?.micVEfir ?: 1f))   // 2.8.42: гость «только в ухо» не просочится через микрофон
             Hub.mikser?.vEfir(buf, fr)                       // гости — в эфир
             var pts = base + frames * 1_000_000L / RATE

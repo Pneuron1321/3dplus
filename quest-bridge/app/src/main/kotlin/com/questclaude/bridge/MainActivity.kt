@@ -180,8 +180,8 @@ class MainActivity : Activity() {
                 addView(k)
             }
             pereklyuchatel("angl", { Hub.yazyk.angl }, EfirYazyk::nadpisAngl, vsegda = true)
-            pereklyuchatel("angl_uho", { Hub.yazyk.anglUho }, EfirYazyk::nadpisUho)
-            pereklyuchatel("perevod", { Hub.yazyk.perevod }, EfirYazyk::nadpisPerevod)
+            pereklyuchatel("angl_uho", { Hub.yazyk.anglUho }, { EfirYazyk.nadpisUho(it, Hub.yazyk.srazu) })
+            pereklyuchatel("perevod", { Hub.yazyk.perevod }, { EfirYazyk.nadpisPerevod(it, Hub.yazyk.srazu) })
             pereklyuchatel("perevod_efir", { Hub.yazyk.perevodEfir }, EfirYazyk::nadpisKuda)
             // 2.8.37 (Александр 20.12: «клип сохраняется случайно, когда я говорю — один раз запишу, как говорю»)
             fun kkNadpis(): String { val k = Hub.klipKalibr; return when {

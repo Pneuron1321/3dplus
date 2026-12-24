@@ -141,9 +141,13 @@ class EkranTest {
         g.komnata.uhod(lena); tik(); org.junit.Assert.assertFalse(run { var d = false; vse(koren) { v -> if (v is TextView && v.text.contains("Лена:")) d = true }; d })
         // язык: четыре переключателя
         knopka(koren, "СОВЕДУЩАЯ В ЭФИР ПО-АНГЛИЙСКИ: выкл").performClick(); est("ПО-АНГЛИЙСКИ: ВКЛ")
-        knopka(koren, "ЕЁ АНГЛИЙСКИЙ МНЕ В УШИ: ВКЛ").performClick(); est("МНЕ В УШИ: выкл — слышат только эфир и гости")
-        knopka(koren, "ТОЛЬКО МНЕ В УШИ").performClick(); est("И В ЭФИРЕ")
-        knopka(koren, "И В ЭФИРЕ").performClick(); est("ТОЛЬКО МНЕ В УШИ")
+        est("ПЕРЕВОД НА РУССКИЙ: ВКЛ — Плюс говорит после её слов")                       // её английский у него в ушах — по очереди
+        knopka(koren, "ЕЁ АНГЛИЙСКИЙ МНЕ В УШИ: ВКЛ").performClick()                          // 2.8.44: никто не слышит обоих — вместе
+        est("МНЕ В УШИ: выкл — слышат только зрители"); est("ПЕРЕВОД НА РУССКИЙ: ВКЛ — Плюс говорит сразу, вместе с ней")
+        knopka(koren, "ТОЛЬКО МНЕ В УШИ").performClick(); est("И В ЭФИРЕ"); est("Плюс говорит после её слов"); est("слышат только эфир и гости")
+        knopka(koren, "И В ЭФИРЕ").performClick(); est("ТОЛЬКО МНЕ В УШИ"); est("сразу, вместе с ней")
+        knopka(koren, "ПЕРЕВОД НА РУССКИЙ: ВКЛ").performClick(); est("ПЕРЕВОД НА РУССКИЙ: выкл"); est("слышат только эфир и гости")
+        knopka(koren, "ПЕРЕВОД НА РУССКИЙ: выкл").performClick(); est("сразу, вместе с ней")
         org.junit.Assert.assertEquals("{\"angl\":true,\"angl_uho\":false,\"perevod\":true,\"perevod_efir\":false}", com.questclaude.bridge.Hub.yazyk.json())
         razlozhit(koren, 1024, 640); kartinka(koren, "angliyskiy")
         // закрыть вход — держать
