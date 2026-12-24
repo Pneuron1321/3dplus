@@ -211,6 +211,9 @@ METKA_VZDOH = '\u2062\u2062\u2062'
 # 24.12: пометка на полях — соведущая вполголоса, как карандашом: не упрямая (ждёт его паузы), в субтитрах — в скобках.
 METKA_POLYA = '\u2063\u2063\u2063'
 POLYA_GROMKOST = 0.5
+# 24.12: миг соведущей — чуть медленнее обычного (метка невидимая, ставит vedushchiy)
+METKA_MEDL = '\u2064\u2064\u2064'
+MEDL_PCT = -10
 UPR_ITOG = os.environ.get('GOLOS_UPR_ITOG', '/tmp/golos.upryamaya.jsonl')
 UPR_PAUZA = 0.9                    # с: после обрыва раньше не лезет
 UPR_TISHINA = 0.4                  # с: он на столько умолк — пробует
@@ -1380,7 +1383,7 @@ class Golos:
         if vid in PLUS_VIDY:               # 26.11: про сохранённый клип (или «👂») — только Александру
             tekst, v_uho = tolko_v_uho(tekst)
         brit, upr, vzdoh, polya = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw, METKA_POLYA in raw
-        tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2063]', '', tekst)))   # 06.11: без обращений по имени
+        tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2064]', '', tekst)))   # 06.11: без обращений по имени
         if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
             otvet_v_dnevnik(vid, tekst)      # 04.12: «нет журнала моих ответов» — теперь есть, с датой
         klyuch = re.sub(r'\W+', '', tekst.lower())
@@ -1425,6 +1428,8 @@ class Golos:
                     k.dosluh = False
                 if ns in self.skor_uids and self.skor_pct and k.golos not in VEDY:
                     k.pct = self.skor_pct
+                if METKA_MEDL in raw and vid == 'ved':
+                    k.pct = MEDL_PCT
                 self.q.append(k)
             self.cv.notify_all()
 
