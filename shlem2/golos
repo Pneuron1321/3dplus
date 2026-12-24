@@ -204,15 +204,18 @@ VOICE_VED_BRIT = os.environ.get('GOLOS_VOICE_VED_BRIT', 'en-GB-SoniaNeural')   #
 METKA_BRIT = '\u2060\u2060\u2060'                                             # невидимая метка от vedushchiy: этим голосом
 VEDY = (VOICE_VED, VOICE_VED_BRIT)
 # 22.12 (Александр: «пусть начинает говорить и перебивается от того, что я начинаю говорить, и продолжает пытаться, пока не
-# получится… тихие „ааай…“, если она запинается 3–4 раза за одно предложение»): смешная соведущая — упрямая. Тишины не ждёт;
+# получится… тихие „ааай…“, если она запинается 3–4 раза за одно предложение»): соведущая — упрямая. Тишины не ждёт;
 # он говорит — обрывается на полуслове и начинает это предложение заново. Метки невидимые, ставит vedushchiy; итог — в UPR_ITOG.
 METKA_UPR = '\u2061\u2061\u2061'
 METKA_VZDOH = '\u2062\u2062\u2062'
+# 24.12: пометка на полях — соведущая вполголоса, как карандашом: не упрямая (ждёт его паузы), в субтитрах — в скобках.
+METKA_POLYA = '\u2063\u2063\u2063'
+POLYA_GROMKOST = 0.5
 UPR_ITOG = os.environ.get('GOLOS_UPR_ITOG', '/tmp/golos.upryamaya.jsonl')
 UPR_PAUZA = 0.9                    # с: после обрыва раньше не лезет
 UPR_TISHINA = 0.4                  # с: он на столько умолк — пробует
 UPR_VSYO_RAVNO = (2.5, 6.0)        # с: не умолкает — через столько лезет всё равно (с каждым разом ждёт дольше)
-UPR_MAKS = 180.0                   # с: дольше не пытается — шутка давно не к месту
+UPR_MAKS = 90.0                    # с: дольше не пытается — сказанное давно не к месту (24.12; было 180)
 UPR_VZDOH = (3, 4)                 # на какой запинке в одном предложении тихо вздыхает
 # 22.12 (Александр: «как если бы она намеренно делала вид, что огорчается или усердно старается… тише, чем обычно говорит, чтобы
 # не мешать мне»): вздохи — театр, по очереди без повтора; и вздохи, и сами попытки поверх него — вполголоса, в тишине — полный голос.
@@ -383,7 +386,7 @@ def umenshit(put):
 
 
 def tishe(put, d):
-    """Вздох — вполголоса: звук на месте тише в d раз. Сбой — как есть."""
+    """Вздох и пометка на полях — вполголоса: звук на месте тише в d раз. Сбой — как есть."""
     tmp = put + '.tih.mp3'
     try:
         r = subprocess.run(['ffmpeg', '-nostdin', '-y', '-loglevel', 'error', '-i', put, '-af', 'volume=%.3f' % d, '-c:a', 'libmp3lame',
@@ -833,7 +836,7 @@ class Titry:
             for j, f in enumerate(k.predl):
                 konec = nachala[j + 1] if j + 1 < len(nachala) else dlit
                 heapq.heappush(self.plan, (t0 + nachala[j], self.gen, f, k.uid, max(1.0, konec - nachala[j]) + 0.8,
-                                           'joy' if getattr(k, 'vid', None) in JOY_VIDY else 'plus'))
+                                           'joy' if getattr(k, 'vid', None) in JOY_VIDY else 'plus', getattr(k, 'polya', False)))
             self.cv.notify_all()
 
     def otmena(self):
@@ -847,10 +850,12 @@ class Titry:
             with self.cv:
                 while not self.plan or self.plan[0][0] > time.time():
                     self.cv.wait(None if not self.plan else max(0.01, self.plan[0][0] - time.time()))
-                kogda, gen, f, uid, sek, kto = heapq.heappop(self.plan)
+                kogda, gen, f, uid, sek, kto, polya = heapq.heappop(self.plan)
                 if gen != self.gen:
                     continue
                 p = self.perevody.get(uid, {}).get(f)
+            if polya:                              # пометка на полях — в скобках, на обоих языках
+                f, p = '(%s)' % f, '(%s)' % p if p else p
             try:
                 self.m.subtitr(kto, f, p, sek)     # 25.11: Джой — подписью JOY
             except Exception as e:
@@ -1088,6 +1093,7 @@ class Kusok:
         self.sob = {}             # темп → метки синтеза (с, длительность, текст): по словам или по предложениям
         self.upr = False          # 22.12: упрямая — тишины не ждёт, перебили — начинает предложение заново
         self.vzdoh = False        # тихое «ааай…»: без субтитров, перебили — пропало
+        self.polya = False        # пометка на полях: вполголоса, субтитр в скобках
         self.vid = None           # откуда пришло: hook, pre, potok0, potok, ved… (потом — «новая ли это реплика»)
 
     @property
@@ -1373,8 +1379,8 @@ class Golos:
         v_uho = False
         if vid in PLUS_VIDY:               # 26.11: про сохранённый клип (или «👂») — только Александру
             tekst, v_uho = tolko_v_uho(tekst)
-        brit, upr, vzdoh = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw
-        tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2062]', '', tekst)))   # 06.11: без обращений по имени
+        brit, upr, vzdoh, polya = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw, METKA_POLYA in raw
+        tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2063]', '', tekst)))   # 06.11: без обращений по имени
         if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
             otvet_v_dnevnik(vid, tekst)      # 04.12: «нет журнала моих ответов» — теперь есть, с датой
         klyuch = re.sub(r'\W+', '', tekst.lower())
@@ -1414,7 +1420,7 @@ class Golos:
                     k.golos = VOICE_VED_BRIT if brit else VOICE_VED    # соведущая — своим голосом (12.10)
                 k.uho = vid in UHO_VIDY or v_uho
                 k.vid = vid
-                k.upr, k.vzdoh = upr and vid == 'ved', vzdoh and vid == 'ved'
+                k.upr, k.vzdoh, k.polya = upr and vid == 'ved', vzdoh and vid == 'ved', polya and vid == 'ved'
                 if k.vzdoh:
                     k.dosluh = False
                 if ns in self.skor_uids and self.skor_pct and k.golos not in VEDY:
@@ -1466,7 +1472,7 @@ class Golos:
             self.ubrat_mp3(k)
             nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
             nov.bystro, nov.golos, nov.vid, nov.uho = k.bystro, k.golos, k.vid, k.uho
-            nov.pct, nov.upr, nov.vzdoh = k.pct, k.upr, k.vzdoh
+            nov.pct, nov.upr, nov.vzdoh, nov.polya = k.pct, k.upr, k.vzdoh, k.polya
             i = 0
             while i < len(self.q) and self.q[i].chat:
                 i += 1
@@ -1655,7 +1661,7 @@ class Golos:
                 self.ubrat_mp3(k)
                 nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
                 nov.bystro, nov.golos, nov.vid, nov.uho = k.bystro, k.golos, k.vid, k.uho
-                nov.pct, nov.upr, nov.vzdoh = k.pct, k.upr, k.vzdoh
+                nov.pct, nov.upr, nov.vzdoh, nov.polya = k.pct, k.upr, k.vzdoh, k.polya
                 self.q.insert(0, nov)
                 self.cv.notify_all()
         self.pauza_perebil(None if k.chat else k.uid)
@@ -1793,7 +1799,7 @@ class Golos:
                 return
             nov = Kusok(ost, k.uid, k.t, False, k.dosluh)
             nov.bystro, nov.golos, nov.chat, nov.uho, nov.vid = k.bystro, k.golos, k.chat, k.uho, k.vid
-            nov.pct, nov.upr, nov.vzdoh = k.pct, k.upr, k.vzdoh
+            nov.pct, nov.upr, nov.vzdoh, nov.polya = k.pct, k.upr, k.vzdoh, k.polya
             if ost[0] not in k.predl:       # обрезок предложения: перевод для субтитра — от целого
                 for f in k.predl:
                     if f.endswith(ost[0]):
@@ -1936,7 +1942,7 @@ class Golos:
                 self.ubrat_mp3(k)
                 nov = Kusok(k.predl[j:], k.uid, k.t, False, k.dosluh)
                 nov.bystro, nov.golos, nov.vid, nov.uho, nov.chat = k.bystro, k.golos, k.vid, k.uho, k.chat
-                nov.pct, nov.upr, nov.vzdoh = k.pct, k.upr, k.vzdoh
+                nov.pct, nov.upr, nov.vzdoh, nov.polya = k.pct, k.upr, k.vzdoh, k.polya
                 self.q.insert(0, nov)
                 self.cv.notify_all()
         self.ved_ostatok, self.ved_zhdu, self.srez_ved = k.uid, None, 0.0
@@ -2210,8 +2216,8 @@ class Golos:
                 tl.metki = None                # фраза из кэша — без чужих меток прошлого синтеза
             ok = self.gotovyy(k.tekst, temp, put, k.golos)
             nachala, dlit = None, 0.0
-            if ok and k.vzdoh:
-                tishe(put, VZDOH_GROMKOST)
+            if ok and (k.vzdoh or k.polya):
+                tishe(put, VZDOH_GROMKOST if k.vzdoh else POLYA_GROMKOST)
             if ok and k.golos is None:
                 umenshit(put)              # громкость Авы; соведущая (.ved) — не трогаем
             if ok:
