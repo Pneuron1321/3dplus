@@ -435,7 +435,8 @@ class EarService : Service() {
                         Triggers.vyzov(h.action) -> {
                             Hub.say?.stop()                  // голос через приложение — замолкает сразу
                             if (Hub.naedine.nachalo(Hub.ear.maxSec)) status = "Уши: наедине — тебя нет в эфире до «копи-копи»."
-                            val wake = Hub.ear.post("wake")          // Ава замолкает; момент — для плёнки
+                            // Ава замолкает; момент — для плёнки. 2.8.43: зовут соведущую — её модель поднимается уже сейчас, пока он договаривает
+                            val wake = Hub.ear.post("wake", how = if (h.action == Triggers.VED) "ved" else "")
                             Hub.lastWakeMs = wake.ms
                             beep(Signal.Kind.WAKE)
                             podnyat(wake.id)
