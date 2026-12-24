@@ -302,7 +302,7 @@ class Nalozhenie(
                     val g = gosti
                     val ek = g?.naEkrane().orEmpty()
                     val gKlyuch = if (ek.isEmpty()) "net" else "${g?.versiya} " + ek.joinToString(",") { (u, _) ->
-                        "${u.id}${u.imya}${u.govorit}${u.mikrofon && !u.zaglushen}${g?.videoVidno(u.id)}" }
+                        "${u.id}${u.imya}${u.govorit}${u.vEfire}${g?.videoVidno(u.id)}" }
                     if (gKlyuch != gostiBylo && (ek.isEmpty() || now - gostiMs >= 100)) {
                         if (ek.isEmpty()) razvilka.sloy("lg", null) else { plitkiRisovat(ek); razvilka.sloy("lg", lgBmp) }
                         gostiBylo = gKlyuch; gostiMs = now
@@ -963,7 +963,7 @@ class Nalozhenie(
                 gt.textAlign = Paint.Align.LEFT
             }
             gp.style = Paint.Style.STROKE
-            if (u.govorit) {                                                      // свечение: три мягких кольца
+            if (u.govorit && u.vEfire) {                                          // свечение: три мягких кольца
                 val ya = if (u.rol == "moder") 1.25f else 1f                   // 2.7.9: модератор — свечение на 25 % ярче
                 for ((w, a) in listOf(14f to 40, 9f to 80, 5f to 255)) {
                     gp.strokeWidth = w * (if (ya > 1f) 1.15f else 1f)
@@ -977,11 +977,11 @@ class Nalozhenie(
             // имя — внизу плитки слева, на тёмной плашке
             gt.textSize = 17f
             var imya = u.imya
-            val mesto = p.s - 30f - (if (!u.mikrofon || u.zaglushen) 22f else 0f)
+            val mesto = p.s - 30f - (if (!u.vEfire) 22f else 0f)
             while (imya.length > 1 && gt.measureText(imya) > mesto) imya = imya.dropLast(1)
             if (imya.length < u.imya.length) imya = imya.dropLast(1) + "…"
             val iw = gt.measureText(imya)
-            val zag = if (!u.mikrofon || u.zaglushen) 22f else 0f
+            val zag = if (!u.vEfire) 22f else 0f
             val pl = RectF(r.left + 8f, r.bottom - 34f, r.left + 8f + iw + 18f + zag, r.bottom - 8f)
             gp.style = Paint.Style.FILL; gp.color = Color.argb(165, 0, 0, 0)
             lgc.drawRoundRect(pl, 13f, 13f, gp)
@@ -1013,16 +1013,17 @@ class Nalozhenie(
         lgc.drawRoundRect(r, rad, rad, gp)
         val (cr, cg, cb) = Triple(Color.red(cvet), Color.green(cvet), Color.blue(cvet))
         gp.style = Paint.Style.STROKE
-        if (u.govorit) {                                                     // говорит — кант его цвета
+        val govorit = u.govorit && u.vEfire                                  // говорит только Александру — зрители об этом не знают
+        if (govorit) {                                                       // говорит — кант его цвета
             gp.strokeWidth = 3f; gp.color = Color.argb(200, cr, cg, cb)
         } else { gp.strokeWidth = 1.5f; gp.color = Color.argb(60, 255, 255, 255) }
         lgc.drawRoundRect(r, rad, rad, gp)
         val cx = r.left + rad; val cy = r.centerY()
         gp.style = Paint.Style.FILL
-        if (u.govorit) for ((rr, a) in listOf(13f to 50, 10f to 90)) { gp.color = Color.argb(a, cr, cg, cb); lgc.drawCircle(cx, cy, rr, gp) }
-        gp.color = Color.argb(if (u.govorit) 255 else 110, cr, cg, cb)
+        if (govorit) for ((rr, a) in listOf(13f to 50, 10f to 90)) { gp.color = Color.argb(a, cr, cg, cb); lgc.drawCircle(cx, cy, rr, gp) }
+        gp.color = Color.argb(if (govorit) 255 else 110, cr, cg, cb)
         lgc.drawCircle(cx, cy, 7f, gp)
-        val zag = !u.mikrofon || u.zaglushen
+        val zag = !u.vEfire
         gt.textSize = 20f; gt.textAlign = Paint.Align.LEFT
         val x0 = cx + rad - 4f
         val mesto = r.right - x0 - 14f - (if (zag) 24f else 0f)

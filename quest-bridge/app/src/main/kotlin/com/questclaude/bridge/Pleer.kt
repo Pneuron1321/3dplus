@@ -87,14 +87,14 @@ class Pleer(private val ctx: Context) {
         })
         addView(vremya)                                   // 2.8.24: перемотка
         addView(poz)
-        addView(LinearLayout(ctx).apply {                // 2.8.24: скорость (высота та же)
-            orientation = LinearLayout.HORIZONTAL
+        addView(HorizontalScrollView(ctx).apply { addView(LinearLayout(ctx).apply {   // 2.8.24: скорость (высота та же)
+            orientation = LinearLayout.HORIZONTAL                                     // 2.8.42: в узком окне ряд листается вбок
             addView(TextView(ctx).apply { text = "Скорость"; textSize = 15f; setPadding(0, 0, 16, 0) })
             addView(knopka("−") { komanda("skorost", "-") })
             addView(skorost)
             addView(knopka("+") { komanda("skorost", "+") })
             addView(knopka("1×") { komanda("skorost", "1") })
-        })
+        }) })
         addView(udalitKnopka)
         addView(TextView(ctx).apply { text = "Громкость музыки"; textSize = 15f })
         addView(gromkost)

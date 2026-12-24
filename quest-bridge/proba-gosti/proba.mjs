@@ -179,6 +179,22 @@ try {
   await ryad().locator('button').nth(1).click();                                  // 🎤 вкл
   await a.waitForFunction(() => window.__plus.S.zaglushen === false, null, { timeout: 5000 });
   shag('модератор выключил и включил гостю микрофон');
+  // 2.8.42: хозяин переводит голос гостя «только мне в ухо» — гость это видит, другие видят 🔇, обратно — в эфир
+  const h = await stranica({ viewport: { width: 1000, height: 900 } });
+  await h.goto(baza + '#k=' + kl.hozyain + '&r=h');
+  await vidno(h, 'knVoyti'); await h.click('#knVoyti');
+  await vidno(h, 'ekranEfir'); await vidno(h, 'pult');
+  const uHozyaina = () => h.locator('#pultLyudi .pultKto', { hasText: 'Pixel' });
+  await uHozyaina().locator('button', { hasText: '👂' }).click();
+  await a.waitForFunction(() => window.__plus.S.uho === true && /off air|в эфире тебя нет/.test(document.body.innerText), null, { timeout: 5000 });
+  await a.screenshot({ path: out + '/gost-tolko-uho.png' });
+  const znak = (p) => p.evaluate(() => [...document.querySelectorAll('#lyudi li')].find((e) => /Pixel/.test(e.textContent)).textContent);
+  if (!/🔇/.test(await znak(m)) || !/👂/.test(await znak(h)) || !/👂/.test(await znak(a))) throw new Error('знаки голоса: ' + await znak(m) + ' | ' + await znak(h) + ' | ' + await znak(a));
+  await h.screenshot({ path: out + '/hozyain-uho.png' });
+  await uHozyaina().locator('button', { hasText: '🎙' }).click();
+  await a.waitForFunction(() => window.__plus.S.uho === false && !/off air|в эфире тебя нет/.test(document.body.innerText), null, { timeout: 5000 });
+  if (!/🎤/.test(await znak(m))) throw new Error('не вернулся в эфир: ' + await znak(m));
+  shag('хозяин: голос гостя «только мне в ухо» — гость видит, что он не в эфире; и обратно в эфир');
   // страж дорожек: микрофон умер (звонок на iPhone) — страница подняла его сама
   const star = await a.evaluate(() => { const t = window.__plus.S.stream.getAudioTracks()[0]; t.dispatchEvent(new Event('ended')); return t.id; });
   await a.waitForFunction((id) => { const t = window.__plus.S.stream.getAudioTracks()[0]; return t && t.id !== id && t.readyState === 'live'; }, star, { timeout: 6000 });

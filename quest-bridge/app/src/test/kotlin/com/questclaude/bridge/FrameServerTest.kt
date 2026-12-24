@@ -578,7 +578,7 @@ class FrameServerTest {
 
     @Test fun sayPlaysAndStops() {
         assertEquals("{\"playing\":false,\"govorit\":false,\"rezhimy\":[\"uho\",\"vsluh\",\"efir\",\"oba\"]," +
-            "\"naedine\":false,\"golos_plusa\":true}", String(get("/say/status").body))
+            "\"naedine\":false,\"golos_plusa\":true,\"ved\":{\"angl\":false,\"angl_uho\":true,\"perevod\":true,\"perevod_efir\":false}}", String(get("/say/status").body))
         val mp3 = ByteArray(70_000) { (it % 251).toByte() }
         val c = URI("http://127.0.0.1:$port/say?mode=uho").toURL().openConnection() as HttpURLConnection
         c.requestMethod = "POST"
@@ -634,6 +634,39 @@ class FrameServerTest {
             assertTrue(String(get("/say/status").body).contains("\"naedine\":false,\"golos_plusa\":true"))
             assertTrue(String(get("/ear/set?max=1000").body).contains("\"max\":600.0"))
         } finally { Hub.naedine = bylo }
+    }
+
+    /** 2.8.42: соведущая по-английски — кому слышно, решают кнопки; перевод — Александру и гостям, по кнопке и в эфир. */
+    @Test fun angliyskiyEfirIPerevod() {
+        val bylo = Hub.yazyk; val byloN = Hub.naedine
+        Hub.yazyk = EfirYazyk(); Hub.naedine = Naedine()
+        try {
+            skazat("?mode=oba&kto=ved&yaz=en"); assertEquals("oba", voice.got.last().second)
+            assertTrue(String(get("/say/ved?angl=1&angl_uho=0").body).contains("\"angl\":true,\"angl_uho\":false"))
+            assertTrue(String(get("/say/status").body).contains("\"ved\":{\"angl\":true,\"angl_uho\":false,"))
+            skazat("?mode=oba&kto=ved&yaz=en"); assertEquals("ved_efir", voice.got.last().second)
+            skazat("?mode=oba&kto=ved&yaz=ru"); assertEquals("oba", voice.got.last().second)
+            skazat("?mode=uho&kto=perevod"); assertEquals("uho_gosti", voice.got.last().second)
+            Hub.naedine.ustanovit(naedine = true, golos = false)              // «голос Плюса» выкл — перевод своей кнопкой
+            skazat("?mode=uho&kto=perevod"); assertEquals("uho_gosti", voice.got.last().second)
+            get("/say/ved?perevod_efir=1")
+            skazat("?mode=uho&kto=perevod"); assertEquals("oba", voice.got.last().second)
+            val n = voice.got.size
+            get("/say/ved?perevod=0")
+            assertEquals("{\"end\":\"done\"}", skazat("?mode=uho&kto=perevod")); assertEquals(n, voice.got.size)
+        } finally { Hub.yazyk = bylo; Hub.naedine = byloN }
+    }
+
+    /** 2.8.42: нажатие кнопки моста доходит до скрипта шлема сразу, хотя он уже ждёт. */
+    @Test fun knopkiMosta() {
+        val n = Regex("\"posl\":(\\d+)").find(String(get("/knopki").body))!!.groupValues[1]
+        val pool = Executors.newSingleThreadExecutor()
+        val f = pool.submit<String> { String(get("/knopki?posle=$n&zhdat=5").body) }
+        Thread.sleep(150)
+        Hub.knopki.nazhat("gosti_start")
+        assertTrue(f.get(2, TimeUnit.SECONDS).contains("\"chto\":\"gosti_start\""))
+        assertTrue(Hub.knopki.slushayut())
+        pool.shutdown()
     }
 
     /** Голос только в эфир (ответ донатеру): режим доходит до голоса как "efir". */

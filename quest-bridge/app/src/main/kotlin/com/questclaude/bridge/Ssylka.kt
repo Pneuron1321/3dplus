@@ -90,9 +90,9 @@ object Ssylki {
     fun bezKlyucha(s: String): String = if ('#' in s) s.substringBefore('#') + "#k=••••" else s
 
     fun podpisGost(est: Boolean, vpuskAvto: Boolean): String =
-        if (!est) "Гости не открыты — скажи «плюс, гости» (Плюс откроет комнату), ссылка появится здесь."
+        if (!est) "Нажми «ОТКРЫТЬ ВХОД ДЛЯ ГОСТЕЙ» выше (или скажи «плюс, гости») — ссылка появится здесь."
         else "Скопируй и перешли гостю сообщением. Ключ на экране скрыт." +
-            if (vpuskAvto) " Впуск — сам." else " Впускаешь ты (или модератор)."
+            if (vpuskAvto) " Входят сами." else " Впускаешь ты — кнопкой «ВПУСТИТЬ ГОСТЕЙ» (или модератор)."
 
     fun podpisKlipy(otkryty: Boolean): String =
         if (otkryty) "Клипы открыты — ссылка работает. Без ключа: можно переслать сообщением."

@@ -41,6 +41,10 @@ object Hub {
     val micChisto = java.util.concurrent.CopyOnWriteArrayList<(ShortArray, Int) -> Unit>()
     /** 2.8.36: режим «наедине» и голос Плюса вкл/выкл (Naedine); запомненное — из папки приложения (naedineIz). */
     @Volatile var naedine = Naedine()
+    /** 2.8.42: соведущая в эфир по-английски, её английский и перевод — кому слышно (EfirYazyk); из папки приложения. */
+    @Volatile var yazyk = EfirYazyk()
+    /** 2.8.42: кнопки моста для скриптов шлема (/knopki). */
+    val knopki = Knopki()
     /** 2.8.37: калибровка клипа по его голосу (KlipKalibrovka); правило — из папки приложения (naedineIz). */
     @Volatile var klipKalibr = KlipKalibrovka()
     private var naedineF: java.io.File? = null
@@ -48,6 +52,7 @@ object Hub {
         if (naedineF != null) return
         naedineF = java.io.File(dir, "naedine.json")
         naedine = Naedine(naedineF)
+        yazyk = EfirYazyk(java.io.File(dir, "efir-yazyk.json"))
         klipKalibr = KlipKalibrovka(java.io.File(dir, "klip-kalibr"))
     }
     /** Гости эфира (/gosti…): ставит служба глаз, пока жива. */

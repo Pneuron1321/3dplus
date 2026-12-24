@@ -201,6 +201,30 @@ class Gosti(private val dir: File, private val stranicaAifona: () -> String?) : 
     fun ssylkaGostya(): String? = komnata.ssylka(klyuchi.gost)
     val vpuskAvto: Boolean get() = komnata.vpuskAvto
 
+    /** 2.8.42: состояние для кнопок «открыть вход» и «впустить» на главном экране. */
+    fun dlyaKnopok(): VhodGostej.Komnata {
+        val l = komnata.vse().filter { it.rol != "hozyain" }
+        return VhodGostej.Komnata(true, server != null, server != null && ssylkaGostya() != null,
+            l.filter { !it.vnutri }.sortedBy { it.prishelMs }.map { it.imya }, l.count { it.vnutri }, komnata.vpuskAvto)
+    }
+
+    /** 2.8.42: кнопки голоса гостя: efir | uho (только Александру) | vykl. */
+    fun golos(id: Int, kuda: String): String = komnata.upr(null, "golos", id, kuda)
+
+    /** 2.8.42: кнопка «впустить гостей» — всех, кто ждёт, по очереди; ответ — словами для экрана. */
+    fun vpustitVseh(): String {
+        val zhdut = komnata.vse().filter { !it.vnutri }.sortedBy { it.prishelMs }
+        if (zhdut.isEmpty()) return "Гости: никто не ждёт. Гость откроет ссылку — его имя появится на кнопке."
+        val voshli = ArrayList<String>(); var pochemu = ""
+        for (u in zhdut) {
+            val o = komnata.upr(null, "vpustit", u.id)
+            if (o.contains("\"ok\":true")) voshli += u.imya
+            else if (pochemu.isEmpty()) pochemu = Regex("\"oshibka\":\"([^\"]+)").find(o)?.groupValues?.get(1) ?: "не вышло"
+        }
+        return (if (voshli.isEmpty()) "" else "Гости: вошли ${voshli.joinToString(", ")}. ") +
+            (if (pochemu.isEmpty()) "" else "Не вошли ${zhdut.size - voshli.size}: $pochemu.")
+    }
+
     // ---------- FrameServer.GostiUpr ----------
 
     override fun status(): String {
@@ -212,7 +236,7 @@ class Gosti(private val dir: File, private val stranicaAifona: () -> String?) : 
             "\"oshibka\":${Komnata.js(oshibka ?: zvuk?.oshibka ?: video.oshibka ?: prevyu?.oshibka)}}"
     }
 
-    /** chto: vpustit, otklonit, vygnat, skryt, pokazat, zaglushit, vklyuchit, novaya, vpusk (dop), mest (dop); kto — imya или id. */
+    /** chto: vpustit, otklonit, vygnat, skryt, pokazat, zaglushit, vklyuchit, golos (dop — efir|uho|vykl), novaya, vpusk (dop), mest (dop); kto — imya или id. */
     override fun upr(q: Map<String, String>): String {
         if (server == null) return oshibkaJson("гостей нет: сначала gosti start")
         val chto = q["chto"] ?: return oshibkaJson("chto?")

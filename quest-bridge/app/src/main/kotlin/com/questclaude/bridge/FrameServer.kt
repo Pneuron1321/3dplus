@@ -36,6 +36,10 @@ import kotlin.concurrent.thread
  *                              {"end":"done|stopped|error"}; uho — not captured by the stream; oba (2.3.9) — into
  *                              the headset like uho and straight into our stream's sound
  *   GET /say/stop, /say/status -> stop the voice; {"playing":…,"rezhimy":[…]}
+ *   GET /say/ved?angl=&angl_uho=&perevod=&perevod_efir= (1|0|pereklyuchit) -> соведущая в эфир по-английски, её английский
+ *                              Александру в уши, перевод голосом Плюса, перевод и в эфир (2.8.42); POST /say…&kto=ved&yaz=en,
+ *                              &kto=perevod — кому слышно, решают эти переключатели
+ *   GET /knopki?posle=N&zhdat=S -> нажатия кнопок моста для скриптов шлема (2.8.42): {"posl":N,"knopki":[{"id","chto"}]}
  *   POST /fon?mode=oba|efir|uho (MP3) -> фоновая музыка кусками, рядом с голосом (2.5.6); ждёт места в очереди
  *   GET /fon/status, /fon/stop, /fon/gromkost?v=|shlem=|efir= (0–150), /fon/duck?v=0.33,
  *       /fon/plashka?pokaz=1|0&tekst=…&avtor=… -> музыка: состояние, стоп, громкость, приглушение, полоска в кадре
@@ -80,7 +84,8 @@ import kotlin.concurrent.thread
  *                              налёт, радар; «север здесь»; перенести налёт
  *   GET /gosti               -> гости эфира (2.5.0): комната, звук, видео, сеть — без ключей и адреса
  *   GET /gosti/start, /gosti/stop -> открыть / закрыть комнату (сервер 127.0.0.1:8771 для туннеля)
- *   GET /gosti/upr?chto=vpustit|otklonit|vygnat|skryt|pokazat|zaglushit|vklyuchit|novaya|vpusk|mest&kto=ИМЯ|id&dop=…
+ *   GET /gosti/upr?chto=vpustit|otklonit|vygnat|skryt|pokazat|zaglushit|vklyuchit|golos|novaya|vpusk|mest&kto=ИМЯ|id&dop=…
+ *                              golos (2.8.42): dop=efir | uho (слышит только Александр) | vykl
  *   POST /gosti/adres        -> тело — адрес туннеля https://….trycloudflare.com (пусто — нет туннеля); обратно не отдаётся
  *   GET /gosti/ssylki        -> открыть на 10 минут страницу ссылок для айфона (plus.local:8770/gosti): {"adres","ip","sek"}
  *   GET /gosti/sobytiya?posle=N&zhdat=S -> кто ждёт, вошёл, вышел (для голоса в ухо), ждать до S с
@@ -777,10 +782,13 @@ class FrameServer(
                     c.soTimeout = 0                                         // играет, сколько длится
                     val kto = query["kto"]
                     val nd = Hub.naedine
+                    // 2.8.42: английский соведущей и его перевод — кому слышно, решают кнопки (EfirYazyk); null — не играть
+                    val mode = Hub.yazyk.rezhim(nd.rezhim(when (query["mode"]) { "uho" -> "uho"; "efir" -> "efir"; "oba" -> "oba"; else -> "vsluh" }, kto),
+                        kto, query["yaz"])
                     // 2.8.36: голос Плюса выключен — не играем («done»: голос не ищет обходной путь); «наедине» — в ухо
-                    val end = if (nd.molchat(kto)) "done" else {
+                    val end = if (mode == null || nd.molchat(kto)) "done" else {
                         Hub.ktoGovorit = kto                               // 2.8.8: «ved» — соведущая, не Плюс
-                        try { g.play(mp3, nd.rezhim(when (query["mode"]) { "uho" -> "uho"; "efir" -> "efir"; "oba" -> "oba"; else -> "vsluh" }, kto)) }
+                        try { g.play(mp3, mode) }
                         finally { Hub.ktoGovorit = null }
                     }
                     reply(out, 200, "application/json", "{\"end\":\"$end\"}".toByteArray())
@@ -880,6 +888,13 @@ class FrameServer(
                 Pamyat.zapis("наедине/голос: $j")
                 reply(out, 200, "application/json", j.toByteArray())
             }
+            "/say/ved" -> {                        // 2.8.42: соведущая в эфир по-английски и перевод (кнопки — то же)
+                val j = Hub.yazyk.upr(query)
+                if (query.isNotEmpty()) Pamyat.zapis("соведущая, язык эфира: $j")
+                reply(out, 200, "application/json", j.toByteArray())
+            }
+            "/knopki" -> reply(out, 200, "application/json",   // 2.8.42: нажатия кнопок моста — ушам шлема
+                Hub.knopki.otvet(query["posle"]?.toLongOrNull() ?: -1L, ((query["zhdat"]?.toDoubleOrNull() ?: 0.0) * 1000).toLong()).toByteArray())
             "/say/stop" -> {
                 say?.stop()
                 reply(out, if (say == null) 404 else 200, "application/json", "{\"ok\":${say != null}}".toByteArray())
@@ -896,7 +911,7 @@ class FrameServer(
                 if (g == null) reply(out, 404, "text/plain", "no voice".toByteArray())
                 else reply(out, 200, "application/json",
                     ("{\"playing\":${g.playing},\"govorit\":${g.govorit},\"rezhimy\":$REZHIMY," +
-                        "\"naedine\":${Hub.naedine.vkl},\"golos_plusa\":${Hub.naedine.golosPlusa}}").toByteArray())
+                        "\"naedine\":${Hub.naedine.vkl},\"golos_plusa\":${Hub.naedine.golosPlusa},\"ved\":${Hub.yazyk.json()}}").toByteArray())
             }
             "/klipy", "/klipy/otkryt", "/klipy/zakryt" -> {
                 val k = klipy()

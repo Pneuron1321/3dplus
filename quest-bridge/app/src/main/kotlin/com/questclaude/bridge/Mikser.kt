@@ -56,6 +56,9 @@ class Mikser(
     private val micKadr = ShortArray(KADR)
     private val fonKadr = ShortArray(KADR)
     private val golosKadr = ShortArray(KADR)
+    /** 2.8.42: голос только гостям (и Александру в уши) — перевод соведущей; в эфир не идёт. */
+    val shepot = Vstavka()
+    private val shepotKadr = ShortArray(KADR)
     private val shlemF = FloatArray(KADR)
     private val smes = FloatArray(KADR)
     private val izMiks = ShortArray(KADR)
@@ -64,6 +67,9 @@ class Mikser(
     private val shlemHist = FloatArray(15)
     private var shlemHistI = 0
     private var micUsil = 1f                               // заслонка: 1 — открыта
+    /** 2.8.42: громкость микрофона Александра в эфире. Гость говорит «только ему в ухо», а сам он молчит — голос гостя из
+     *  динамиков шлема не должен просочиться зрителям через микрофон: тогда почти ноль; заговорил сам — сразу полная. */
+    @Volatile var micVEfir = 1f; private set
     private var zvuchaliMs = 0L
     private var aleksandrMs = -ALEKSANDR_MS                // когда Александр последний раз говорил громче эха гостей
 
@@ -93,6 +99,9 @@ class Mikser(
         k.efir.dobavit(k.pcm, 0, n)
     }
 
+    /** Есть ли кому слышать шёпот: гость внутри. */
+    fun estGosti(): Boolean = komnata.vnutri().any { it.rol != "hozyain" }
+
     /** Участник ушёл — его кодеки и буферы прочь. */
     fun ushel(u: Komnata.Uchastnik) { kanaly.remove(u.id) }
 
@@ -119,6 +128,7 @@ class Mikser(
         val estMic = mic.vzyat(micKadr)
         fonBuf.vzyat(fonKadr)
         golosBuf.vzyat(golosKadr)
+        val estShepot = shepot.vzyatMono(shepotKadr, KADR)
         java.util.Arrays.fill(shlemF, 0f)
         val zvuchat = ArrayList<Kanal>(slyshno.size)
         var izmenilos = false
@@ -127,7 +137,7 @@ class Mikser(
             k.zvuchit = k.miks.vzyat(k.kadr)
             if (!k.zvuchit) { k.urovenDb = -90f } else {
                 k.urovenDb = db(k.kadr)
-                zvuchat += k
+                if (u.vEfire) zvuchat += k                    // другим гостям; «только Александру» (2.8.42) — лишь в шлем
                 // 2.7.7 (эфир 25.10: «голос гостя в шлеме тихий даже на 150 %» — микрофон айфона в Safari с
                 // шумодавом даёт речь около −40 дБ): пока гость говорит, усиление плавно ведём к речи CEL_DB,
                 // не больше USIL_MAKS; молчит — усиление стоит (шум между словами не раздувается).
@@ -136,7 +146,7 @@ class Mikser(
                     k.usil += (cel - k.usil) * (if (cel < k.usil) 0.2f else 0.04f)
                 }
                 for (i in 0 until KADR) shlemF[i] += k.kadr[i] * k.usil
-                if (u.golos.isNotEmpty()) { vniz16(k.kadr); rech(u.golos, r16, r16.size) }
+                if (u.golos.isNotEmpty() && u.vEfire) { vniz16(k.kadr); rech(u.golos, r16, r16.size) }
             }
             val bylo = u.govorit
             if (k.urovenDb > GOVORIT_DB) k.govoritDo = nowMs + GOVORIT_DERZHAT_MS
@@ -166,6 +176,8 @@ class Mikser(
         val zakryt = eho > 0f && shlemOgib > POROG_EHO && micR < eho * shlemOgib
         val cel = if (zakryt) Math.pow(10.0, -ehoDb / 20.0).toFloat() else 1f
         micUsil = if (cel < micUsil) maxOf(cel, micUsil * 0.5f) else minOf(cel, micUsil + 0.08f)
+        val tajno = zakryt && slyshno.any { !it.vEfire && it.govorit }
+        micVEfir = if (tajno) maxOf(UHO_GLUSHIT, micVEfir * 0.5f) else minOf(1f, micVEfir + 0.25f)
         // каждому — его смесь
         for (u in vnutri) {
             val k = kanaly.getOrPut(u.id) { Kanal(u.id) }
@@ -175,6 +187,7 @@ class Mikser(
             val gPlus = if (u.lait && !u.slyshuPlus) 0f else 1f
             val gMic = if (u.lait && !u.slyshuAleks) 0f else MIC_USIL * micUsil
             for (i in 0 until KADR) smes[i] = fonKadr[i] * gIgra + golosKadr[i] * gPlus + micKadr[i] * gMic
+            if (estShepot && gPlus > 0f) for (i in 0 until KADR) smes[i] += shepotKadr[i] * gPlus
             if (!u.lait) for (o in zvuchat) if (o.id != u.id) for (i in 0 until KADR) smes[i] += o.kadr[i] * o.usil
             for (i in 0 until KADR) izMiks[i] = myagko(smes[i])
             val t0 = System.nanoTime()
@@ -192,7 +205,7 @@ class Mikser(
         val g = gromkostEfir
         for (u in komnata.slyshno()) {
             val k = kanaly[u.id] ?: continue
-            if (!k.efir.vzyat(izEfira, 0, frames)) continue
+            if (!k.efir.vzyat(izEfira, 0, frames) || !u.vEfire) continue   // «только Александру» — взять и не отдать
             val gk = g * k.usil
             for (j in 0 until frames) {
                 val v = Mikrofon.myagko((izEfira[j] * gk).toInt())
@@ -248,6 +261,8 @@ class Mikser(
         const val ALEKSANDR_MS = 1500L
         /** Микрофон ушей громче этого (RMS, ≈ −38 дБ) — голос, а не шум комнаты. */
         const val MIC_GOLOS = 400f
+        /** Во сколько стихает микрофон в эфире, пока в нём лишь эхо гостя «только в ухо» (≈ −26 дБ). */
+        const val UHO_GLUSHIT = 0.05f
         /** Микрофон громче этой доли звука гостей в шлеме — это сам Александр, а не эхо (как у заслонки). */
         const val ECHO_DOLYA = 0.25f
         /** Ниже — гостей в шлеме не слышно, заслонке нечего делать (≈ −50 дБ). */

@@ -35,6 +35,21 @@ class Vstavka(private val maksSek: Int = 120) {
         }
     }
 
+    /** Следующие [frames] кадров моно в [out] (остаток — тишина); ничего не звучит — false (2.8.42: гостям в смесь). */
+    @Synchronized fun vzyatMono(out: ShortArray, frames: Int): Boolean {
+        java.util.Arrays.fill(out, 0, frames, 0)
+        if (kuski.isEmpty()) return false
+        var j = 0
+        while (j < frames && kuski.isNotEmpty()) {
+            val k = kuski.first()
+            out[j++] = Mikrofon.myagko(k[poz].toInt()).coerceIn(-32768, 32767).toShort()
+            poz++
+            vsego--
+            if (poz >= k.size) { kuski.removeFirst(); poz = 0 }
+        }
+        return true
+    }
+
     /** Сколько кадров ещё прозвучит. */
     @Synchronized fun ostalos(): Int = vsego
 

@@ -513,7 +513,7 @@ class Efir(
                 vstavka.mix(buf, fr)
                 vstavkaGolos.mix(buf, fr)
             }
-            mic.mix(buf, fr, mikrofon)
+            mic.mix(buf, fr, mikrofon * (m?.micVEfir ?: 1f))   // 2.8.42: гость «только в ухо» не просочится через микрофон
             Hub.mikser?.vEfir(buf, fr)                       // гости — в эфир
             var pts = base + frames * 1_000_000L / RATE
             val real = System.nanoTime() / 1000 - fr * 1_000_000L / RATE

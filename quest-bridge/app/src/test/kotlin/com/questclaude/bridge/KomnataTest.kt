@@ -291,4 +291,26 @@ class KomnataTest {
         assertTrue(k.upr(null, "razmer", m.id, "x").contains("\"ok\":false"))
         assertTrue(k.status().contains("\"razmer\":2.0"))
     }
+
+    /** 2.8.42 (Александр 24.12): голос гостя — в эфир, только ему или выключен; решает он (или Плюс), модератор — нет. */
+    @Test fun golosGostyaReshaetHozyain() {
+        val (g0, gs) = voyti(kl.gost, "Макс"); val g = g0!!; val m = voyti(kl.moder, "Мод").first!!; val h = voyti(kl.hozyain, "Саша", false, false).first!!
+        k.upr(null, "vpustit", g.id)
+        assertEquals("efir", g.golosKuda); assertTrue(g.vEfire)
+        assertTrue(k.upr(m, "golos", g.id, "uho").contains("решает хозяин"))
+        assertTrue(k.upr(h, "golos", g.id, "uho").contains("\"ok\":true"))
+        assertEquals("uho", g.golosKuda); assertTrue(!g.vEfire)
+        assertTrue(k.slyshno().any { it.id == g.id })                              // Александр его слышит
+        assertTrue(gs.posl("zaglushen")!!.contains("\"da\":false,\"uho\":true"))   // и гость знает, что он не в эфире
+        k.upr(m, "zaglushit", g.id); assertEquals("vykl", g.golosKuda)
+        k.upr(m, "vklyuchit", g.id); assertEquals("uho", g.golosKuda)              // модератор включил микрофон — но не в эфир
+        k.uhod(g)                                                                    // связь моргнула
+        val g2 = k.vhod(Svyaz(), kl.gost, "Макс", true, true, zheton = g.zheton)!!
+        assertEquals("uho", g2.golosKuda)                                           // вернулся — в эфир сам не попал
+        k.upr(null, "golos", g2.id, "efir"); assertEquals("efir", g2.golosKuda)
+        assertTrue(k.upr(null, "golos", g2.id, "kuda-to").contains("oshibka"))
+        assertEquals("Голос гостя Макс: слышишь только ты, в эфире его нет", GolosGostya.podpis("Макс", "uho", true))
+        assertEquals("Голос гостя Макс: микрофон у него выключен (включит — услышишь только ты)", GolosGostya.podpis("Макс", "uho", false))
+        assertEquals("Голос гостя Макс: выключен — не слышит никто", GolosGostya.podpis("Макс", "vykl", true))
+    }
 }

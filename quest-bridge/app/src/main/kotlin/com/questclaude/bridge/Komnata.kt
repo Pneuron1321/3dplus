@@ -41,6 +41,9 @@ class Komnata(
         @Volatile var mikrofon = false
         @Volatile var skryt = false                  // убран с экрана модератором
         @Volatile var zaglushen = false              // микрофон выключен модератором
+        /** 2.8.42 (Александр 24.12: «кнопка … голос каждого из гостей на стрим, в эфир, или только мне в ухо переключает. Или
+         *  вообще выключает»): слышит только Александр — ни зрители, ни другие гости, ни субтитры. */
+        @Volatile var tolkoUho = false
         @Volatile var kameraZapret = false           // камера выключена модератором (кадры не принимаем)
         @Volatile var cvet = -1                      // 0..2 → g1..g3; -1 — без места
         @Volatile var vnutriMs = 0L
@@ -59,6 +62,10 @@ class Komnata(
         /** 2.7.9: прозрачность плитки 0–0,9 (−1 — как у всех: Komnata.prozrachnostVsem). */
         @Volatile var prozrachnost = -1f
         val vnutri: Boolean get() = sost == "vnutri"
+        /** Слышат ли его зрители и другие гости. */
+        val vEfire: Boolean get() = mikrofon && !zaglushen && !tolkoUho
+        /** Куда идёт его голос: efir | uho (только Александру) | vykl. */
+        val golosKuda: String get() = if (zaglushen) "vykl" else if (tolkoUho) "uho" else "efir"
         val media: Boolean get() = kamera || mikrofon
         val upravlyaet: Boolean get() = rol == "hozyain" || rol == "moder"
         /** Камера в кадре: включена у гостя и не выключена модератором. Нет — строка с именем вместо квадрата. */
@@ -112,9 +119,9 @@ class Komnata(
                           val skryt: Boolean = false, val zaglushen: Boolean = false, val kameraZapret: Boolean = false,
                           val igra: Float = IGRA, val ramka: String? = null, val razmer: Float = 1f,
                           val prozrachnost: Float = -1f, val lait: Boolean = false,
-                          val slyshuAleks: Boolean = true, val slyshuPlus: Boolean = true) {
+                          val slyshuAleks: Boolean = true, val slyshuPlus: Boolean = true, val tolkoUho: Boolean = false) {
         constructor(u: Uchastnik, ms: Long) : this(u.rol, u.imya, u.cvet, ms, u.skryt, u.zaglushen, u.kameraZapret, u.igra,
-            u.ramka, u.razmer, u.prozrachnost, u.lait, u.slyshuAleks, u.slyshuPlus)
+            u.ramka, u.razmer, u.prozrachnost, u.lait, u.slyshuAleks, u.slyshuPlus, u.tolkoUho)
     }
     private val vozvraty = HashMap<String, Vozvrat>()
 
@@ -165,6 +172,7 @@ class Komnata(
                 val u = Uchastnik(sledId++, rol, v.imya, svyaz, chasy())
                 u.h264 = h264
                 u.skryt = v.skryt; u.zaglushen = v.zaglushen; u.kameraZapret = v.kameraZapret; u.igra = v.igra
+                u.tolkoUho = v.tolkoUho                       // связь моргнула — в эфир сам не вернётся
                 u.lait = v.lait; u.slyshuAleks = v.slyshuAleks; u.slyshuPlus = v.slyshuPlus
                 u.ramka = v.ramka; u.razmer = v.razmer; u.prozrachnost = v.prozrachnost
                 if (rol != "hozyain") { u.kamera = kamera; u.mikrofon = mikrofon }
@@ -210,7 +218,7 @@ class Komnata(
     // ---------- управление (хозяин, модератор, Плюс через /gosti/upr) ----------
 
     /**
-     * Команда управления: vpustit, otklonit, vygnat, skryt, pokazat, zaglushit, vklyuchit, novaya
+     * Команда управления: vpustit, otklonit, vygnat, skryt, pokazat, zaglushit, vklyuchit, golos (efir|uho|vykl), novaya
      * (новый ключ гостя), vpusk (rezhim avto|ruchnoy), mest (n). kto — кто велел (null — Плюс/скрипт:
      * можно всё). Ответ — JSON с ok и ошибкой.
      */
@@ -249,7 +257,19 @@ class Komnata(
             "zaglushit", "vklyuchit" -> {
                 val c = u ?: return oshibka("кого?")
                 c.zaglushen = chto == "zaglushit"
-                c.svyaz.tekst("{\"t\":\"zaglushen\",\"da\":${c.zaglushen}}")
+                c.svyaz.tekst("{\"t\":\"zaglushen\",\"da\":${c.zaglushen},\"uho\":${c.tolkoUho}}")
+                razoslatSostav(); slushatel?.izmenilos()
+            }
+            "golos" -> {                                      // 2.8.42: dop — efir | uho (только Александру) | vykl
+                if (kto != null && kto.rol != "hozyain") return oshibka("куда идёт голос гостя, решает хозяин")
+                val c = u ?: return oshibka("кого?")
+                when (dop) {
+                    "efir" -> { c.tolkoUho = false; c.zaglushen = false }
+                    "uho" -> { c.tolkoUho = true; c.zaglushen = false }
+                    "vykl" -> c.zaglushen = true
+                    else -> return oshibka("golos: efir | uho | vykl")
+                }
+                c.svyaz.tekst("{\"t\":\"zaglushen\",\"da\":${c.zaglushen},\"uho\":${c.tolkoUho}}")
                 razoslatSostav(); slushatel?.izmenilos()
             }
             "kamera_vykl", "kamera_vkl" -> {                 // камеру гостя — модератор (как микрофон)
@@ -330,7 +350,8 @@ class Komnata(
         lyudi.values.filter { it.vnutri && it.media && !it.skryt && it.cvet >= 0 }.sortedBy { it.vnutriMs }.take(mest)
     }
 
-    /** Чей звук идёт в эфир и другим: внутри, с местом, микрофон включён и не заглушён (скрытого слышно). */
+    /** Кого слышит Александр: внутри, с местом, микрофон включён и не заглушён (скрытого слышно). В эфир и другим гостям —
+     *  только те из них, кто [Uchastnik.vEfire]. */
     fun slyshno(): List<Uchastnik> = synchronized(zamok) {
         lyudi.values.filter { it.vnutri && it.cvet >= 0 && it.mikrofon && !it.zaglushen }
     }
@@ -404,7 +425,7 @@ class Komnata(
         u.svyaz.tekst("{\"t\":\"privet\",\"id\":${u.id},\"rol\":\"${u.rol}\",\"sost\":\"${u.sost}\",\"imya\":${js(u.imya)}," +
             "\"zheton\":\"${u.zheton}\"," +
             "\"cvet\":${u.cvet},\"kamera\":${u.kamera},\"mikrofon\":${u.mikrofon},\"efir\":$efir,\"mest\":$mest," +
-            "\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen},\"kamera_zapret\":${u.kameraZapret}}")
+            "\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen},\"uho\":${u.tolkoUho},\"kamera_zapret\":${u.kameraZapret}}")
         if (u.upravlyaet && u.vnutri) ssylkiDlya(u)
     }
 
@@ -442,14 +463,14 @@ class Komnata(
     /** Говорит ли кто-то — пультам и участникам (подсветка), только при смене. */
     fun govoryat(izmenilis: Collection<Uchastnik>) {
         if (izmenilis.isEmpty()) return
-        val s = "{\"t\":\"govoryat\",\"id\":[" + vnutri().filter { it.govorit }.joinToString(",") { it.id.toString() } + "]}"
+        val s = "{\"t\":\"govoryat\",\"id\":[" + vnutri().filter { it.govorit && it.vEfire }.joinToString(",") { it.id.toString() } + "]}"
         vsem(s)
     }
 
     private fun vsem(s: String) = synchronized(zamok) { for (u in lyudi.values) if (u.vnutri) u.svyaz.tekst(s) }
 
     private fun chelovek(u: Uchastnik) = "{\"id\":${u.id},\"imya\":${js(u.imya)},\"rol\":\"${u.rol}\",\"sost\":\"${u.sost}\"," +
-        "\"kamera\":${u.kamera},\"mikrofon\":${u.mikrofon},\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen}," +
+        "\"kamera\":${u.kamera},\"mikrofon\":${u.mikrofon},\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen},\"uho\":${u.tolkoUho}," +
         "\"kamera_zapret\":${u.kameraZapret},\"igra\":${u.igra},\"raciya\":${u.raciya},\"lait\":${u.lait}," +
         "\"cvet\":${u.cvet},\"ramka\":\"${ramkaHex(u)}\",\"razmer\":${u.razmer},\"prozrachnost\":${Math.round(prozrachnost(u) * 100)},\"govorit\":${u.govorit}}"
 

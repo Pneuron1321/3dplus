@@ -42,6 +42,7 @@
     prevyuZhdi: 'Картинка эфира появится, когда начнётся эфир.', prevyuNet: 'Этот браузер не показывает картинку эфира — смотри стрим на Twitch, звук идёт отсюда.',
     prevyuVykl: 'Картинка эфира выключена (тесная сеть шлема) — смотри стрим на Twitch.',
     vKadre: 'Ты в кадре.', zaKadrom: 'Ты за кадром — слушаешь и управляешь.', skryt: 'Модератор убрал тебя с экрана — звук идёт.',
+    tolkoUho: 'Сейчас тебя слышит только ведущий — в эфире тебя нет.', golosU: '👂 Только мне', golosE: '🎙 В эфир',
     zaglushen: 'Модератор выключил тебе микрофон.', mestNet: 'Мест в кадре нет — включить камеру или микрофон нельзя.',
     efirIdet: 'Эфир идёт.', efirNet: 'Эфир ещё не начался — можно поговорить.',
     perepodkl: 'Связь прервалась — переподключаюсь…',
@@ -91,6 +92,7 @@
     prevyuZhdi: 'The stream picture appears when the stream starts.', prevyuNet: 'This browser cannot show the stream picture — watch on Twitch, audio comes from here.',
     prevyuVykl: 'Stream picture is off (tight headset network) — watch on Twitch.',
     vKadre: 'You are on screen.', zaKadrom: 'You are off screen — listening and moderating.', skryt: 'The moderator hid you from the screen — audio still on.',
+    tolkoUho: 'Right now only the host hears you — you are off air.', golosU: '👂 Only me', golosE: '🎙 On air',
     zaglushen: 'The moderator muted your microphone.', mestNet: 'No free spots on screen — camera and mic cannot be turned on.',
     efirIdet: 'Stream is live.', efirNet: 'Stream has not started yet — you can talk.',
     perepodkl: 'Connection lost — reconnecting…',
@@ -128,7 +130,7 @@
 
   const S = {
     ws: null, rol: '', sost: '', id: 0, zheton: sessionStorage.getItem('plus-z') || '', vnutri: false,
-    kamera: true, mikrofon: true, zaglushen: false, skryt: false, cvet: -1, efir: false,
+    kamera: true, mikrofon: true, zaglushen: false, uho: false, skryt: false, cvet: -1, efir: false,
     kameraZapret: false, kameraDoZapreta: false, pongMs: 0, skrytoMs: 0,
     ctx: null, rabota: null, zahvat: null, vyvod: null, usil: null, stream: null, facing: 'user',
     venc: null, vencCfg: null, nuzhenKlyuch: true, avcc: null, kadrT: null, kadrN: 0, jpegZanyat: false,
@@ -764,7 +766,7 @@
       case 'privet':
         S.rol = m.rol; S.sost = m.sost; S.id = m.id; S.cvet = m.cvet; S.efir = !!m.efir; S.mest = m.mest;
         S.zheton = m.zheton || ''; sessionStorage.setItem('plus-z', S.zheton);
-        S.zaglushen = !!m.zaglushen; S.skryt = !!m.skryt; primenitZapret(!!m.kamera_zapret);
+        S.zaglushen = !!m.zaglushen; S.uho = !!m.uho; S.skryt = !!m.skryt; primenitZapret(!!m.kamera_zapret);
         S.vnutri = m.sost === 'vnutri';
         if (!m.kamera && S.kamera && S.rol !== 'hozyain') { S.kamera = false; pokazatSebya(); }
         if (!m.mikrofon && S.mikrofon && S.rol !== 'hozyain') { S.mikrofon = false; knopki(); }
@@ -781,7 +783,7 @@
         break;
       case 'sostav':
         S.lyudi = m.lyudi || []; S.mest = m.mest || S.mest; if (m.vpusk) S.vpusk = m.vpusk;
-        { const ya = S.lyudi.find((x) => x.id === S.id); if (ya) { S.cvet = ya.cvet; S.skryt = ya.skryt; S.zaglushen = ya.zaglushen; primenitZapret(!!ya.kamera_zapret); } }
+        { const ya = S.lyudi.find((x) => x.id === S.id); if (ya) { S.cvet = ya.cvet; S.skryt = ya.skryt; S.zaglushen = ya.zaglushen; S.uho = !!ya.uho; primenitZapret(!!ya.kamera_zapret); } }
         risovatLyudey(); risovatPult(); sostoyanie(); knopki();
         break;
       case 'govoryat':
@@ -791,7 +793,7 @@
         break;
       case 'video': videoNastroit(m.kodek); break;
       case 'kluch': S.nuzhenKlyuch = true; break;
-      case 'zaglushen': S.zaglushen = !!m.da; knopki(); sostoyanie(); break;
+      case 'zaglushen': S.zaglushen = !!m.da; S.uho = !!m.uho; knopki(); sostoyanie(); break;
       case 'kamera_zapret': primenitZapret(!!m.da); break;
       case 'skryt': S.skryt = !!m.da; sostoyanie(); break;
       case 'mest_net': zametka(T.mestNet); break;
@@ -810,7 +812,7 @@
     const t = [];
     t.push(S.efir ? T.efirIdet : T.efirNet);
     if (S.rol !== 'hozyain') t.push(S.cvet >= 0 ? (S.skryt ? T.skryt : T.vKadre) : T.zaKadrom);
-    if (S.zaglushen) t.push(T.zaglushen);
+    if (S.zaglushen) t.push(T.zaglushen); else if (S.uho) t.push(T.tolkoUho);
     if (S.kameraZapret) t.push(T.kameraZapret);
     zametka(t.join(' '));
   }
@@ -845,7 +847,7 @@
       c.style.background = x.ramka || (x.cvet >= 0 ? CVET[x.cvet] : '#555'); c.style.color = c.style.background;
       const n = document.createElement('span'); n.className = 'imya'; n.textContent = x.imya + (x.id === S.id ? T.vy : '');
       const r = document.createElement('span'); r.className = 'rol';
-      r.textContent = (x.rol === 'moder' ? T.moder + ' · ' : '') + (x.mikrofon && !x.zaglushen ? '🎤' : '🔇') + (x.kamera && !x.kamera_zapret ? ' 📷' : '') +
+      r.textContent = (x.rol === 'moder' ? T.moder + ' · ' : '') + (!x.mikrofon || x.zaglushen ? '🔇' : !x.uho ? '🎤' : S.rol === 'hozyain' || x.id === S.id ? '👂' : '🔇') + (x.kamera && !x.kamera_zapret ? ' 📷' : '') +
         (x.raciya ? ' 📻' : '') + (x.lait ? ' ⚡' : '');
       li.append(c, n, r); ul.append(li);
     }
@@ -879,6 +881,7 @@
         knopka(x.skryt ? T.pokazatK : T.skrytK, '', () => upr(x.skryt ? 'pokazat' : 'skryt', x.id)),
         knopka(x.zaglushen ? T.vklK : T.zaglK, x.zaglushen ? 'vyk' : '', () => upr(x.zaglushen ? 'vklyuchit' : 'zaglushit', x.id)),
         knopka(x.kamera_zapret ? T.kamVklK : T.kamVyklK, x.kamera_zapret ? 'vyk' : '', () => upr(x.kamera_zapret ? 'kamera_vkl' : 'kamera_vykl', x.id)));
+      if (S.rol === 'hozyain') d.append(knopka(x.uho ? T.golosE : T.golosU, x.uho ? 'vyk' : '', () => upr('golos', x.id, x.uho ? 'efir' : 'uho')));
       if (!(S.rol === 'moder' && x.rol === 'moder')) d.append(knopka(T.vygnatK, 'kr', () => upr('vygnat', x.id)));
       pl.append(d);
     }

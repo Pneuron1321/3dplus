@@ -33,7 +33,7 @@ class OknoTest {
         assertEquals("lv", v.gde)                                  // чужое — прежнее
         assertEquals(0.5f, v.dolya)                                // не больше половины
         val s = Okno.Vid.izStroki(Okno.Vid("ugol", "pv", 0.3f).toString())
-        val R = " 70.00,70.00,96.00,100.00"                        // 2.8.1: в конце — края своего окна
+        val R = " 70.00,70.00,96.00,100.00 ugol 8"                        // 2.8.1: в конце — края своего окна
         assertEquals("ugol pv 0.3 0 1 4.0$R", s.toString())
         assertEquals("ugol pn 0.25 0 1 4.0$R", Okno.Vid.izStroki("мусор").toString())
         assertEquals("ugol pn 0.25 0 1 4.0$R", Okno.Vid.izStroki("ugol pn 0.25").toString())     // файл старой версии

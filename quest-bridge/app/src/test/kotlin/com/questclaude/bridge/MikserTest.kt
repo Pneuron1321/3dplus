@@ -128,6 +128,92 @@ class MikserTest {
         assertTrue(ton(B, 700.0) > 300)
     }
 
+    /** 2.8.42 (Александр 24.12): голос гостя — в эфир, только ему в ухо или выключен; кто слышит — по звуку, а не по флагу. */
+    @Test fun golosGostyaTriPolozheniya() {
+        val (a, sa) = gost("Макс")
+        val (b, sb) = gost("Лена")
+        val ta = Ton(700.0); val tb = Ton(1300.0)
+        val shlem = ShortArray(960); val efirBuf = ShortArray(2048)
+        var seq = 0; var t = 0L
+        class Itog(val shlem: Double, val efir: Double, val lena: Double, val subtitry: Int, val svetitsya: Boolean)
+        fun sekunda(): Itog {
+            sb.pakety.clear(); sa.teksty.clear(); sb.teksty.clear(); rechi.clear()
+            val sh = ArrayList<Short>(); val ef = ArrayList<Short>()
+            for (i in 0 until 60) {
+                val pa = ta.paket(); m.prinyat(a, seq, pa, 0, pa.size); val pb = tb.paket(); m.prinyat(b, seq, pb, 0, pb.size); seq++
+                m.tik(shlem, t); t += 20
+                java.util.Arrays.fill(efirBuf, 0); if (i % 2 == 0) m.vEfir(efirBuf, 1024)
+                if (i >= 20) { sh.addAll(shlem.toList()); if (i % 2 == 0) for (j in 0 until 1024) ef += efirBuf[2 * j] }
+            }
+            return Itog(ton(sh.toShortArray(), 700.0), ton(ef.toShortArray(), 700.0), ton(raskodirovat(sb.pakety.drop(20)), 700.0),
+                rechi["g1"] ?: 0, sb.teksty.any { it.contains("govoryat") && it.contains("[${a.id}") || it.contains("govoryat") && it.contains(",${a.id}]") })
+        }
+        sekunda()
+        val e = sekunda()
+        assertTrue("в эфире: ${e.shlem} ${e.efir} ${e.lena}", e.shlem > 100 && e.efir > 100 && e.lena > 100 && e.subtitry > 10_000)
+        assertTrue(k.upr(null, "golos", a.id, "uho").contains("\"ok\":true")); assertEquals("uho", a.golosKuda)
+        sekunda()
+        val u = sekunda()
+        assertTrue("только ему: в шлеме ${u.shlem}", u.shlem > 100)
+        // остаток — просачивание тона Лены в соседнюю частоту, а не голос Макса: сверяем с тем, как он звучал в эфире
+        assertTrue("в эфире ${u.efir} против ${e.efir}, у Лены ${u.lena}, субтитры ${u.subtitry}", u.efir < e.efir / 40 && u.lena < 3 && u.subtitry == 0)
+        k.upr(null, "golos", a.id, "vykl"); assertEquals("vykl", a.golosKuda)
+        sekunda()
+        val v = sekunda()
+        assertTrue("выключен: ${v.shlem} ${v.efir} ${v.lena}", v.shlem < e.shlem / 40 && v.efir < e.efir / 40 && v.lena < 3)
+        k.upr(null, "golos", a.id, "efir")
+        sekunda()
+        val o = sekunda()
+        assertTrue("снова в эфире: ${o.shlem} ${o.efir} ${o.lena}", o.shlem > 100 && o.efir > 100 && o.lena > 100)
+        assertTrue("Лену всё это время слышно", ton(raskodirovat(sa.pakety.takeLast(40)), 1300.0) > 100)
+    }
+
+    /** 2.8.42: гость «только в ухо» не слышен зрителям и через микрофон шлема; заговорил Александр — микрофон в эфире сразу полный. */
+    @Test fun uhoNeProsachivaetsyaCherezMikrofon() {
+        val (a, _) = gost("Макс")
+        val ta = Ton(700.0); val shlem = ShortArray(960)
+        var seq = 0; var t = 0L
+        fun takty(n: Int, gromkostMic: Double) { repeat(n) {
+            val pa = ta.paket(); m.prinyat(a, seq, pa, 0, pa.size)
+            m.mic(ShortArray(320) { i -> (gromkostMic * sin(2 * PI * 700.0 * (seq * 320 + i) / 16000)).toInt().toShort() }, 320)
+            seq++; m.tik(shlem, t); t += 20 } }
+        takty(60, 300.0)                                             // эхо гостя в микрофоне; гость в эфире — микрофон как есть
+        assertEquals(1f, m.micVEfir, 0.001f)
+        k.upr(null, "golos", a.id, "uho")
+        takty(30, 300.0)
+        assertTrue("эхо «только в ухо» в эфире: ${m.micVEfir}", m.micVEfir < 0.06f)
+        takty(25, 9000.0)                                            // Александр заговорил сам
+        assertEquals(1f, m.micVEfir, 0.001f)
+        k.upr(null, "golos", a.id, "efir")
+        takty(30, 300.0)
+        assertEquals(1f, m.micVEfir, 0.001f)
+    }
+
+    /** 2.8.42: перевод соведущей — гостям (и в «🔇 Только голоса»), а в эфире его нет. */
+    @Test fun perevodGostyamNoNeVEfir() {
+        val (a, sa) = gost("Макс")
+        k.sam(a, null, null, 0.0, null)
+        assertTrue(m.estGosti())
+        m.shepot.dobavit(ShortArray(48000) { (6000 * sin(2 * PI * 900.0 * it / 48000)).toInt().toShort() })   // секунда
+        val shlem = ShortArray(960); val shlemVse = ArrayList<Short>(); val efir = ArrayList<Short>(); val efirBuf = ShortArray(2048)
+        for (i in 0 until 100) {
+            m.tik(shlem, i * 20L); shlemVse.addAll(shlem.toList())
+            if (i % 2 == 0) { java.util.Arrays.fill(efirBuf, 0); m.vEfir(efirBuf, 1024); for (j in 0 until 1024) efir += efirBuf[2 * j] }
+        }
+        val A = raskodirovat(sa.pakety)
+        val pervaya = A.copyOfRange(4800, 43200); val vtoraya = A.copyOfRange(57600, 91200)
+        assertTrue("гость слышит перевод", ton(pervaya, 900.0) > 500)
+        assertTrue("кончился — тишина", ton(vtoraya, 900.0) < 3)
+        assertTrue("в эфире перевода нет", ton(efir.toShortArray(), 900.0) < 1)
+        assertTrue("в шлем его кладёт голос, а не смесь", ton(shlemVse.toShortArray(), 900.0) < 1)
+        // «⚡ Лайт» без Плюса — и перевода не слышно
+        val (b, sb) = gost("Лайт")
+        k.sam(b, null, null, null, null, null, true, true, false)
+        m.shepot.dobavit(ShortArray(48000) { (6000 * sin(2 * PI * 900.0 * it / 48000)).toInt().toShort() })
+        for (i in 100 until 150) m.tik(shlem, i * 20L)
+        assertTrue(ton(raskodirovat(sb.pakety), 900.0) < 3)
+    }
+
     /** 2.5.3, «🔇 Только голоса»: игра у гостя — ноль, а голос Плюса (вставки эфира) звучит всегда. */
     @Test fun tolkoGolosaPlyusOstaetsya() {
         val (a, sa) = gost("Без наушников")

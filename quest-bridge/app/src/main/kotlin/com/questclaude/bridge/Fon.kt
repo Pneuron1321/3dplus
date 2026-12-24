@@ -709,7 +709,8 @@ class Fon(private val dir: File, private val nastroyki: File) : FrameServer.FonU
                 val g = (Hub.say as? Golos)?.govoritSeychas
                 val mic = miks.micGovorit(now)
                 val vEfir = nash && rezhim != "uho"
-                val got = miks.vzyat(FonMiks.BLOK, shlem, if (vEfir) efir else null, g != null || mic, (g != null && g != "uho") || mic)
+                // 2.8.42: соведущая только в эфире — в шлеме музыку не приглушаем (её там не слышно)
+                val got = miks.vzyat(FonMiks.BLOK, shlem, if (vEfir) efir else null, (g != null && g != EfirYazyk.VED_EFIR) || mic, (g != null && g != "uho") || mic)
                 muzKonecProverit()                                     // 2.8.29: дека A доиграла — следующий трек
                 if (got > 0) { zvuchalaMs = now; tishina = 0 }
                 else {

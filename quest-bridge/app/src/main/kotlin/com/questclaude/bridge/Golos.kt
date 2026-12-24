@@ -22,9 +22,11 @@ import java.util.concurrent.atomic.AtomicLong
  * «oba» (2.3.9, план эфира II.4) — «вслух» через приложение: в шлем — как «в ухо», в эфир — прямо в
  * звук трансляции (как ответ донатеру). Голосу-демону не нужен play-audio Termux на каждую порцию;
  * «плюс плюс» обрывает и то и другое сразу. Нашего эфира нет (BeamXR или без эфира) — обычное «вслух».
+ * 2.8.42 (EfirYazyk): «ved_efir» — соведущая по-английски только в эфир и гостям, в шлеме тишина (обрывается, как обычный
+ * голос); «uho_gosti» — перевод её слов: Александру «в ухо» и в тот же миг гостям (Mikser.shepot), в эфир не идёт.
  */
 class Golos(private val dir: File) : FrameServer.Say {
-    private class Call(val player: MediaPlayer, val file: File) {
+    private class Call(val player: MediaPlayer?, val file: File) {
         val done = CountDownLatch(1)
         @Volatile var end = "done"
     }
@@ -59,6 +61,8 @@ class Golos(private val dir: File) : FrameServer.Say {
     override fun play(mp3: ByteArray, mode: String): String {
         if (mode == "efir") return efir(mp3)                // мимо шлема — то, что звучит в шлеме, не трогаем
         if (mode == "oba") return oba(mp3)
+        if (mode == EfirYazyk.VED_EFIR) return tolkoEfir(mp3)
+        if (mode == EfirYazyk.UHO_GOSTI) return uhoGosti(mp3)
         return igrat(mp3, mode)
     }
 
@@ -75,6 +79,42 @@ class Golos(private val dir: File) : FrameServer.Say {
         val end = igrat(mp3, "oba") { v.ochistit(); v.dobavit(pcm) }
         if (end != "done") v.ochistit()                    // оборвали или сломалось — и из эфира прочь
         return end
+    }
+
+    /** В шлеме — «в ухо», гостям — в их смесь в тот же миг; гостей нет или не раскодировалось — просто «в ухо». */
+    private fun uhoGosti(mp3: ByteArray): String {
+        val m = Hub.mikser?.takeIf { it.estGosti() } ?: return igrat(mp3, "uho")
+        val f = File(dir, "gosti-${n.incrementAndGet()}.mp3")
+        val pcm = try { f.writeBytes(mp3); dekodirovat(f) } catch (e: Exception) { null } finally { f.delete() }
+        if (pcm == null) return igrat(mp3, "uho")
+        val end = igrat(mp3, "uho") { m.shepot.ochistit(); m.shepot.dobavit(pcm) }
+        if (end != "done") m.shepot.ochistit()
+        return end
+    }
+
+    /** Только в эфир (и гостям — вместе с ним); в шлеме не звучит. Ждёт, пока прозвучит; stop() обрывает. Эфира нет — слушать
+     *  некому: "done" сразу (не «сломалось» — иначе голос ушёл бы на play-audio, прямо ему в уши). */
+    private fun tolkoEfir(mp3: ByteArray): String {
+        val v = Hub.vstavkaGolos ?: return "done"
+        stop()
+        val call = Call(null, File(dir, "ved-${n.incrementAndGet()}.mp3"))
+        try {
+            call.file.writeBytes(mp3)
+            val pcm = dekodirovat(call.file) ?: return "error"
+            synchronized(this) { now = call }
+            rezhimSeychas = EfirYazyk.VED_EFIR
+            v.ochistit()
+            if (!v.dobavit(pcm)) call.end = "error"
+            val konec = System.currentTimeMillis() + pcm.size * 1000L / Vstavka.RATE + 2000
+            while (call.end == "done" && System.currentTimeMillis() < konec && v.ostalos() > 0)
+                if (call.done.await(50, TimeUnit.MILLISECONDS)) break
+        } catch (e: Exception) {
+            call.end = "error"
+        } finally {
+            synchronized(this) { if (now === call) { now = null; rezhimSeychas = null } }
+            call.file.delete()
+        }
+        return call.end
     }
 
     /** Сыграть в шлеме; [pered] — прямо перед стартом (голос в эфир — в тот же миг). */
@@ -137,9 +177,10 @@ class Golos(private val dir: File) : FrameServer.Say {
     override fun stop() {
         rotDoMs = 0L                                       // вызов «плюс плюс» — замолчала и в Termux
         Hub.vstavkaGolos?.ochistit()                       // и в эфире («oba») — сразу
+        Hub.mikser?.shepot?.ochistit()                     // и у гостей (перевод соведущей, 2.8.42)
         val c = synchronized(this) { now.also { now = null; rezhimSeychas = null } } ?: return
         c.end = "stopped"
-        try { c.player.stop() } catch (e: Exception) { }
+        try { c.player?.stop() } catch (e: Exception) { }
         c.done.countDown()
     }
 }

@@ -51,10 +51,11 @@ class Naedine(private val fayl: File? = null) {
 
     /** Режим, которым мост играет голос (/say). Соведущая — как просили; Плюс в «наедине» — только в ухо. */
     fun rezhim(mode: String, kto: String?): String =
-        if (kto == "ved" || !vkl) mode else if (mode in setOf("vsluh", "oba", "efir")) "uho" else mode
+        if (kto == "ved" || kto == "perevod" || !vkl) mode else if (mode in setOf("vsluh", "oba", "efir")) "uho" else mode
 
-    /** Голос Плюса выключен — мост не играет (запасной замок: голос Плюса сам смотрит /say/status). */
-    fun molchat(kto: String?) = !golosPlusa && kto != "ved"
+    /** Голос Плюса выключен — мост не играет (запасной замок: голос Плюса сам смотрит /say/status). Перевод соведущей —
+     *  своей кнопкой (2.8.42, EfirYazyk). */
+    fun molchat(kto: String?) = !golosPlusa && kto != "ved" && kto != "perevod"
 
     /** /ear/naedine?v=…, /say/golos?v=…: 1|0|pereklyuchit; что не прислали — не трогаем. Ответ — json(). */
     fun upr(naedine: String?, golos: String?): String {

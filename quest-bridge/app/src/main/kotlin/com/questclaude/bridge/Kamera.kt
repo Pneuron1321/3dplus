@@ -274,18 +274,37 @@ class Kamera(
             "\"vid\":\"${v.rezhim}\",\"gde\":\"${v.gde}\",\"dolya\":${v.dolya}," +
             "\"povorot\":${v.povorot},\"vplotnuyu\":${v.vplotnuyu},\"sboku\":${v.sboku}," +
             "\"ramka\":[${v.ramka.joinToString(",") { "%.1f".format(java.util.Locale.ROOT, it) }}]," + kraya(v) + kartinka(v) +
-            "\"zerkalo\":${Oformlenie.zerkalo}," +
+            "\"zerkalo\":${Oformlenie.zerkalo},\"srez\":true,\"bylo\":\"${v.bylo}\"," +
             "\"slushaet\":${priyom.slushaet},\"popytok\":${priyom.popytok},\"perezapuskov\":${priyom.perezapuskov}," +
             "\"adres\":${ip?.let { FrameServer.json("rtmp://$it:${RtmpPriyom.PORT}/kamera") } ?: "null"}," +
             "\"oshibka\":${(oshibka ?: priyom.oshibka ?: klip.oshibka)?.let { FrameServer.json(it) } ?: "null"}}"
     }
 
+    /**
+     * Окно камеры. 2.8.42: srez=l:5 — срезать край (l, v, p, n) на 5 % окна, srez=l:-5 — вернуть (и то, что режет форма
+     * своего окна, — Okno.srez); pokaz=0|1 — скрыть и вернуть таким же.
+     */
     override fun vid(q: Map<String, String>): String {
-        val ar = if (w > 0 && h > 0) Okno.proporcii(w, h, vid.povorot) else 16f / 9f
-        var v = Okno.izmenit(Okno.Vid.iz(q, vid), q, ar)
+        val izv = w > 0 && h > 0
+        val ar = if (izv) Okno.proporcii(w, h, vid.povorot) else 16f / 9f
+        fun srezano() = Oformlenie.fonObrez
+        val skryto = vid.rezhim == "skryt" && q["v"] == null && q["pokaz"] == null
+        var v = Okno.izmenit(Okno.Vid.iz(q, vid), q, ar, srezano())
+        if (skryto && v.rezhim != "skryt") v = v.s(rezhim = "skryt", bylo = v.rezhim)     // правка места скрытую камеру не показывает
+        if (izv && (v.povorot - vid.povorot) % 180 != 0) v = Okno.povernut(v, ar, srezano())   // своё окно — вместе с картинкой
         if (q["polnyj"] != null) {        // 2.8.16 «ПОЛНЫЙ КАДР»: вся картинка — срез краёв 0 и своему окну форма картинки
+            val z = srezano()
             Oformlenie.fonUpr(mapOf("obrez" to "0,0,0,0"))
-            if (w > 0 && h > 0) v = Okno.polnyj(v, Okno.proporcii(w, h, v.povorot))
+            if (izv) v = Okno.polnyj(v, Okno.proporcii(w, h, v.povorot), z)
+        }
+        q["srez"]?.let { Titry.dekod(it).split(':', limit = 2) }?.let { p ->
+            val i = "lvpn".indexOf(p[0].takeIf { it.length == 1 } ?: "?")
+            val n = p.getOrNull(1)?.replace(',', '.')?.toFloatOrNull()
+            if (i >= 0 && n != null && !n.isNaN()) {
+                val (nv, z) = Okno.srez(v, if (izv) Okno.proporcii(w, h, v.povorot) else 0f, srezano(), i, n, Oformlenie.OBREZ_MAKS)
+                v = nv
+                Oformlenie.fonUpr(mapOf("obrez" to z.joinToString(",") { String.format(java.util.Locale.ROOT, "%.3f", it * 100f) }))
+            }
         }
         vid = v
         razvilka?.vid = v
@@ -400,6 +419,15 @@ class Kamera(
         /** Запас перед декодером: ~0,3–0,7 с при 60/30 к/с — заминку переждать, задержку не копить. */
         private const val ZAPAS = 20
         private const val BUKVY = "abcdefghijkmnpqrstuvwxyz23456789"     // без 0/o, 1/l — легко вписать
+
+        /** 2.8.42: каким окно камеры будет, пока захвата нет (кнопки «скрыть / показать» работают и до него). */
+        fun vidZaranee(dir: File): Okno.Vid = try { Okno.Vid.izStroki(File(dir, VID).readText()) } catch (e: Exception) { Okno.Vid() }
+
+        /** Скрыть или показать камеру до захвата — начнётся эфир, и она уже такая. */
+        fun pokazZaranee(dir: File, da: Boolean) {
+            val v = Okno.Vid.iz(mapOf("pokaz" to if (da) "1" else "0"), vidZaranee(dir))
+            try { File(dir, VID).writeText(v.toString()) } catch (e: Exception) { }
+        }
 
         fun sozdatKlyuch(): String {
             val r = SecureRandom()

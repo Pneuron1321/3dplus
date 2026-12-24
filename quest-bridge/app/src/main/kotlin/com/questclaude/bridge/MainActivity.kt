@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private var plusStatus = ""
     @Volatile private var efirStatus = ""
     @Volatile private var kameraStatus = ""
+    @Volatile private var gostiStatus = ""
     private var kameraDo = 0L                  // адрес с ключом на экране — до этого времени
     @Volatile private var klipyStatus = ""
     private var klipyPokazDo = 0L              // клипы во время эфира: адрес с ключом показан до этого времени
@@ -40,16 +41,17 @@ class MainActivity : Activity() {
     private lateinit var klipShtorka: KlipShtorka
     private val ssylki = mutableListOf<Ssylka>()          // 2.8.31: полные ссылки с кнопкой «КОПИРОВАТЬ»
     private val nadpisi = mutableListOf<() -> Unit>()     // 2.8.36: кнопки, которые Плюс может переключить сам
+    private val vhod = VhodGostej()                        // 2.8.42: «открыть вход для гостей», «впустить гостей»
     private lateinit var status: TextView
     private val ui = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
             // ключ камеры — только без эфира: экран приложения попадает в кадр
             if (kameraStatus.startsWith("КАМЕРА ТЕЛЕФОНА") && System.currentTimeMillis() > kameraDo) kameraStatus = ""
-            status.text = listOf(klipyEkran(), kameraStatus, efirStatus, Hub.karta?.kratko().orEmpty(), CaptureService.status, EarService.status, sleepStatus, plusStatus, Shlem.termuxReply)
+            status.text = listOf(klipyEkran(), kameraStatus, gostiStatus, vhod.soobshchenie, efirStatus, Hub.karta?.kratko().orEmpty(), CaptureService.status, EarService.status, sleepStatus, plusStatus, Shlem.termuxReply)
                 .filter { it.isNotEmpty() }.joinToString("\n\n")
             efirShtorka.obnovit()
-            oknoShtorka.narisovat()
+            oknoShtorka.narisovat()                       // закрыта — ничего не считает
             klipShtorka.narisovat()
             ssylki.forEach { it.obnovit() }
             nadpisi.forEach { it() }
@@ -73,17 +75,114 @@ class MainActivity : Activity() {
             setPadding(40, 40, 40, 40)
             addView(status)
             addView(button("ВСЁ СРАЗУ: глаза, уши, Плюс") { allInOne = true; noEyes = false; askPermissions() })
+            // 2.8.42 (Александр 24.12): «кнопки, которые могут скрыть, показать камеру, и кнопка, которая открывает вход для
+            // гостей, открывает ссылку для гостей, и кнопка, которая впускает гостей» — всё рядом, наверху
+            fun ryad(vararg k: Button) = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                k.forEach { addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)) }
+            }
+            fun kameraPokaz(da: Boolean) {
+                val km = Hub.kamera
+                if (km != null) km.vid(mapOf("pokaz" to if (da) "1" else "0")) else Kamera.pokazZaranee(filesDir, da)
+                nadpisi.forEach { it() }
+            }
+            val skrK = button("") { kameraPokaz(false) }
+            val pokK = button("") { kameraPokaz(true) }
+            nadpisi += {
+                val st = Hub.kamera?.status()
+                val (skryta, idyot) = if (st != null) st.contains("\"vid\":\"skryt\"") to st.contains("\"state\":\"idyot\"")
+                    else (Kamera.vidZaranee(filesDir).rezhim == "skryt") to false
+                val n = KnopkiKamery.nadpisi(skryta, idyot)
+                if (skrK.text != n.first) skrK.text = n.first
+                if (pokK.text != n.second) pokK.text = n.second
+                skrK.alpha = if (skryta) 0.5f else 1f; pokK.alpha = if (skryta) 1f else 0.5f
+            }
+            addView(ryad(skrK, pokK))
+            fun komnata() = (Hub.gosti as? Gosti)?.dlyaKnopok() ?: VhodGostej.Komnata(false, false, false, emptyList(), 0, false)
+            val vhK = button("") {
+                gostiStatus = ""
+                if (vhod.nazhali(komnata(), Hub.knopki.slushayut())) Hub.knopki.nazhat("gosti_start")
+                nadpisi.forEach { it() }
+            }.apply { setOnLongClickListener {
+                val g = Hub.gosti
+                if (g != null && komnata().otkryta) {
+                    vhod.zakryli(); Hub.knopki.nazhat("gosti_stop"); gostiStatus = "Гости: вход закрыт, ссылка больше не работает."
+                    thread(isDaemon = true) { g.stop() }
+                }
+                true
+            } }
+            addView(vhK)
+            // 2.8.31 (Александр 14.12): пригласить гостя прямо отсюда — ссылка с ключом копируется, на экране ключ скрыт
+            ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ ГОСТЯ (пригласить в эфир):", { Ssylki.gost((Hub.gosti as? Gosti)?.ssylkaGostya()) },
+                { Ssylki.podpisGost((Hub.gosti as? Gosti)?.ssylkaGostya() != null, (Hub.gosti as? Gosti)?.vpuskAvto == true) },
+                net = "вход закрыт", pokaz = Ssylki::bezKlyucha).also { it.vstavit(this) }
+            val vpK = button("") {
+                val g = Hub.gosti as? Gosti
+                gostiStatus = if (g == null || !komnata().otkryta) "Гости: сначала открой вход." else g.vpustitVseh()
+                nadpisi.forEach { it() }
+            }.apply { setOnLongClickListener {                    // держать — «входят сами» и обратно
+                val g = Hub.gosti as? Gosti
+                if (g != null && komnata().otkryta) {
+                    g.upr(mapOf("chto" to "vpusk", "dop" to if (g.vpuskAvto) "ruchnoy" else "avto"))
+                    gostiStatus = if (g.vpuskAvto) "Гости: теперь входят сами, как откроют ссылку." else "Гости: теперь ждут, пока впустишь."
+                }
+                true
+            } }
+            addView(vpK)
+            // 2.8.42 (Александр 24.12: «кнопка, которая включает-выключает голос каждого из гостей на стрим, в эфир, или только
+            // мне в ухо переключает. Или вообще выключает») — у каждого гостя внутри свой ряд из трёх кнопок
+            val golosa = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            addView(golosa)
+            var kto = emptyList<Int>()
+            val ryady = HashMap<Int, Pair<TextView, List<Button>>>()
+            nadpisi += {
+                val lyudi = (Hub.gosti as? Gosti)?.dlyaOkna().orEmpty()
+                if (lyudi.map { it.id } != kto) {
+                    kto = lyudi.map { it.id }
+                    golosa.removeAllViews(); ryady.clear()
+                    for (u in lyudi) {
+                        val podpis = TextView(this@MainActivity).apply { textSize = 16f }
+                        val k = GolosGostya.KNOPKI.map { (kuda, t) ->
+                            button(t) { (Hub.gosti as? Gosti)?.golos(u.id, kuda); nadpisi.forEach { it() } } }
+                        golosa.addView(podpis); golosa.addView(ryad(*k.toTypedArray()))
+                        ryady[u.id] = podpis to k
+                    }
+                }
+                for (u in lyudi) ryady[u.id]?.let { (podpis, k) ->
+                    podpis.text = GolosGostya.podpis(u.imya, u.golosKuda, u.mikrofon)
+                    GolosGostya.KNOPKI.forEachIndexed { i, (kuda, _) -> k[i].setTextColor(if (kuda == u.golosKuda) ZELYONYJ else BELYJ) }
+                }
+            }
+            nadpisi += {
+                val k = komnata(); val a = vhod.nadpisVhod(k); val b = vhod.nadpisVpustit(k)
+                if (vhK.text != a) vhK.text = a
+                if (vpK.text != b) vpK.text = b
+                vpK.alpha = if (k.zhdut.isEmpty()) 0.6f else 1f
+            }
             // 2.8.36 (Александр 19.12): «плюс плюс» — тебя нет в эфире до «копи-копи», ответ Плюса — только в ухо
             val ndK = button(Naedine.nadpisNaedine(Hub.naedine.vkl)) { Hub.naedine.upr("pereklyuchit", null) }
-            nadpisi += { Naedine.nadpisNaedine(Hub.naedine.vkl).let { if (ndK.text != it) ndK.text = it } }
+            // 2.8.42: включённый переключатель — зелёным: видно, что сейчас действует
+            fun cvet(k: Button, vkl: Boolean) = k.setTextColor(if (vkl) ZELYONYJ else BELYJ)
+            nadpisi += { Naedine.nadpisNaedine(Hub.naedine.vkl).let { if (ndK.text != it) ndK.text = it }; cvet(ndK, Hub.naedine.vkl) }
             addView(ndK)
             // 2.8.36: голос Плюса — в любом режиме (и «наедине»); телефон и соведущая — свои
             val gK = button(Naedine.nadpisGolos(Hub.naedine.golosPlusa)) {
                 Hub.naedine.upr(null, "pereklyuchit")
                 if (!Hub.naedine.golosPlusa) Hub.say?.stop()
             }
-            nadpisi += { Naedine.nadpisGolos(Hub.naedine.golosPlusa).let { if (gK.text != it) gK.text = it } }
+            nadpisi += { Naedine.nadpisGolos(Hub.naedine.golosPlusa).let { if (gK.text != it) gK.text = it }; cvet(gK, Hub.naedine.golosPlusa) }
             addView(gK)
+            // 2.8.42 (Александр 24.12): соведущая в эфир по-английски, ему и гостям — по-русски в уши; четыре переключателя.
+            // Последние три действуют, пока она говорит по-английски, — тогда яркие; настроить можно и заранее
+            fun pereklyuchatel(klyuch: String, est: () -> Boolean, nadpis: (Boolean) -> String, vsegda: Boolean = false) {
+                val k = button(nadpis(est())) { Hub.yazyk.upr(mapOf(klyuch to "pereklyuchit")); nadpisi.forEach { it() } }
+                nadpisi += { nadpis(est()).let { if (k.text != it) k.text = it }; cvet(k, est()); k.alpha = if (vsegda || Hub.yazyk.angl) 1f else 0.6f }
+                addView(k)
+            }
+            pereklyuchatel("angl", { Hub.yazyk.angl }, EfirYazyk::nadpisAngl, vsegda = true)
+            pereklyuchatel("angl_uho", { Hub.yazyk.anglUho }, EfirYazyk::nadpisUho)
+            pereklyuchatel("perevod", { Hub.yazyk.perevod }, EfirYazyk::nadpisPerevod)
+            pereklyuchatel("perevod_efir", { Hub.yazyk.perevodEfir }, EfirYazyk::nadpisKuda)
             // 2.8.37 (Александр 20.12: «клип сохраняется случайно, когда я говорю — один раз запишу, как говорю»)
             fun kkNadpis(): String { val k = Hub.klipKalibr; return when {
                 k.idyot() -> "🎬 КАЛИБРОВКА КЛИПА: слушаю — скажи фразу клипа один раз (нажми — отменить)"
@@ -116,10 +215,6 @@ class MainActivity : Activity() {
             addView(button("🎚 ТРЕК ПЛЮСА: панель трека отдельным окном") {
                 startActivity(Intent(this@MainActivity, TrekOkno::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             })
-            // 2.8.31 (Александр 14.12): пригласить гостя прямо отсюда — ссылка с ключом копируется, на экране ключ скрыт
-            ssylki += Ssylka(this@MainActivity, "ССЫЛКА ДЛЯ ГОСТЯ (пригласить в эфир):", { Ssylki.gost((Hub.gosti as? Gosti)?.ssylkaGostya()) },
-                { Ssylki.podpisGost((Hub.gosti as? Gosti)?.ssylkaGostya() != null, (Hub.gosti as? Gosti)?.vpuskAvto == true) },
-                net = "комната гостей закрыта", pokaz = Ssylki::bezKlyucha).also { it.vstavit(this) }
             addView(button("ИТОГИ ВЕЧЕРА: показать / убрать (тёмный экран в эфире)") { itogiKnopka() })
             Pleer(this@MainActivity).vstavit(this)                // мини-плеер (2.5.7): шторка под кнопкой
             addView(button("КАМЕРА ТЕЛЕФОНА: подключить айфон") { kameraKnopka() }.apply {
@@ -180,6 +275,11 @@ class MainActivity : Activity() {
                 sleepStatus = "Сон: как обычно (снял шлем — уснёт)."
             })
         }) })
+    }
+
+    private companion object {
+        const val ZELYONYJ = 0xFF9BE7A0.toInt()
+        const val BELYJ = 0xFFFFFFFF.toInt()
     }
 
     private fun efirIdyot() = Hub.efir?.status()?.contains("\"state\":\"off\"") == false

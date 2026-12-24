@@ -84,7 +84,7 @@ class GostOknoTest {
         assertTrue(g.komnata.ssylkiJson().contains("\"gost\":\"$s\""))
         assertEquals("https://abc-def.trycloudflare.com/#k=••••", Ssylki.bezKlyucha(s))
         assertTrue(!Ssylki.bezKlyucha(s).contains(k))
-        assertTrue(Ssylki.podpisGost(false, false).contains("плюс, гости"))
+        assertTrue(Ssylki.podpisGost(false, false).contains("ОТКРЫТЬ ВХОД"))
         assertTrue(Ssylki.podpisGost(true, false).contains("Впускаешь ты"))
         g.adres(null); assertNull(g.ssylkaGostya())                           // туннель закрыт — ссылки нет
     }
