@@ -72,6 +72,7 @@ NASTROYKI = ((PAUZA, 'pause', float), (MAKS, 'max', float),
 POSLE = '(голосом, сразу после твоих слов) '
 G_PAUZA = '/tmp/golos.pauza'  # голос: пауза на вызов
 G_DALSHE = '/tmp/golos.dalshe'  # голос: продолжить
+G_VED_ZOV = '/tmp/golos.ved-zov'  # голос: зовут соведущую — её прежнее не договаривать
 G_Q = os.environ.get('GOLOS_Q', '/tmp/golos/q')    # очередь голоса-демона
 G_LOCK = os.environ.get('GOLOS_LOCK', '/tmp/golos-demon.lock')
 G_POSL = os.environ.get('GOLOS_POSL', '/tmp/golos.posl')   # последний ответ Плюса
@@ -1966,6 +1967,7 @@ def handle(e, sluh):
         VYZOV_KAK[0] = t
         if e.get('how') == 'ved':           # мост 2.8.43: зовут её
             kul_gotovsya()
+            signal(G_VED_ZOV)
         signal(G_PAUZA)
         kadr_vyzova()
         metka('vyzov', e['id'], e.get('ms'))

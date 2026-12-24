@@ -2711,7 +2711,7 @@ MOST_VED = [0.0, None]        # (до какого времени верно, к
 
 
 def most_ved():
-    """Четыре кнопки моста 2.8.42 (24.12): {'angl': в эфир по-английски, 'angl_uho': её английский ему в уши, 'perevod': после
+    """Четыре кнопки моста 2.8.42 (24.12): {'angl': в эфир по-английски, 'angl_uho': её английский ему в уши, 'perevod': вместе с ней (2.8.44) или после
     каждой её фразы — то же по-русски, 'perevod_efir': перевод и в эфир}. None — мост старый или молчит."""
     if time.time() >= MOST_VED[0]:
         try:
@@ -6273,6 +6273,15 @@ class KadrFonom:
         return ks[-1][1][-1] if ks and time.time() - ks[-1][0] < 25 else None
 
 
+def golos_zov(t):
+    """Голосу: он позвал её — недосказанное прежнее (и перевод) брошено, ответ на новое его не ждёт (24.12, репетиция: ждал десять секунд)."""
+    try:
+        with open(GOLOS_VED_ZOV, 'w') as f:
+            f.write('%.6f' % t)
+    except OSError:
+        pass
+
+
 def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None):
     """Он обратился к ней: ответ — тоже шаг. Процесс модели стартует первым (или уже ждёт — zg), вслух — первая же законченная фраза.
     mozhet_ne_ey — сказал сразу после её слов, без зова: не ей — молчит, и это не осечка."""
@@ -6284,6 +6293,8 @@ def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None)
     t0 = time.time()
     if mozhet_ne_ey and (beg_chitat().get('tiho_do') or 0) > t0:
         return 'молчит: просил помолчать'                     # тишину кончает зов, а не слова рядом
+    if not mozhet_ne_ey:
+        golos_zov(t0)
     ru = po_russki() if rus is None else rus
     a = set(slova(emu))
     if a and not mozhet_ne_ey and not any(z.get('rol') == 'alex' and t0 - z.get('t', 0) < 25 and len(a & set(slova(z['tekst']))) * 2 >= len(a) for z in dialog_chitat(4)):
@@ -6364,7 +6375,7 @@ def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None)
     return 'шаг %d, ответ [%.1f с]: %s' % (n, dumala, ' '.join(t for _, t in rech)[:90])
 
 
-ZAMER_ZHDAT = 12.0
+ZAMER_ZHDAT = 30.0          # с: в английском режиме ответ ему — это перевод, он приходит позже
 
 
 def zamerit_otvet(n, t_golosu, t_frazy):
@@ -6540,6 +6551,7 @@ def ocenil(horosho):
 
 
 GOLOS_STOP = os.environ.get('VED_GOLOS_STOP', '/tmp/golos.stop')
+GOLOS_VED_ZOV = os.environ.get('VED_GOLOS_VED_ZOV', '/tmp/golos.ved-zov')      # голос: её прежнее не договаривать, ждут ответа на новое
 
 
 # ---------- «кул ту кул» ----------
@@ -6673,9 +6685,12 @@ def knopki_slovami():
     v = most_ved()
     if v is None:
         return 'Мост не ответил или старый: режим «в эфир по-английски, тебе по-русски» — с 2.8.42.'
+    vmeste = v.get('angl_uho') is False and v.get('perevod') and not v.get('perevod_efir') and 'ryadom' in (jget('/say/status').get('rezhimy') or [])
     return 'В эфир — %s; её английский %s; перевод %s. Сменить: vedushchiy beg yazyk ru|en, … angl_uho vkl|vykl, … perevod vkl|vykl|efir|uho (то же — кнопками моста).' % (
-        'по-английски' if v['angl'] else 'по-русски', 'слышно тебе в ушах' if v.get('angl_uho', True) else 'тебе в уши не идёт (слышат эфир и гости)',
-        'выключен' if not v.get('perevod') else 'голосом Плюса после каждой её фразы — ' + ('и в эфир' if v.get('perevod_efir') else 'только тебе и гостям'))
+        'по-английски' if v['angl'] else 'по-русски', 'слышно тебе в ушах' if v.get('angl_uho', True) else
+        'тебе в уши не идёт (слышат %s)' % ('только зрители' if vmeste else 'эфир и гости'),
+        'выключен' if not v.get('perevod') else 'голосом Плюса %s — ' % ('сразу, вместе с ней' if vmeste else 'после каждой её фразы') +
+        ('и в эфир' if v.get('perevod_efir') else 'только тебе и гостям'))
 
 
 KUL_PEREVOD = (          # «кул ту кул, …» — то же, что кнопки моста; порядок важен: сначала — кому слышно, потом — вкл/выкл
