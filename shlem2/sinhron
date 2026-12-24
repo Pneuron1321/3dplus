@@ -549,7 +549,7 @@ class Sinhron:
             b = self.kul_bufer
             if b and time.time() - b[1] >= KUL_KONEC * SEK and not any(f.golos == 'ya' for f in list(self.ochered)):
                 self.kul_bufer = None
-                self.kul(b[0])
+                self.kul(b[0], b[1])
             r = None
             with self.lock:
                 now = time.time()
@@ -580,15 +580,20 @@ class Sinhron:
         m = KUL_RE.search(tekst)
         if m:
             self.kul_bufer = [tekst[m.end():], time.time()]
+            self.ved('gotovsya')                              # 24.12: её модель поднимается, пока он договаривает
         elif self.kul_bufer:
             self.kul_bufer = [self.kul_bufer[0] + ' ' + tekst, time.time()]
 
-    def kul(self, tekst):
+    def kul(self, tekst, t=0):
         """«Кул-кул, …» в его речи — соведущей: всё, что после зова (vedushchiy сам отсеет повтор из ушей моста)."""
+        self.ved('kul', '--', tekst.strip(), t=t)
+        log('кул-кул: передала соведущей')
+
+    def ved(self, *a, t=0):
+        """t — когда он договорил: она меряет, сколько он ждал ответа."""
         try:
-            subprocess.Popen([VED_BIN, 'kul', '--', tekst.strip()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-            log('кул-кул: передала соведущей')
+            subprocess.Popen([VED_BIN, *a], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=dict(os.environ, VED_FRAZA_T='%.3f' % (t or 0)))
         except OSError as e:
             log('кул-кул:', type(e).__name__)
 

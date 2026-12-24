@@ -12,6 +12,7 @@
   gosti vygnat ИМЯ        — выгнать (снова — только через ожидание)
   gosti skryt | pokazat ИМЯ — убрать с экрана / вернуть (голос остаётся)
   gosti mikrofon ИМЯ vkl | vykl — микрофон гостя в эфире
+  gosti golos ИМЯ efir | uho | vykl — куда идёт его голос: в эфир, только Александру в ухо, никуда (мост 2.8.42)
   gosti kamera ИМЯ vkl | vykl   — камера гостя в эфире (выкл — гаснет у него; вкл — вернётся, если была)
   gosti novaya            — новая ссылка гостя (старая перестанет работать)
   gosti vpusk avto | ruchnoy — впускать сами или ждать модератора / Александра
@@ -246,7 +247,7 @@ def sobytiya():
             if s.get('ms', nachalo) < nachalo:
                 continue
             imya = re.sub(r"[^\w .'-]", '', s.get('imya') or '')[:18] or 'гость'
-            t = {'zhdet': 'Гость %s ждёт входа. Впустить — скажи Плюсу: впусти гостя.',
+            t = {'zhdet': 'Гость %s ждёт входа. Впустить — кнопка в мосте или скажи Плюсу: впусти гостя.',
                  'voshel': '%s в эфире.', 'vyshel': '%s вышел из эфира.', 'vygnan': '%s убран из эфира.'}.get(s['vid'])
             if t:
                 v_uho(t % imya)
@@ -354,6 +355,8 @@ def status():
             p.append('ЖДЁТ ВХОДА')
         elif u['rol'] != 'hozyain':
             p.append('в кадре' if u['cvet'] >= 0 and not u['skryt'] else ('убран с экрана' if u['skryt'] else 'за кадром'))
+            if u.get('uho') and not u['zaglushen']:
+                p.append('ГОЛОС ТОЛЬКО АЛЕКСАНДРУ В УХО, в эфире его нет')
             p.append('микрофон ' + ('выкл модератором' if u['zaglushen'] else ('вкл' if u['mikrofon'] else 'выкл')))
             p.append('камера ' + ('выкл модератором' if u.get('kamera_zapret') else ('вкл' if u['kamera'] else 'выкл')))
             if u.get('raciya'):
@@ -484,6 +487,8 @@ def main(a):
         return upr(c, imya)
     if c == 'mikrofon' and len(ost) >= 2 and ost[-1] in ('vkl', 'vykl'):
         return upr('vklyuchit' if ost[-1] == 'vkl' else 'zaglushit', ' '.join(ost[:-1]))
+    if c == 'golos' and len(ost) >= 2 and ost[-1] in ('efir', 'uho', 'vykl'):       # 24.12: то же — кнопками моста у каждого гостя
+        return upr('golos', ' '.join(ost[:-1]), ost[-1])
     if c == 'kamera' and len(ost) >= 2 and ost[-1] in ('vkl', 'vykl'):
         return upr('kamera_vkl' if ost[-1] == 'vkl' else 'kamera_vykl', ' '.join(ost[:-1]))
     if c == 'razmer' and len(ost) >= 2:
@@ -516,7 +521,7 @@ def main(a):
             return nastroyka(eho=float(ost[0].replace(',', '.')))
         except (ValueError, IndexError):
             pass
-    print('gosti; start | stop | ssylki | vpustit [ИМЯ] | otklonit|vygnat|skryt|pokazat ИМЯ | mikrofon|kamera ИМЯ vkl|vykl | '
+    print('gosti; start | stop | ssylki | vpustit [ИМЯ] | otklonit|vygnat|skryt|pokazat ИМЯ | mikrofon|kamera ИМЯ vkl|vykl | golos ИМЯ efir|uho|vykl | '
           'novaya | vpusk avto|ruchnoy | mest 1|2|3 | razmer ИМЯ N|+N|-N | cvet ИМЯ ЦВЕТ | gromkost N | efir N | '
           'kartinka vkl|vykl | eho N')
     return 1

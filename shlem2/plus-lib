@@ -840,7 +840,7 @@ def kamera_skazat(telo):
 
 def kamera(a):
     """kamera — как камера; svyaz; ugol pn|ln|pv|lv [0.25]; bolshe|menshe [15]; povorot 90|180|270|0;
-    vplotnuyu|otstup; sboku 4; snizu vplotnuyu|otstup; krupno; skryt; klip [60];
+    vplotnuyu|otstup; sboku 4; snizu vplotnuyu|otstup; krupno; skryt | pokazat; klip [60];
     2.8.1: rastyani|szhat vlevo|vpravo|vverh|vniz N; sdvin vlevo|vpravo|vverh|vniz N; ramka Л В П Н (% кадра);
     2.8.16: srezat|vernut sleva|sverhu|sprava|snizu [N] — край картинки; polnyj — вся картинка."""
     a = list(a)
@@ -894,6 +894,13 @@ def kamera(a):
             return 1, ['Камера: ' + d['oshibka']], None
         return 0, ['На айфоне в Safari открой %s и нажми «Добавить в Moblin» (или Larix); не откроется — %s. '
                    'Страница открыта 2 минуты.' % (d.get('adres', '').replace('http://', ''), d.get('ip', ''))], None
+    if c in ('pokazat', 'pokazhi', 'pokaz', 'vidna'):          # 2.8.42 (24.12): вернуть таким же, каким было до «скрыть»
+        r = zapros(U, '/kamera/vid?pokaz=1', 5)
+        if r is None:
+            return 1, [MOLCHIT], None
+        if '"bylo"' not in r[1] and (razobrat(r[1]) or {}).get('vid') == 'skryt':
+            return vid('v=ugol')                          # мост старше: прежнего вида не помнит — в угол
+        return kamera_skazat(r[1]) + (None,)
     if c in ('ugol', 'krupno', 'skryt'):
         ost = a[1:]
         q = 'v=' + c
@@ -930,7 +937,19 @@ def kamera(a):
             return 1, [MOLCHIT if r is None else 'Срез краёв окна — с моста 2.8.11 (обнови приложение).'], None
         i = 'lvpn'.index(st)
         bylo = float(d['obrez'][i] or 0)
-        stalo = max(0.0, min(45.0, bylo + (-1 if c.startswith('vern') else 1) * float(n)))
+        zn = -1 if c.startswith('vern') else 1
+        r = zapros(U, '/kamera', 5)
+        dd = razobrat(r[1]) if r else None
+        if dd and dd.get('srez') is True:                 # мост 2.8.42: возвращает и то, что режет форма окна (Okno.srez)
+            sk = ('sleva', 'sverhu', 'sprava', 'snizu')[i]
+            do = float((dd.get('kartinka') or {}).get(sk) or 0)
+            r = zapros(U, '/kamera/vid?srez=%s:%g' % (st, zn * float(n)), 5)
+            dd = razobrat(r[1]) if r else {}
+            po = float((dd.get('kartinka') or {}).get(sk) or 0)
+            k, out = kamera_skazat(r[1]) if r else (0, [])
+            t = 'с этой стороны картинка и так вся' if zn < 0 and do < 0.5 else 'не видно было %d %% картинки, стало %d %%' % (round(do), round(po))
+            return k, ['Край %s: %s.' % (IMYA[st], t)] + out, None
+        stalo = max(0.0, min(45.0, bylo + zn * float(n)))
         zapros(U, '/efir/fon?%s=%g' % (st, stalo), 5)
         r = zapros(U, '/kamera', 5)
         k, out = kamera_skazat(r[1]) if r else (0, [])
@@ -980,7 +999,8 @@ def kamera(a):
                 d = d + (0.05 if b else -0.05)
         except (ValueError, TypeError):
             return 1, ['kamera bolshe 15 — на 15 % больше (число процентов).'], None
-        return vid('v=ugol&r=%s' % round(min(0.5, max(0.1, d)), 4))
+        skryta = (razobrat(r[1]) or {}).get('vid') == 'skryt'       # 24.12: «больше» скрытую камеру не показывает
+        return vid('%sr=%s' % ('' if skryta else 'v=ugol&', round(min(0.5, max(0.1, d)), 4)))
     if c == 'povorot':
         if a2 not in ('0', '90', '180', '270'):
             return 1, ['kamera povorot 90 — по часовой (180, 270; 0 — как было).'], None
@@ -1004,7 +1024,7 @@ def kamera(a):
         return kamera_skazat(r[1]) + (None,)
     return 0, ['kamera — как камера; kamera svyaz — подключить айфон; kamera ugol pn|ln|pv|lv [0.25]; kamera '
                'bolshe|menshe [15]; kamera povorot 90|180|270|0; kamera vplotnuyu|otstup; kamera sboku 4; kamera '
-               'snizu vplotnuyu|otstup; kamera krupno; kamera skryt; kamera klip [60] — клип камеры в полном качестве; '
+               'snizu vplotnuyu|otstup; kamera krupno; kamera skryt | pokazat; kamera klip [60] — клип камеры в полном качестве; '
                'kamera rastyani|szhat vlevo|vpravo|vverh|vniz 10; kamera sdvin vniz 5; kamera ramka Л В П Н (% кадра); '
                'kamera srezat|vernut sleva|sverhu|sprava|snizu 5 — край картинки; kamera polnyj — вся картинка.'], None
 

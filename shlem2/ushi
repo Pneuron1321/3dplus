@@ -1351,6 +1351,48 @@ def most3_strazh():
             print(time.strftime('%H:%M:%S'), 'Мост 3: вернулся к окну — обычный режим эфира', flush=True)
 
 
+def knopka_mosta(chto, zapusk=None):
+    """Нажатие кнопки моста, которое делает скрипт шлема: вход для гостей (`gosti start` поднимает туннель, `gosti stop` —
+    закрывает). Получилось — молча: ссылка появилась у него на экране; не вышло — в ухо, почему."""
+    zapusk = zapusk or (lambda a: subprocess.run(a, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120))
+    komandy = {'gosti_start': ['/usr/local/bin/gosti', 'start'], 'gosti_stop': ['/usr/local/bin/gosti', 'stop']}
+    if chto not in komandy:
+        return False
+    try:
+        r = zapusk(komandy[chto])
+        t, ok = (r.stdout or '').strip(), r.returncode == 0
+    except Exception as e:
+        t, ok = type(e).__name__, False
+    print(time.strftime('%H:%M:%S'), 'кнопка моста %s: %s' % (chto, 'вышло' if ok else 'не вышло — ' + t[:160]), flush=True)
+    if not ok and chto == 'gosti_start':
+        v_uho_kratko('Вход для гостей не открылся: ' + (
+            'нет программы туннеля. Скажи Плюсу: обновись.' if 'cloudflared' in t else
+            'туннель не ответил. Проверь интернет и нажми ещё раз.'))
+    return ok
+
+
+def knopki_strazh():
+    """24.12 (Александр: «кнопка, которая открывает вход для гостей, открывает ссылку для гостей»): кнопки моста 2.8.42,
+    которые делает скрипт шлема. Ждём нажатия прямо у моста (/knopki), до 20 с за раз; моста нет или он старый — тихо
+    пробуем снова."""
+    baza, posle = EAR.rsplit('/', 1)[0], None
+    while True:
+        try:
+            if posle is None:                              # запустились: нажатое раньше — не наше
+                posle = int(get(baza + '/knopki', 4).get('posl') or 0)
+            d = get(baza + '/knopki?posle=%d&zhdat=20' % posle, 30)
+            if int(d.get('posl') or 0) < posle:            # мост перезапустился — счёт заново
+                posle = 0
+                continue
+            for k in d.get('knopki') or []:
+                posle = max(posle, int(k.get('id') or 0))
+                threading.Thread(target=knopka_mosta, args=(str(k.get('chto')),), daemon=True).start()
+        except urllib.error.HTTPError:
+            time.sleep(60)                                 # мост старше 2.8.42 — кнопок нет
+        except Exception:
+            time.sleep(3)
+
+
 def v_uho_kratko(tekst):
     """Короткое сообщение моста — Александру в ухо (очередь голоса, дорожка .uho)."""
     try:
@@ -1544,10 +1586,22 @@ KUL_PERED = re.compile(r'^' + _RAZD + r'(?:(?:плюс|мимо|темп|тем|
 KUL_LOZHNO = re.compile(r'^' + _RAZD + r'(круто|гол|укол|куда|кулак|стул|сколько|только|кола|был)[\s,.!-]+\1(?!\w)', re.I)
 
 
-def kul(t):
+def kul_gotovsya():
+    """24.12: мост услышал «кул ту кул» — её модель поднимается, пока он договаривает и пока слова разбирает Whisper."""
+    if os.path.exists(VED_BIN) and not os.path.exists(VED_OFF):
+        try:
+            subprocess.Popen([VED_BIN, 'gotovsya'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=open('/tmp/vedushchiy-sprosi.log', 'a'), start_new_session=True)
+        except OSError:
+            pass
+
+
+def kul(t, ms=None):
+    """ms — когда он договорил (часы моста — те же): соведущая меряет, сколько он ждал ответа."""
     try:
         subprocess.Popen([VED_BIN, 'kul', '--', t], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=open('/tmp/vedushchiy-sprosi.log', 'a'), start_new_session=True)
+                         stderr=open('/tmp/vedushchiy-sprosi.log', 'a'), start_new_session=True,
+                         env=dict(os.environ, VED_FRAZA_T='%.3f' % (ms / 1000.0 if ms else 0)))
         return True
     except OSError as e:
         print(time.strftime('%H:%M:%S'), 'кул-кул не запустился:', type(e).__name__, flush=True)
@@ -1910,6 +1964,8 @@ def handle(e, sluh):
     if kind == 'wake':                  # раньше всего: Ава замолкает
         VYZOV_MS[0] = e.get('ms') or int(time.time() * 1000)
         VYZOV_KAK[0] = t
+        if e.get('how') == 'ved':           # мост 2.8.43: зовут её
+            kul_gotovsya()
         signal(G_PAUZA)
         kadr_vyzova()
         metka('vyzov', e['id'], e.get('ms'))
@@ -1920,6 +1976,8 @@ def handle(e, sluh):
     elif kind == 'pauza':               # 2.8.5: «плюс пауза» из моста — пауза / продолжить
         pauza_golosa()
     k_ney = kind == 'text' and e.get('how') == 'ved'      # «кул кул» услышал мост
+    if k_ney:
+        kul_gotovsya()                      # мост постарше на самом зове молчит — хотя бы пока разбираются слова
     chek = kind == 'chek'           # «чек чек плюс»: плёнка уйдёт и без слов
     lead, syroy = 0.0, ''           # слова вызова, с; текст Whisper как есть
     if kind in ('text', 'chek'):
@@ -2011,7 +2069,7 @@ def handle(e, sluh):
         ost = KUL.sub('', t, count=1) if KUL.match(t) else KUL_KRIVO.sub('', t, count=1) if k_ney else t
         ved_dialog(t, 'ved')
         print(time.strftime('%H:%M:%S'), 'кул-кул:', ost[:80] or '(позвал)', flush=True)
-        if kul(ost.strip()):
+        if kul(ost.strip(), e.get('ms')):
             metka('vpisal', e['id'])
         return
     if kind == 'text' and t and VO_FRAZE.search(t):
@@ -3646,6 +3704,7 @@ def main():
     chat.start()
     threading.Thread(target=klip_strazh, daemon=True).start()   # 20.12: клип по его откалиброванной фразе
     threading.Thread(target=most3_strazh, daemon=True).start()  # 21.12: забыл окно Моста 3 — игра в эфир сама
+    threading.Thread(target=knopki_strazh, daemon=True).start() # 24.12: кнопки моста, которые делает скрипт шлема (вход для гостей)
     ChatKick(chat).start()                # 29.10: чаты Kick и YouTube — туда же
     ChatYoutube(chat).start()
     while True:

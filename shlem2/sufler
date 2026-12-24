@@ -619,6 +619,11 @@ class Sufler:
         if not n['ved'] or not self.efir:
             self.ved_zhdu = None
             return
+        if z['otvet'] is None:                          # 24.12: её слова уже переводит голос Плюса (кнопки моста 2.8.42) — второй раз не нужно
+            v = most('/say/status').get('ved')
+            if isinstance(v, dict) and v.get('angl') and v.get('perevod'):
+                self.ved_zhdu = None
+                return
         if z['otvet'] is None:                          # готовим, пока она говорит
             z['otvet'] = self.ved_otvet(z) or False
         if z['konec'] is None:
