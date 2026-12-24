@@ -188,7 +188,7 @@ def otvet_haiku(kto, summa_tekst, soobshchenie):
     """Отдельный Haiku БЕЗ инструментов: текст зрителя к Плюсу не попадает."""
     os.makedirs(DIR, exist_ok=True)
     zapros = 'Ник: %s\nДонат: %s\nСообщение зрителя: «%s»' % (kto, summa_tekst, soobshchenie or '')
-    env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
+    env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
                GOLOS_RACIYA='1')
     cmd = [CLAUDE, '-p', '--model', 'haiku', '--tools', '', '--no-session-persistence',
            '--settings', '{"disableAllHooks":true}', '--output-format', 'json', '--system-prompt', ZADANIE, zapros]

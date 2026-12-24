@@ -623,7 +623,7 @@ def uchet(kto, model, effort, stdout):
 
 def haiku(sistema, zapros_, model='haiku', timeout=120, effort=None):
     os.makedirs(PAPKA, exist_ok=True)
-    env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', GOLOS_RACIYA='1')
+    env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', GOLOS_RACIYA='1')
     cmd = [CLAUDE, '-p', '--model', model] + (['--effort', effort] if effort else []) + ['--tools', '', '--no-session-persistence',
            '--settings', '{"disableAllHooks":true}', '--output-format', 'json', '--system-prompt', sistema, zapros_]
     try:

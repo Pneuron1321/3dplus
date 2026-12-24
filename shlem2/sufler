@@ -737,7 +737,7 @@ class Sufler:
             sovet = ''
         zapros = 'Кадры раунда (читай Read-ом по порядку): %s\nСовет из угла: %s\nКлюч угла: %s' % (
             ' ; '.join(kadry), sovet or '—', k.get('tekst') or '—')
-        env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', GOLOS_RACIYA='1')
+        env = dict(os.environ, CLAUDE_CODE_DISABLE_CLAUDE_MDS='1', CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', GOLOS_RACIYA='1')
         cmd = [CLAUDE, '-p', '--model', ZHIVOY_MODEL, '--effort', 'low', '--tools', 'Read', '--allowedTools', 'Read',
                '--no-session-persistence', '--settings', '{"disableAllHooks":true}', '--output-format', 'json',
                '--system-prompt', ZADANIE_ZHIVOY, zapros]

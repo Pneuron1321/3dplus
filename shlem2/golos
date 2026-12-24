@@ -251,7 +251,8 @@ PUSTO = ''                # кусок без звука: в тексте неч
 ZARANEE_VED = ('Так.', 'Слушаю.', 'Сейчас.', 'Okay.', 'Right.', 'One moment.',     # 24.12: «я здесь» её голосом — без похода в сеть, на две секунды раньше
                'Да.', 'Нет.', 'Помню.', 'Не помню.', 'Не знаю.', 'Пока не знаю.', 'Думаю, да.', 'Думаю, нет.',      # первая фраза ответа: звучит сразу
                'Yes.', 'No.', 'I remember.', "I don't remember.", "I don't know.", "I don't know yet.", 'I think so.', "I don't think so.")
-ZARANEE = ('Не расслышал.', 'Теперь в ухо.', 'Теперь вслух.', 'Сжимаю контекст.', 'Рация.', 'Окно.',
+ZARANEE = ('Да.', 'Нет.', 'Помню.', 'Не помню.', 'Не знаю.', 'Пока не знаю.', 'Думаю, да.', 'Думаю, нет.', 'Да, помню.',        # перевод её первых фраз — без похода в сеть
+           'Не расслышал.', 'Теперь в ухо.', 'Теперь вслух.', 'Сжимаю контекст.', 'Рация.', 'Окно.',
            'Сейчас посмотрю.', 'Секунду.', 'Готово.', BEZ_SETI, NE_SLYSHNO, 'Ещё нечего повторить.')
 # Синтез: 11.10 вечером edge-tts десятки раз отвечал «403» (сервис отказывал), обе попытки пропадали
 # и звучало «Четыре». Теперь попыток четыре, с паузами между ними (с).
@@ -283,6 +284,8 @@ UHO_VIDY = ('uho', 'sufler', 'vedu', 'joyu')            # только Алек�
 # «.joyu» — его идея только Александру в ухо.
 JOY_VIDY = ('joy', 'joyu')
 PEREVOD_OSTALNOE = 3.0      # с: за этой её фразой обещана следующая — перевод ждёт её не дольше
+PEREVOD_PORCIYA = 120       # знаков: 24.12, репетиция — тринадцать секунд перевода одним куском опоздали на двадцать
+PEREVOD_RAZRYV = 10.0       # с: продолжение перевода собиралось дольше — уже не к месту
 PEREVOD_ZHDAT = 25.0        # 24.12: перевод пришёл позже, чем через столько секунд после её слов, — уже не к месту
 SVOYA_KNOPKA = ('ved', 'vedu', 'zaranee', 'perev')      # «🔇 ГОЛОС ПЛЮСА» молчит только Плюса: у соведущей и её перевода — свои кнопки
 
@@ -566,7 +569,7 @@ def kuski(t, predel=220, pervyy=100):
     return out
 
 
-def porcii(t, pervyy=100, fraza=False):
+def porcii(t, pervyy=100, fraza=False, predely=None):
     """Куски (по предложению) — в порции (12.10): кусок был и единицей перебивания, и единицей
     работы — 6 кусков на ответ в 333 знака, на каждый запуск play-audio, titr, соединение синтеза.
     Теперь работа — порцией, а предложения остаются метками внутри неё. Первая порция — первый
@@ -575,7 +578,7 @@ def porcii(t, pervyy=100, fraza=False):
     out = []
     for k in kuski(t, pervyy=0 if fraza else pervyy):          # fraza — первой порцией первое предложение целиком, не до запятой
         if out and (len(out) > 1 or not pervyy):
-            predel = PORCIYA[0] if len(out) == (2 if pervyy else 1) else PORCIYA[-1]
+            predel = (predely or PORCIYA)[0 if len(out) == (2 if pervyy else 1) else -1]
             if len(' '.join(out[-1] + [k])) <= predel:
                 out[-1].append(k)
                 continue
@@ -1321,6 +1324,7 @@ class Golos:
         self.perebil_uchten = 0.0
         self.upr = {}              # 22.12: uid → как идёт упрямая реплика (запинки, вздохи, когда пробовать)
         self.ved_ostatok = None    # uid реплики соведущей, оборванной Александром: остаток договорит после тишины
+        self.perevod_t = 0.0       # когда договорена последняя порция перевода
         self.ved_frazy = {}        # 24.12: uid её фразы → [ключ, когда договорила (None — ещё нет)] — к ней привязан перевод
 
     # --- приём ---
@@ -1510,9 +1514,14 @@ class Golos:
         rez = self.chitat_rezhim()
         if (self.rezhim_ved if vid == 'ved' else rez) != 'uho' and vid not in UHO_VIDY and not v_uho:  # субтитры — только вслух: перевод всего ответа сразу
             self.titry.perevesti(ns, [f for p in ps for f in p], ved=vid == 'ved')
+        rech = self.ved_rech(ns) if vid == 'ved' else ()
+        if otvet and vid == 'ved':                 # он спросил новое — перевод сказанного раньше уже не к месту и ответа не держит
+            zvuchit = getattr(self.igrok, 'kusok', None)
+            if zvuchit is not None and zvuchit.vid == 'perev' and zvuchit.para not in rech:
+                self.stop_igrok()
+            self.vybrosit(lambda x: x.vid == 'perev' and x.para not in rech)
         with self.cv:
             # 24.12, репетиция: между двумя фразами её ответа вставал перевод первой — зрители слушали тишину. Её речь — подряд, переводы — за ней
-            rech = self.ved_rech(ns) if vid == 'ved' else ()
             mesto = next((j for j, x in enumerate(self.q) if x.vid == 'perev' and x.pervyy and x.para in rech), len(self.q))
             for i, p in enumerate(ps):
                 k = Kusok(p, ns, t, i == 0 and not dalshe, dosluh and i == len(ps) - 1)
@@ -1544,7 +1553,7 @@ class Golos:
             rech = self.ved_rech(uid)                          # после всей этой речи и после переводов того, что в ней раньше
             i = max([j + 1 for j, x in enumerate(self.q) if x.uid in rech or x.uid == getattr(zvuchit, 'uid', None)
                      or x.vid == 'perev' and x.para in rech[:rech.index(uid) + 1]] + [0])
-            ps = porcii(ru, pervyy=0)
+            ps = porcii(ru, pervyy=0, predely=(PEREVOD_PORCIYA,))      # короткими порциями: они готовятся рядом, и перевод не ждёт сам себя
             for j, p in enumerate(ps):
                 k = Kusok(p, ns, t, j == 0, j == len(ps) - 1)
                 k.vid, k.para, k.uho = 'perev', uid, True
@@ -1570,7 +1579,7 @@ class Golos:
             konec = max(x[1] or 0 for x in rech)
             if k.pervyy and rech[-1][2] and time.time() - konec < PEREVOD_OSTALNOE:           # обещала ещё фразу — она вот-вот придёт
                 return False
-            if not k.pervyy or time.time() - konec <= PEREVOD_ZHDAT:
+            if time.time() - konec <= PEREVOD_ZHDAT if k.pervyy else time.time() - self.perevod_t <= PEREVOD_RAZRYV:
                 return True
             log('перевод опоздал — не говорю')
         else:
@@ -2129,6 +2138,8 @@ class Golos:
                         self.upr.pop(k.uid, None)          # просто вздох — следов не оставляет
                     if k.upr and not any(x.uid == k.uid for x in list(self.q)):
                         self.upr_itog(k, 'сказала')
+                    if k.vid == 'perev':
+                        self.perevod_t = time.time()
                     if k.uid in self.ved_frazy and not any(x.uid == k.uid for x in list(self.q)):
                         self.ved_frazy[k.uid][1] = time.time()     # договорила — теперь можно перевод
                 if self.srez_ved:                  # соведущая договорила порцию при Александре — следующие ждут тишины
