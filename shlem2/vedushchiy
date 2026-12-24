@@ -4277,10 +4277,10 @@ def nachalo_vechera(d, stroki, now):
         if len(chto or '') > 5:
             d['no'] += 1
             d['ozhidaniya'].append({'n': d['no'], 't': round(now), 'shag': 0, 'chto': chto, 'do': round(now + 240 * MINUTA), 'srok': 240, 'primeta': '', 'iz_kolca': otkuda})
-    r = d['razgovory'][-1] if d['razgovory'] else None
-    if r and not r.get('otkryto') and stroki and stroki[0][0] > r['t']:
-        r['otkryto'] = round(now)
-        zhdyot(r.get('zhdu'), 'разговор вне эфира')
+    for r in d['razgovory'][-4:]:                             # разговоров перед вечером бывает несколько — ждёт того, чего ждала в каждом
+        if not r.get('otkryto') and stroki and stroki[0][0] > r['t']:
+            r['otkryto'] = round(now)
+            zhdyot(r.get('zhdu'), 'разговор вне эфира')
     k = d['kolca'][-1] if d['kolca'] else None
     if not k or k.get('otkryto') or not stroki or stroki[0][0] <= k['t']:
         return
