@@ -209,6 +209,7 @@ VEDY = (VOICE_VED, VOICE_VED_BRIT)
 METKA_UPR = '\u2061\u2061\u2061'
 METKA_VZDOH = '\u2062\u2062\u2062'
 # 24.12: пометка на полях — соведущая вполголоса, как карандашом: не упрямая (ждёт его паузы), в субтитрах — в скобках.
+METKA_OTVET = '\u2060\u2061\u2060'                                            # 24.12: ответ ему — первой порцией первое предложение, остального ждёт недолго
 METKA_POLYA = '\u2063\u2063\u2063'
 POLYA_GROMKOST = 0.5
 # 24.12: миг соведущей — чуть медленнее обычного (метка невидимая, ставит vedushchiy)
@@ -241,6 +242,7 @@ BEZ_SETI = 'Четыре.'
 # (play-audio: слышит только он), не чаще раза в минуту (12.10: «я думаю, что она говорит всем»).
 NE_SLYSHNO = 'Меня не слышно в эфире.'
 PUSTO = ''                # кусок без звука: в тексте нечего сказать (одни знаки, смайлы)
+ZARANEE_VED = ('Так.', 'Слушаю.', 'Сейчас.', 'Okay.', 'Right.', 'One moment.')     # 24.12: «я здесь» её голосом — без похода в сеть, на две секунды раньше
 ZARANEE = ('Не расслышал.', 'Теперь в ухо.', 'Теперь вслух.', 'Сжимаю контекст.', 'Рация.', 'Окно.',
            'Сейчас посмотрю.', 'Секунду.', 'Готово.', BEZ_SETI, NE_SLYSHNO, 'Ещё нечего повторить.')
 # Синтез: 11.10 вечером edge-tts десятки раз отвечал «403» (сервис отказывал), обе попытки пропадали
@@ -296,6 +298,8 @@ PLUS_DOLGO = 30.0                  # с: Александр говорил до�
 LAT_ZVUKA = 0.2                    # с: звук доходит до уха позже метки времени (буфер моста) — берём с запасом
 KONEC_PREDL = 0.4                  # с: до конца предложения остаётся меньше — оно уже, считай, прозвучало
 VED_ZHDAT = 30.0
+VED_SOBRAT_OTVET = 2.5              # а ответ ему — не дольше стольких секунд после того, как готово первое предложение: он ждёт
+VED_SOBRAT = 20.0                  # 24.12: фраза соведущей ждёт, пока синтезируются все её порции, — не дольше; спешить ей некуда, а дыра посреди фразы слышна всем
 VED_DOGOVOR = 2.0                  # с тишины, после которой соведущая договаривает оборванное (21.10); ждёт не дольше VED_ZHDAT
 VED_PEREBIT = 2                    # замеров подряд (по 0,15 с) громче порога, пока она говорит, — он перебил
 # 06.11 (сессия 05.11, Александр: «мешает, что тебя перебивают, даже если я хмыкну»): уступать — только речи не короче
@@ -538,14 +542,14 @@ def kuski(t, predel=220, pervyy=100):
     return out
 
 
-def porcii(t, pervyy=100):
+def porcii(t, pervyy=100, fraza=False):
     """Куски (по предложению) — в порции (12.10): кусок был и единицей перебивания, и единицей
     работы — 6 кусков на ответ в 333 знака, на каждый запуск play-audio, titr, соединение синтеза.
     Теперь работа — порцией, а предложения остаются метками внутри неё. Первая порция — первый
     кусок, как был (первый звук не позже); вторая — до PORCIYA[0] знаков, дальше — до PORCIYA[1].
     Список порций, каждая — список предложений."""
     out = []
-    for k in kuski(t, pervyy=pervyy):
+    for k in kuski(t, pervyy=0 if fraza else pervyy):          # fraza — первой порцией первое предложение целиком, не до запятой
         if out and (len(out) > 1 or not pervyy):
             predel = PORCIYA[0] if len(out) == (2 if pervyy else 1) else PORCIYA[-1]
             if len(' '.join(out[-1] + [k])) <= predel:
@@ -1094,6 +1098,7 @@ class Kusok:
         self.nachala = {}         # темп → где в звуке начинается каждое предложение (с)
         self.dlit = {}            # темп → длительность звука (с)
         self.sob = {}             # темп → метки синтеза (с, длительность, текст): по словам или по предложениям
+        self.otvet = False        # соведущая отвечает ему: ждать, пока соберётся вся фраза, — недолго
         self.upr = False          # 22.12: упрямая — тишины не ждёт, перебили — начинает предложение заново
         self.vzdoh = False        # тихое «ааай…»: без субтитров, перебили — пропало
         self.polya = False        # пометка на полях: вполголоса, субтитр в скобках
@@ -1240,6 +1245,7 @@ class Golos:
         self.mik_ot = None         # с какого времени непрерывно есть данные микрофона (None — нет данных)
         self.mik_gromko = 0.0      # когда Александр последний раз был громче порога
         self.ved_zhdu = None       # (uid реплики соведущей, с какого времени ждёт тишины)
+        self.ved_sbor = None       # (uid, с какого времени ждёт, пока синтезируются все её порции)
         self.mik_ved = []          # микрофон, пока звучит соведущая (сводка в журнал)
         self.mik_podryad = 0       # замеров подряд, где Александр громче порога, пока звучит соведущая
         self.perebil_plus = 0.0    # 29.10: когда Александр заговорил поверх Плюса (Плюс замолкает до «плюс плюс»)
@@ -1357,7 +1363,24 @@ class Golos:
             ns, _, vid = imya.partition('.')
             self.prinyat(ns, vid, raw)
 
+    def zaranee_ved(self, raw):
+        """24.12: прощание соведущей синтезируется, как только собрано, — в кэш, любой длины и без звука: последнее слово не ждёт сети."""
+        for p in porcii(bez_imeni(dlya_uha(re.sub('[\u2060-\u2064]', '', raw))), pervyy=0):
+            t, put = ' '.join(p), os.path.join(MP3, 'zaranee-%d.mp3' % threading.get_ident())
+            f = kesh(t, TEMP, VOICE_VED)
+            try:
+                if not os.path.exists(f) and self.sintez(t, TEMP, put, golos=VOICE_VED):
+                    obrezat_hvost(put, getattr(self.sintez, 'metki', None))
+                    os.makedirs(KESH, exist_ok=True)
+                    os.replace(put, f)
+            except OSError as e:
+                log('заранее:', type(e).__name__)
+
     def prinyat(self, ns, vid, raw, popytka=0):
+        if vid == 'zaranee':
+            if not vyklyuchena():
+                threading.Thread(target=self.zaranee_ved, args=(raw,), daemon=True).start()
+            return
         try:
             t = int(ns) / 1e9
         except ValueError:
@@ -1383,6 +1406,7 @@ class Golos:
         if vid in PLUS_VIDY:               # 26.11: про сохранённый клип (или «👂») — только Александру
             tekst, v_uho = tolko_v_uho(tekst)
         brit, upr, vzdoh, polya = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw, METKA_POLYA in raw
+        otvet = METKA_OTVET in raw and vid in ('ved', 'vedu')
         tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2064]', '', tekst)))   # 06.11: без обращений по имени
         if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
             otvet_v_dnevnik(vid, tekst)      # 04.12: «нет журнала моих ответов» — теперь есть, с датой
@@ -1407,7 +1431,7 @@ class Golos:
             return                         # уже сказано в этом ходе (вступление)
         self.skazano = (self.skazano + [klyuch])[-20:]
         dalshe = vid == 'potok'            # продолжение ответа рации: не начало
-        ps = porcii(tekst, pervyy=0 if dalshe else 100)
+        ps = porcii(tekst, pervyy=0 if dalshe or vid in ('ved', 'vedu') and not otvet else 100, fraza=otvet)      # 24.12: у соведущей первая порция — не обрывок до запятой («Искала,» — и тишина)
         if not dalshe:
             metka('golos', ns, '%d кусков' % len(ps))
         # Ответ Александру (хук Stop, рация) и реплика соведущего (skazhi от vedushchiy — «.ved»):
@@ -1422,7 +1446,7 @@ class Golos:
                 if vid in ('ved', 'vedu'):
                     k.golos = VOICE_VED_BRIT if brit else VOICE_VED    # соведущая — своим голосом (12.10)
                 k.uho = vid in UHO_VIDY or v_uho
-                k.vid = vid
+                k.vid, k.otvet = vid, otvet
                 k.upr, k.vzdoh, k.polya = upr and vid == 'ved', vzdoh and vid == 'ved', polya and vid == 'ved'
                 if k.vzdoh:
                     k.dosluh = False
@@ -2040,8 +2064,8 @@ class Golos:
             self.vybrosit(lambda x: x.uid == uid)   # подсказка опоздала — к месту уже не будет
             log('подсказка суфлёра устарела — не говорю')
             return
-        if k.golos in VEDY and not self.ved_mozhno(k):
-            self.plus_vperyod()            # ждёт тишины — ответ Плюса (если есть) не держит
+        if k.golos in VEDY and (not self.ved_sobrana(k) or not self.ved_mozhno(k)):
+            self.plus_vperyod()            # ждёт тишины или своего продолжения — ответ Плюса (если есть) не держит
             return
         if k.golos not in VEDY and not self.plus_mozhno(k):
             return
@@ -2164,6 +2188,26 @@ class Golos:
             return True
         return False
 
+    def ved_sobrana(self, k):
+        """24.12, репетиция: «Искала,» — и одиннадцать секунд тишины: продолжение ещё синтезировалось. Её фраза начинает звучать,
+        когда готовы все порции (ждёт не дольше VED_SOBRAT). Часть не вышла совсем — не звучит вся: обрывок хуже молчания."""
+        if not k.pervyy:
+            return True
+        with self.cv:
+            svoi = [x for x in self.q[:VPERED + 1] if x.uid == k.uid]
+        zvuk = [x.mp3.get(x.temp) for x in svoi]
+        if any(z is False for z in zvuk):
+            self.vybrosit(lambda x: x.uid == k.uid)
+            self.ved_sbor = None
+            log('соведущая промолчала: часть фразы не синтезировалась')
+            return False
+        if self.ved_sbor is None or self.ved_sbor[0] != k.uid:
+            self.ved_sbor = (k.uid, time.time())
+        if all(z is not None for z in zvuk) or time.time() - self.ved_sbor[1] > (VED_SOBRAT_OTVET if k.otvet else VED_SOBRAT):
+            self.ved_sbor = None
+            return True
+        return False
+
     def ved_mozhno(self, k):
         """Можно ли начать порцию соведущей: Александр молчит VED_TISHINA с. Нет потока или данных микрофона —
         можно (как раньше). Ждёт дольше VED_ZHDAT — реплику выбрасываем: к месту она уже не будет."""
@@ -2255,7 +2299,7 @@ class Golos:
             return None                    # одни знаки и смайлы: edge-tts всё равно промолчит
         sintez = (lambda: self.sintez(tekst, temp, put)) if golos is None else \
             (lambda: self.sintez(tekst, temp, put, golos=golos))
-        if len(tekst) > 80:
+        if len(tekst) > 80 and not os.path.exists(kesh(tekst, temp, golos)):
             ok = sintez()
             if ok:
                 obrezat_hvost(put, getattr(self.sintez, 'metki', None))
@@ -2317,9 +2361,9 @@ class Golos:
 
     def progret(self):
         """Частые фразы ушей — в кэш заранее, в тишине."""
-        for t in ZARANEE:
+        for t, golos in [(t, None) for t in ZARANEE] + [(t, VOICE_VED) for t in ZARANEE_VED]:
             put = os.path.join(MP3, 'progrev.mp3')
-            self.gotovyy(t, TEMP, put)
+            self.gotovyy(t, TEMP, put, golos)
             try:
                 os.remove(put)
             except OSError:
