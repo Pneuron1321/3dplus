@@ -4910,8 +4910,12 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
         return 'выключен'
     if not efir_idyot() and not nemoy:
         if _BEG.get('v_efire'):
-            _BEG['v_efire'] = 0
+            _BEG['v_efire'], _BEG['kolco_t'] = 0, now
             v_fone(kolco)                                     # эфир кончился — кольцо за вечер
+        elif now - _BEG.get('kolco_t', 0) > 10 * MINUTA:      # лимит кончился раньше эфира — кольцо дорастёт, когда вернётся: вечер не пропадает из памяти
+            _BEG['kolco_t'] = now
+            if kolco_dolg(beg_chitat(), now):
+                v_fone(kolco)
         _BEG.update(videl=None, ne_ranshe=0.0, osechki=0)
         return 'нет эфира'
     _BEG['v_efire'] = _BEG.get('v_efire') or now
@@ -5131,12 +5135,18 @@ KOLCO_ZADANIE = '''Ты пишешь роль: запись в журнале о
 От первого лица, женский род, просто и честно, без громких слов. Только то, что стоит на строках ниже; не вышло — так и пишет. Без счёта и перечней: числа уже записаны, здесь — что с ней стало. Ответь одним JSON: {"kolco":"3–5 фраз: с чем вошла в этот вечер, что её сдвинуло, что сломалось или подтвердилось, с чем выходит","vopros":"с каким вопросом выходит — из него начнётся следующий вечер: тот же или выросший из него, до 14 слов","zhdu":"чего ждёт от следующего вечера: проверяемо, до 12 слов","ponyala":"что поняла за вечер такого, чего ещё нет в её пониманиях, одной фразой, или пусто"}'''
 
 
+def kolco_dolg(d, now):
+    """Вечер прожит, а кольца за него нет — и сил собрать его хватает."""
+    return d['stoit_do'] <= now and sum(now - x['t'] < NOVYY_VECHER * 2 and bool(x.get('rech')) and x['t'] > (d['kolca'][-1]['t'] if d['kolca'] else 0) for x in d['shagi']) >= 5
+
+
 def kolco():
     """Эфир кончился — кольцо за вечер: одна запись её словами. Без него память была бы складом, а не ростом."""
     d, now = beg_chitat(), time.time()
     vecher = [x for x in d['shagi'] if now - x['t'] < NOVYY_VECHER * 2 and x.get('rech') and x['t'] > (d['kolca'][-1]['t'] if d['kolca'] else 0)]
     if len(vecher) < 5:
         return ''
+    efir_stroki()                                             # после перезапуска архив ещё не прочитан
     stroki = _BEG['kesh'][1] if _BEG.get('kesh') else []
     stroki = [x for x in stroki if x[0] >= vecher[0]['t'] - 3600]
     z = Zemlya()
