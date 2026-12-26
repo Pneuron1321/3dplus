@@ -326,7 +326,9 @@ PLUS_BEZ_MIK = 3.0
 PLUS_DOLGO = 30.0                  # с: Александр говорил дольше — остаток оборванного ответа не договариваем
 LAT_ZVUKA = 0.2                    # с: звук доходит до уха позже метки времени (буфер моста) — берём с запасом
 KONEC_PREDL = 0.4                  # с: до конца предложения остаётся меньше — оно уже, считай, прозвучало
-VED_ZHDAT = 30.0
+VED_ZHDAT = 3600.0                 # 26.12, Александр: «она должна в любом случае договаривать любую реплику» (было 30)
+VED_ZOV_ZHDAT = 40.0               # с: он позвал её — прежнее договорит после ответа; ответа нет столько — договаривает и без него
+OTVET_PAUZA_MAKS = 2.5              # с: ответ на его же вопрос дольше тишины не ждёт (и русский перевод ответа)
 VED_SOBRAT_OTVET = 2.5              # а ответ ему — не дольше стольких секунд после того, как готово первое предложение: он ждёт
 VED_SOBRAT = 20.0                  # 24.12: фраза соведущей ждёт, пока синтезируются все её порции, — не дольше; спешить ей некуда, а дыра посреди фразы слышна всем
 VED_DOGOVOR = 2.0                  # с тишины, после которой соведущая договаривает оборванное (21.10); ждёт не дольше VED_ZHDAT
@@ -358,6 +360,17 @@ def perebivat_rezhim():
 
 def log(*a):
     print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+GOLOS_PEREVOD_F = os.environ.get('GOLOS_PEREVOD_F', '/root/.golos-perevod')
+
+
+def golos_perevoda(k):
+    """25.12, Плюс по просьбе Александра: русский перевод соведущей — её же женским голосом («zh» в файле); нет — голосом Плюса."""
+    try:
+        return VOICE_VED if k.vid == 'perev' and open(GOLOS_PEREVOD_F).read().strip() == 'zh' else None
+    except OSError:
+        return None
 
 
 def kesh(tekst, temp, golos=None):
@@ -511,7 +524,7 @@ def tolko_v_uho(t):
     return t, bool(KLIP_SOHRANIL.search(t))
 
 
-def dlya_uha(t, predel=1500):
+def dlya_uha(t, predel=9000):                                  # 26.12: было 1500 — длинный ответ молча обрывался («что ты остановился читать?»)
     """Из ответа — то, что можно сказать: без кода, ссылок, путей и разметки.
     Строка без точки в конце (пункт списка, заголовок) получает точку — иначе
     голос сливает пункты в одно предложение."""
@@ -865,8 +878,16 @@ class Titry:
             self.efir_t = time.time()
         return self.efir
 
+    def vykl(self, kto):
+        try:
+            return kto in self.m.vyklyucheny()
+        except AttributeError:
+            return False                   # titr старый
+
     def perevesti(self, uid, frazy, ved=False):
         if not self.m or not frazy or not self.efir_idyot():
+            return
+        if self.vykl('ved' if ved else 'plus'):
             return
         with self.cv:
             if uid in self.perevody:
@@ -892,6 +913,8 @@ class Titry:
     def pokazat(self, k, t0, nachala, dlit):
         """Порция зазвучала: каждое предложение — субтитром в его время."""
         if not self.m or not self.efir_idyot():
+            return
+        if getattr(k, 'vid', None) in ('ved', 'vedu') and self.vykl('ved'):
             return
         with self.cv:
             for j, f in enumerate(k.predl):
@@ -1316,13 +1339,15 @@ class Ryadom:
         if self.igrok is not None:
             return True
         x = self.q[0] if self.q and k.pervyy and not k.chat else None
-        return x is not None and x.t < k.t and bool(x.mp3.get(x.temp)) and self.nachalas(x)
+        if x is None or x.t >= k.t or not x.mp3.get(x.temp) or not self.nachalas(x) or self.g.do_zova(x) and time.time() < self.g.vz_zhdu:
+            return False
+        z = self.g.ved_frazy.get(x.para)                       # запоздавший перевод ответа Плюса не держит — прозвучит после него
+        return not (z and z[1] and time.time() - z[1] > PEREVOD_ZHDAT)
 
     def vstavit(self, novye):
         """Порции перевода — в порядке её фраз (зовут под g.cv)."""
-        i = sum(int(x.para) <= int(novye[0].para) for x in self.q)
-        i = max(i, 1) if self.igrok is not None else i         # звучащая — всегда первая
-        self.q[i:i] = novye
+        z = getattr(self.igrok, 'kusok', None)                 # звучащая — всегда первая; начатое до его зова — после ответа
+        self.q = sorted(self.q + novye, key=lambda x: (x is not z, self.g.do_zova(x), int(x.para)))
 
     def stop(self):
         if self.igrok is not None:
@@ -1374,27 +1399,24 @@ class Ryadom:
             return True
         if self.zhdu is None or self.zhdu[0] != k.uid:
             self.zhdu = (k.uid, now)
-        return now - g.mik_gromko >= PLUS_PERED or now - self.zhdu[1] > PLUS_PERED_MAKS
+        z = g.ved_frazy.get(k.para)
+        return now - g.mik_gromko >= PLUS_PERED or now - self.zhdu[1] > (OTVET_PAUZA_MAKS if z and z[3] else PLUS_PERED_MAKS)
 
     def mozhno(self, k):
         g, now = self.g, time.time()
-        z = g.ved_frazy.get(k.para)
         if not self.nachalas(k):
             with g.cv:
                 if any(x.uid == k.para for x in g.q):
                     return False           # её фраза ещё впереди
-            log('её фраза не прозвучала — и перевод не нужен')
-        elif (z[1] and now - z[1] > PEREVOD_ZHDAT) if k.pervyy else now - self.konec_t > PEREVOD_RAZRYV:
-            log('перевод опоздал — не говорю')
-        else:
-            ig = g.igrok
-            with g.cv:                     # Плюс посреди своего ответа — перевод не вклинивается между его порциями
-                ne_nachaty = {x.uid for x in g.q if x.pervyy}
-                posredi = any(x.golos not in VEDY and x.vid != 'perev' and x.uid not in ne_nachaty for x in g.q)
-            return (ig is None or getattr(ig, 'mimo', False)) and not posredi and self.tiho(k)
-        uid = k.uid
-        g.vybrosit(lambda x: x.uid == uid)
-        return False
+        # 26.12, Александр: «очень важно, чтобы ни одна нигде не потерялась» — её английского он не слышит, и выброшенный перевод для него
+        # и есть пропавшая реплика. Опоздал — звучит, как только место свободно
+        if g.do_zova(k) and now < g.vz_zhdu:
+            return False                   # позвал её — сперва ответ
+        ig = g.igrok
+        with g.cv:                         # Плюс посреди своего ответа — перевод не вклинивается между его порциями
+            ne_nachaty = {x.uid for x in g.q if x.pervyy}
+            posredi = any(x.golos not in VEDY and x.vid != 'perev' and x.uid not in ne_nachaty for x in g.q)
+        return (ig is None or getattr(ig, 'mimo', False)) and not posredi and self.tiho(k)
 
     def shag(self):
         g = self.g
@@ -1412,7 +1434,8 @@ class Ryadom:
                 g.zhdat_dosluh(k)
             elif end == 'stopped':         # мост оборвал сам — это вызов: он уже говорит с кем-то, старый перевод не нужен
                 g.vnesh = time.time()
-                g.vybrosit(lambda x: x.vid == 'perev')
+                nachala, proshlo = self.gde(ig)
+                self.s_predlozheniya(k, max([i for i, n in enumerate(nachala) if n <= proshlo - LAT_ZVUKA + 0.05] or [0]))
                 log('мост оборвал перевод — пауза')
             else:
                 log('перевод не сыграл:', getattr(ig, 'err', '') or end)
@@ -1470,6 +1493,7 @@ class Golos:
         self.sk, self.skor_pct, self.skor_uids = vremya(SKOROST.replace('skorost', 'skorost')), None, set()
         self.pz = vremya(PAUZA)
         self.vz = vremya(VED_ZOV)
+        self.vz_zhdu = 0.0         # 26.12: до какого времени её прежняя реплика ждёт ответа на его зов
         self.dl = max(vremya(DALSHE), self.pz)
         self.vnesh = 0.0           # мост сам оборвал (вызов «плюс плюс» в приложении)
         self.rezhim = self.chitat_rezhim()
@@ -1648,7 +1672,7 @@ class Golos:
             return
         if vid == 'ved':
             self.ved_frazy[ns] = [klyuch_frazy(raw), None, METKA_DALSHE in raw, METKA_OTVET in raw, None]
-            for u in list(self.ved_frazy)[:-20]:
+            for u in list(self.ved_frazy)[:-300]:
                 del self.ved_frazy[u]
         if vid == 'pre':
             _, tekst = iz_transkripta(raw)
@@ -1697,10 +1721,11 @@ class Golos:
         if otvet and vid == 'ved':                 # он спросил новое — перевод сказанного раньше уже не к месту и ответа не держит
             zvuchit = getattr(self.igrok, 'kusok', None)
             if zvuchit is not None and zvuchit.vid == 'perev' and zvuchit.para not in rech:
+                igrok, proshlo = self.igrok, time.time() - getattr(self.igrok, 't0', time.time())
                 self.stop_igrok()
+                self.s_prervannoy(igrok, proshlo)              # 26.12: остаток — после ответа
             if self.ryad.igrok is not None and self.ryad.igrok.kusok.para not in rech:
-                self.ryad.stop()
-            self.vybrosit(lambda x: x.vid == 'perev' and x.para not in rech)
+                self.ryad.prervat()
         with self.cv:
             # 24.12, репетиция: между двумя фразами её ответа вставал перевод первой — зрители слушали тишину. Её речь — подряд, переводы — за ней
             mesto = next((j for j, x in enumerate(self.q) if x.vid == 'perev' and x.pervyy and x.para in rech and not self.srazu_sledom(x.para)), len(self.q))
@@ -1719,6 +1744,9 @@ class Golos:
                     k.pct = MEDL_PCT
                 self.q.insert(mesto + i, k)
             self.cv.notify_all()
+        if otvet and ps:
+            self.vz_zhdu = time.time() + 20 if METKA_DALSHE in raw else 0.0      # за первой фразой ответа сейчас ещё — прежнее не вклинивается
+            self.otvet_vperyod()
 
     def prinyat_perevod(self, ns, t, raw):
         """24.12: её английская фраза по-русски — голосом Плюса, сразу за самой фразой. Перевод делается, пока она говорит, и
@@ -1729,7 +1757,7 @@ class Golos:
         if uid is None or not re.search(r'\w', ru):
             log('перевод: %s' % ('её фразы не знаю' if uid is None else 'пустой'))
             return
-        if int(uid) / 1e9 < max(self.st, self.pz, self.vz):               # 24.12, её вопрос: «помолчи» останавливает обоих — собранный позже перевод уже не звучит; и позвал — тоже
+        if int(uid) / 1e9 < max(self.st, self.tp):              # 26.12: только «тихо» и «темп» отменяют перевод; зов — нет
             log('перевод: просил тишины или уже зовёт — не говорю')
             return
         novye = []
@@ -1776,23 +1804,18 @@ class Golos:
 
     def perevod_mozhno(self, k):
         """Перевод — только после самой фразы. Она не прозвучала (оборвали, «плюс темп», не дождалась паузы) — нет и его."""
+        with self.cv:
+            if any(x.uid == k.para for x in self.q):
+                return False
+        if self.do_zova(k) and time.time() < self.vz_zhdu:
+            return False
         z = self.ved_frazy.get(k.para)
-        if z and z[1]:
+        if z and z[1] and k.pervyy:
             rech = [self.ved_frazy[u] for u in self.ved_rech(k.para)]
             konec = max(x[1] or 0 for x in rech)
-            if k.pervyy and rech[-1][2] and time.time() - konec < PEREVOD_OSTALNOE and not self.srazu_sledom(k.para):           # обещала ещё фразу — она вот-вот придёт
+            if rech[-1][2] and time.time() - konec < PEREVOD_OSTALNOE and not self.srazu_sledom(k.para):           # обещала ещё фразу — она вот-вот придёт
                 return False
-            if time.time() - konec <= PEREVOD_ZHDAT if k.pervyy else time.time() - self.perevod_t <= PEREVOD_RAZRYV:
-                return True
-            log('перевод опоздал — не говорю')
-        else:
-            with self.cv:
-                if any(x.uid == k.para for x in self.q):
-                    return False
-            log('её фраза не прозвучала — и перевод не нужен')
-        uid = k.uid
-        self.vybrosit(lambda x: x.uid == uid)
-        return False
+        return True                        # 26.12: опоздавший перевод не выбрасываем (см. Ryadom.mozhno)
 
     def v_chat(self, ns, t, raw):
         """Сообщение чата вслух (12.10, Александр: «дословно мне, вне очереди размышлений, не теряя
@@ -1874,8 +1897,7 @@ class Golos:
                 self.stop_igrok()          # порция останется первой — повторим с прерванной фразы
                 self.s_prervannoy(igrok, proshlo)
             # 24.12, репетиция: он спросил новое, а в ушах договаривал перевод прошлого — как будто это и есть ответ
-            self.ryad.stop()
-            self.vybrosit(lambda x: x.vid == 'perev')
+            self.ryad.prervat()
             self.bystree(pz)
             log('пауза')
         vz = vremya(VED_ZOV)
@@ -1968,7 +1990,7 @@ class Golos:
                 self.stop_igrok()          # «в ухо» — сразу снять из эфира, доскажет мост
         if self.pauza() and time.time() - max(self.pz, self.vnesh) > PAUZA_MAKS:
             granica = max(self.pz, self.vnesh)
-            self.vybrosit(lambda k: k.t < granica)
+            self.vybrosit(lambda k: k.t < granica and k.vid not in ('ved', 'vedu', 'perev'))
             self.dl = time.time()
             log('пауза затянулась — прерванное не договариваю')
         self.novyy_efir()
@@ -1976,19 +1998,34 @@ class Golos:
     def ved_brosit(self, do):
         """Он позвал её заново. 24.12, репетиция: спросил новое, а она сперва договаривала зрителям прежний ответ — и новый ждал десять секунд.
         Всё её, сказанное до зова (и перевод), брошено; ответ Плюса не трогаем."""
-        ee = lambda x: x.vid in ('ved', 'vedu', 'perev') and x.t < do
+        # 26.12, Александр: «она должна в любом случае договаривать любую реплику» — не бросаем, а откладываем за ответ
         k = getattr(self.igrok, 'kusok', None)
-        if k is not None and ee(k):
+        if k is not None and k.vid in ('ved', 'vedu', 'perev') and k.t < do:
+            igrok, proshlo = self.igrok, time.time() - getattr(self.igrok, 't0', time.time())
             self.stop_igrok()
+            self.s_prervannoy(igrok, proshlo)
             self.zhdu_dosluh = False
-        self.ryad.stop()
+        self.ryad.prervat()
         with self.cv:
-            bylo = sum(ee(x) for x in self.q + self.ryad.q)
-        self.vybrosit(ee)
-        self.ved_ostatok, self.ved_zhdu, self.srez_ved = None, None, 0.0
-        self.upr_ostanovili()
-        if bylo:
-            log('он зовёт её — прежнее не договаривает')
+            est = next((x.uid for x in self.q if x.vid in ('ved', 'vedu')), None)
+        self.ved_ostatok, self.ved_zhdu, self.srez_ved = est, None, 0.0
+        self.vz_zhdu = time.time() + VED_ZOV_ZHDAT
+        if est is not None:
+            log('он зовёт её — прежнее договорит после ответа')
+
+    def do_zova(self, x):
+        """Её реплика (или перевод), начатая до его последнего зова."""
+        try:
+            return x.vid in ('ved', 'vedu', 'perev') and int(x.para or x.uid) / 1e9 < self.vz
+        except (TypeError, ValueError):
+            return False
+
+    def otvet_vperyod(self):
+        """Ответ на зов — раньше её прежней реплики; звучащую порцию не трогаем."""
+        with self.cv:
+            zvuchit = getattr(self.igrok, 'kusok', None)
+            self.q.sort(key=lambda x: x is not zvuchit and self.do_zova(x))      # порядок остальных прежний
+            self.cv.notify_all()
 
     def propustit_otvet(self):
         """«Плюс темп»: звучащий ответ (все его порции) — не договаривать; следующий в очереди — сразу."""
@@ -2058,21 +2095,15 @@ class Golos:
         self.pauza_perebil(None if k.chat else k.uid)
 
     def ostatok_ustarel(self):
-        """Остаток оборванной реплики соведущей не договариваем, если уже есть новая реплика соведущей
-        или ответ Плюса (звучит или ждёт в очереди); чат вслух не в счёт. Сам остаток кончился — забываем."""
+        """26.12: остаток её реплики договариваем всегда, и при новой реплике. Сам остаток кончился — забываем."""
         self.plus_ostatok_ustarel()
         uid = self.ved_ostatok
         if uid is None:
             return
         with self.cv:
             est = any(k.uid == uid for k in self.q)
-            drugoy = any(k.uid != uid and not k.chat for k in self.q)
         if not est:
             self.ved_ostatok = None
-        elif drugoy:
-            self.vybrosit(lambda x: x.uid == uid)
-            self.ved_ostatok = None
-            log('остаток соведущей не договариваю: уже есть новая реплика')
 
     def plus_ostatok_ustarel(self):
         """Остаток ответа Плюса, оборванного Александром, не договариваем, если после обрыва пришла новая реплика
@@ -2618,6 +2649,8 @@ class Golos:
     def ved_mozhno(self, k):
         """Можно ли начать порцию соведущей: Александр молчит VED_TISHINA с. Нет потока или данных микрофона —
         можно (как раньше). Ждёт дольше VED_ZHDAT — реплику выбрасываем: к месту она уже не будет."""
+        if self.do_zova(k) and time.time() < self.vz_zhdu:
+            return False                   # он ждёт ответа — прежнее потом (и упрямая — тоже)
         if k.upr or k.vzdoh:
             return self.upr_mozhno(k)
         if not self.mik_zhiv:
@@ -2628,6 +2661,10 @@ class Golos:
         ot = self.mik_ot
         if ot is None and now - self.ved_zhdu[1] > 0.6:
             return True                    # поток спросил, а данных нет — мост молчит про микрофон
+        if k.otvet and now - self.ved_zhdu[1] > OTVET_PAUZA_MAKS:
+            log('ответ ему: тишины не дождалась за %g с — говорит' % OTVET_PAUZA_MAKS)
+            self.ved_zhdu = None
+            return True                    # 27.12: он сам спросил, а игра шумит в микрофон — ждал по 39 с
         tishina = VED_DOGOVOR if k.uid == self.ved_ostatok else VED_TISHINA
         if ot is not None and now - max(ot, self.mik_gromko) >= tishina:
             if now - self.ved_zhdu[1] > tishina + 0.5:
@@ -2685,7 +2722,7 @@ class Golos:
             tl = getattr(self.sintez, 'tl', None)
             if tl is not None:
                 tl.metki = None                # фраза из кэша — без чужих меток прошлого синтеза
-            ok = self.gotovyy(k.tekst, temp, put, k.golos)
+            ok = self.gotovyy(k.tekst, temp, put, k.golos or golos_perevoda(k))
             nachala, dlit = None, 0.0
             if ok and (k.vzdoh or k.polya):
                 tishe(put, VZDOH_GROMKOST if k.vzdoh else POLYA_GROMKOST)

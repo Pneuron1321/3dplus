@@ -6,6 +6,7 @@
   titr plus [--sek N] ТЕКСТ   — кусок ответа Плюса вслух (голос-демон шлёт сам; «в ухо» — нет)
   titr skryt | pokazat        — убрать / вернуть субтитры в эфире
   titr status
+  titr plus|ved vkl|vykl      — субтитры Плюса, соведущей (его, гостей, игры — `sinhron ya|gosti|igra vkl|vykl`)
 Переводит Groq (openai/gpt-oss-20b, запасная — gpt-oss-120b), ключ — /root/.groq-key: его не
 читать вслух и не печатать. Только пока идёт эфир: без эфира — молча, без похода в Groq.
 Ошибки — в /tmp/titr.log (без ключа).
@@ -28,6 +29,7 @@ GROQ = os.environ.get('TITR_GROQ_URL', 'https://api.groq.com/openai/v1/chat/comp
 MODELI = os.environ.get('TITR_MODEL', 'openai/gpt-oss-20b,openai/gpt-oss-120b').split(',')
 LOG = os.environ.get('TITR_LOG', '/tmp/titr.log')
 ISTORIYA = os.environ.get('TITR_ISTORIYA', '/tmp/titr-istoriya.log')   # разговор вечера — для соведущего
+VYKL_F = os.environ.get('TITR_VYKL', '/root/.titr-vykl')      # чьи субтитры выключены: «plus ved»
 KIRILL = re.compile('[А-Яа-яЁёІіЇїЄєҐґ]')
 # 17.10: перевод реплик соведущей шёл в мужском роде и на «вы» («я уверен… ваше настроение»), а голос женский
 # 19.10: а Александра перевод звал в женском роде («ты выиграла», «любопытной») — он мужчина
@@ -133,6 +135,7 @@ class Svyaz:
 
 def sprosit(zadanie, tekst, max_tokens=300):
     """Groq: ответ модели (по очереди моделей) или None."""
+    max_tokens = max(max_tokens, 200 + len(tekst))            # 26.12: длинный перевод обрывался на полуслове
     key = groq_key()
     if not key:
         log('нет ключа Groq — субтитров нет')
@@ -154,6 +157,14 @@ def sprosit(zadanie, tekst, max_tokens=300):
         except Exception as e:
             log(model, type(e).__name__, str(e)[:80])
     return None
+
+
+def vyklyucheny():
+    """26.12, Александр: отдельные выключатели — «plus», «ved»; выключенное не показываем и не переводим."""
+    try:
+        return set(open(VYKL_F).read().split())
+    except OSError:
+        return set()
 
 
 def yazyk_dlya(tekst):
@@ -200,9 +211,10 @@ def pokazat(kto, tekst, perevod_=None, sek=None):
 
 
 def subtitr(kto, tekst, perevod_=None, sek=None):
-    """Показать субтитр и записать в историю вечера (для соведущего)."""
+    """Показать субтитр и записать в историю вечера (для соведущего). Выключенный голос — только в историю: она её читает."""
     try:
-        pokazat(kto, tekst, perevod_, sek)
+        if kto not in vyklyucheny():
+            pokazat(kto, tekst, perevod_, sek)
     except Exception as e:
         log('приложение:', type(e).__name__, str(e)[:80])
     try:
@@ -229,6 +241,12 @@ def main(a):
             print('Приложение 2 не отвечает: открой Quest Claude Bridge 2 и «Начать захват».')
             return 1
         print('Субтитры: ' + ('в эфире.' if d.get('vidny') else 'скрыты.'))
+        return 0
+    if a[0] in ('plus', 'ved') and len(a) == 2 and a[1] in ('vkl', 'vykl'):
+        x = vyklyucheny() - {a[0]} | ({a[0]} if a[1] == 'vykl' else set())
+        with open(VYKL_F, 'w') as f:
+            f.write(' '.join(sorted(x)))
+        print('Субтитры %s — %s.' % ('Плюса' if a[0] == 'plus' else 'соведущей', 'выключены, перевод для них не делается' if a[1] == 'vykl' else 'включены'))
         return 0
     kto = a[0]
     if kto not in ('ya', 'plus'):

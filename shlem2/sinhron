@@ -186,6 +186,13 @@ def platnyy():
     return ash() == 0 and rpm() > 20
 
 
+def uroven_t():
+    try:
+        return os.stat(RPM_F).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def igra_nado():
     """26.12, Александр: «игру больше не надо… у игры есть свои субтитры». Нет файла или в нём не «vkl» — игру не слушаем совсем."""
     try:
@@ -367,7 +374,7 @@ class Sinhron:
         self.staroe = False                   # приложение без /titry/rech (старше 2.5.0)
         # черновик → чистовик
         self.igra_skazano = 0.0
-        self.byl_platnyy = platnyy()
+        self.uroven_t = uroven_t()
         self.rashod = Rashod()
         self.id_da = None                     # мост понимает реплики (/titr ответил "id":true) — None: ещё не знаю
         self.kul_bufer = None                 # «кул-кул, …»: [что после зова, когда был последний кусок]
@@ -432,8 +439,8 @@ class Sinhron:
             while True:
                 now = time.time()
                 self.ochered = [f for f in self.ochered if self._svezhaya(f, now)]
-                if platnyy() != self.byl_platnyy:             # сменился уровень — прежний остаток дня не про него: иначе молчали бы ещё час
-                    self.byl_platnyy = not self.byl_platnyy
+                if uroven_t() != self.uroven_t:               # включили платный (хоть бы и второй раз: 26.12 так и не сбросился) — прежний остаток дня не про него: иначе молчали бы ещё час
+                    self.uroven_t = uroven_t()
                     self.ostalos_den = self.limit_den = self.ostalos_polnaya = self.ostalos_perevod = None
                     self.rezerv_s = self.pauza_do = self.chist_pauza_do = 0.0
                     self.perevod_model = 0
