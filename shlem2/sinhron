@@ -3,7 +3,7 @@
 «каждый из потоков звука — мой голос, голоса в игре, голоса каждого из подключившихся — слушался для
 субтитров: если на английском — вторые на русском, если на русском — вторые на английском».
   Приложение 2 режет речь каждого голоса на фразы (/titry/rech, WAV 16 кГц): ya — микрофон
-  Александра, igra — звук игры, g1…g3 — гости. Здесь: Whisper large-v3-turbo в Groq, на платном — large-v3 (свой лимит,
+  Александра, igra — звук игры, g1…g3 — гости. Здесь: Whisper large-v3-turbo в Groq (свой лимит,
   отдельно от слуха Плюса на large-v3), язык — сам; подсказка — имена письмом языка голоса, игре —
   никакой; услышал один язык, а написал другим — ещё раз с языком; фильтр выдумок Whisper, тишины и
   повтора подсказки; перевод пачкой (английский → русский, остальное → английский), второй ряд тем же
@@ -18,10 +18,11 @@
   (свои корзины запросов и секунд, 17.10: шум боя съедал всё); три пустых ответа по игре подряд
   (стрельба, вертолёт — речи нет) — игру пропускаем 20 с, потом 40, 80, до 2 мин; речь в игре — сначала.
   sinhron                 — как работает: голоса, бюджет Groq, ошибки
-  sinhron igra|ya|gosti vkl|vykl — какие голоса слушать (приложение помнит до перезапуска)
+  sinhron igra|ya|gosti vkl|vykl — какие голоса слушать (игра — выключена, пока не включат; остальные приложение помнит до перезапуска)
   sinhron gosti u_plitki|vnizu   — субтитры гостей пузырём у плитки или внизу со всеми
   sinhron rpm 18          — запросов к Whisper в минуту
   sinhron platnyy | besplatnyy — уровень Groq: платный — 120 в минуту и без предела звука
+  sinhron potolok 5       — долларов в месяц на субтитры: дошли — только черновики
   sinhron demon           — сам цикл (запускает plus; второй не запустится)
   Черновик → чистовик (22.10, мост 2.6.8+): куски одной реплики растут в одной строке (черновик turbo, сразу); после
   паузы вся реплика — одним запросом к полной модели (large-v3), и строка заменяется чистовиком. Чистовику — своя
@@ -53,6 +54,10 @@ PEREVOD = os.environ.get('SINHRON_PEREVOD', 'openai/gpt-oss-20b,openai/gpt-oss-1
 KEY = os.environ.get('SINHRON_KEY', '/root/.groq-key')
 RPM_F = os.environ.get('SINHRON_RPM_F', '/root/.sinhron-rpm')
 ASH_F = os.environ.get('SINHRON_ASH_F', '/root/.sinhron-ash')
+IGRA_F = os.environ.get('SINHRON_IGRA_F', '/root/.sinhron-igra')
+RASHOD_F = os.environ.get('SINHRON_RASHOD_F', '/root/.sinhron-rashod.json')
+POTOLOK_F = os.environ.get('SINHRON_POTOLOK_F', '/root/.sinhron-potolok')     # долларов в месяц на субтитры
+CENA = {'whisper-large-v3-turbo': 0.04, 'whisper-large-v3': 0.111}             # $ за час звука, Groq, декабрь 2026
 GOLOS_Q = os.environ.get('SINHRON_GOLOS_Q', '/tmp/golos/q')
 LOCK = os.environ.get('SINHRON_LOCK', '/tmp/sinhron.lock')
 SOST = os.environ.get('SINHRON_SOST', '/tmp/sinhron.json')
@@ -71,6 +76,7 @@ REPLIKA_ZHIVET = 25.0   # старше — чистовик уже не нуже
 CHIST_GOLOSA = ('ya', 'g1', 'g2', 'g3')     # игре — только черновик: её речь редко стоит запроса
 CHIST_RPM = float(os.environ.get('SINHRON_CHIST_RPM', 6))
 CHIST_ASH = float(os.environ.get('SINHRON_CHIST_ASH', 1800))
+CHIST_RPM_PLATNYY = 60.0
 CHIST_DEN_MIN = 300     # у полной модели на сегодня меньше — чистовиков нет (это и слух Плюса)
 # 20.12 (sluh.log 18.12: с 17:39 до ночи лимит Groq исчерпан у обеих моделей, 27 фраз Александра ушли черновиком Vosk):
 # дневной лимит запросов делят субтитры и уши. Меньше этого остатка — субтитры молчат, запросы — ушам. Раз в час — проба.
@@ -171,9 +177,65 @@ def rpm():
 
 
 def model():
-    """Бесплатный Groq — turbo (свой лимит, отдельно от слуха Плюса на large-v3); платный (sinhron platnyy, лимитов
-    нет) — полная large-v3: по-русски точнее (Александр 17.10: «слабовато субтитры распознаёт»)."""
-    return os.environ.get('SINHRON_MODEL') or (MODEL_POLNAYA if ash() == 0 and rpm() > 20 else MODEL_TURBO)
+    """Черновик — всегда turbo: втрое дешевле и быстрее (26.12, Александр: «минимальные затраты»); точность даёт
+    чистовик полной large-v3, один на всю реплику. До 26.12 платный уровень гнал полной моделью и черновики."""
+    return os.environ.get('SINHRON_MODEL') or MODEL_TURBO
+
+
+def platnyy():
+    return ash() == 0 and rpm() > 20
+
+
+def igra_nado():
+    """26.12, Александр: «игру больше не надо… у игры есть свои субтитры». Нет файла или в нём не «vkl» — игру не слушаем совсем."""
+    try:
+        return open(IGRA_F).read().strip() == 'vkl'
+    except OSError:
+        return False
+
+
+class Rashod:
+    """Сколько стоит: секунды звука, как их считает Groq (короче 10 с — за 10), по месяцам. Ушей Плюса и перевода здесь нет."""
+    def __init__(self):
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def chitat():
+        try:
+            d = json.load(open(RASHOD_F))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def plus(self, mdl, sek):
+        with self.lock:
+            d = self.chitat()
+            for k in (time.strftime('%Y-%m'), time.strftime('%F')):
+                x = d.setdefault(k, {})
+                x[mdl] = round(x.get(mdl, 0) + max(MIN_SEK, sek), 1)
+            d = {k: d[k] for k in sorted(d)[-70:]}
+            try:
+                with open(RASHOD_F + '.tmp', 'w') as f:
+                    json.dump(d, f)
+                os.replace(RASHOD_F + '.tmp', RASHOD_F)
+            except OSError:
+                pass
+
+    @classmethod
+    def dollarov(cls, klyuch_):
+        return sum(sek / 3600 * CENA.get(m, 0.111) for m, sek in cls.chitat().get(klyuch_, {}).items())
+
+
+def potolok():
+    try:
+        return max(0.0, float(open(POTOLOK_F).read().strip().replace(',', '.')))
+    except (OSError, ValueError):
+        return 5.0
+
+
+def u_potolka():
+    """Месяц дошёл до потолка — чистовики (три четверти цены) стоят, черновики и слух Плюса работают."""
+    return platnyy() and Rashod.dollarov(time.strftime('%Y-%m')) >= potolok()
 
 
 def ash():
@@ -304,6 +366,9 @@ class Sinhron:
         self.zhiv_most = False
         self.staroe = False                   # приложение без /titry/rech (старше 2.5.0)
         # черновик → чистовик
+        self.igra_skazano = 0.0
+        self.byl_platnyy = platnyy()
+        self.rashod = Rashod()
         self.id_da = None                     # мост понимает реплики (/titr ответил "id":true) — None: ещё не знаю
         self.kul_bufer = None                 # «кул-кул, …»: [что после зова, когда был последний кусок]
         self.repliki = {}                     # голос → открытая реплика
@@ -333,10 +398,15 @@ class Sinhron:
                     f = Fraza(r.getheader('X-Golos', ''), telo, float(r.getheader('X-Tihih', '0.5')),
                               float(r.getheader('X-Db', '-30')), time.time(),
                               float(r.getheader('X-Nachalo') or 0) / 1000.0)
-                    with self.lock:
-                        self.ochered.append(f)
-                        self.schet['fraz'] += 1
-                        self.lock.notify_all()
+                    if f.golos == 'igra' and not igra_nado():       # мост после перезапуска снова режет игру — сказать ему и не слушать
+                        if time.time() - self.igra_skazano > 60 * SEK:
+                            self.igra_skazano = time.time()
+                            most('/titry/upr?igra=0')
+                    else:
+                        with self.lock:
+                            self.ochered.append(f)
+                            self.schet['fraz'] += 1
+                            self.lock.notify_all()
                 c.close()
                 if r.status not in (200, 204):        # приложение старше 2.5.0 (404) или сбой — не долбить шлем
                     time.sleep(10 * SEK)
@@ -362,6 +432,11 @@ class Sinhron:
             while True:
                 now = time.time()
                 self.ochered = [f for f in self.ochered if self._svezhaya(f, now)]
+                if platnyy() != self.byl_platnyy:             # сменился уровень — прежний остаток дня не про него: иначе молчали бы ещё час
+                    self.byl_platnyy = not self.byl_platnyy
+                    self.ostalos_den = self.limit_den = self.ostalos_polnaya = self.ostalos_perevod = None
+                    self.rezerv_s = self.pauza_do = self.chist_pauza_do = 0.0
+                    self.perevod_model = 0
                 if self.molchit():
                     if not self.rezerv_s:
                         self.rezerv_s = now
@@ -601,8 +676,14 @@ class Sinhron:
         now = time.time()
         dt = (now - self.chistT) / max(SEK, 0.001)
         self.chistT = now
-        self.chist_korzina = min(2.0, self.chist_korzina + dt * CHIST_RPM / 60.0)
-        self.chist_zvuk = min(120.0, self.chist_zvuk + dt * CHIST_ASH / 3600.0)
+        pl = platnyy()
+        self.chist_korzina = min(8.0 if pl else 2.0, self.chist_korzina + dt * (CHIST_RPM_PLATNYY if pl else CHIST_RPM) / 60.0)
+        self.chist_zvuk = 120.0 if pl else min(120.0, self.chist_zvuk + dt * CHIST_ASH / 3600.0)
+        if u_potolka():
+            if 'potolok' + time.strftime('%Y-%m') not in self.skazano:
+                self.skazano.add('potolok' + time.strftime('%Y-%m'))
+                v_uho('Субтитры за месяц дошли до потолка в %g долларов. Дальше показываю только черновики, они втрое дешевле.' % potolok())
+            return False
         if now < self.chist_pauza_do or self.chist_korzina < 1 or self.chist_zvuk < cena:
             return False
         if self.ostalos_polnaya is not None and self.ostalos_polnaya < CHIST_DEN_MIN:
@@ -713,6 +794,7 @@ class Sinhron:
         try:
             with urllib.request.urlopen(req, timeout=12) as r:
                 self._limity(r.headers, 'polnaya' if chist else 'whisper')
+                self.rashod.plus(polya['model'], f.sek)
                 return json.loads(r.read().decode('utf-8')), r.headers
         except urllib.error.HTTPError as e:
             self._limity(e.headers, 'polnaya' if chist else 'whisper')
@@ -925,20 +1007,39 @@ def main(a):
             f.write(str(n))
         print('Whisper для субтитров — до %d запросов в минуту.' % n)
         return 0
+    if a and a[0] == 'potolok':
+        try:
+            n = float(a[1].replace(',', '.'))
+        except (IndexError, ValueError):
+            n = potolok()
+        else:
+            with open(POTOLOK_F, 'w') as f:
+                f.write('%g' % n)
+        print('Потолок субтитров — %g $ в месяц; за этот месяц — около %.2f $.' % (n, Rashod.dollarov(time.strftime('%Y-%m'))))
+        return 0
     if a and a[0] in ('platnyy', 'besplatnyy'):
         p = a[0] == 'platnyy'
         with open(RPM_F, 'w') as f:
             f.write('120' if p else '18')
         with open(ASH_F, 'w') as f:
             f.write('0' if p else str(int(ASH)))
-        print('Groq платный: Whisper до 120 запросов в минуту, секунды звука не считаю, модель полная (large-v3).' if p else
+        print('Groq платный: черновик — быстрая модель, чистовик — полная; потолок субтитров — %g $ в месяц (sinhron potolok N).' % potolok() if p else
               'Groq бесплатный: Whisper до 18 запросов в минуту и 7000 секунд звука в час, модель turbo.')
+        if p:
+            print(uroven())
+            try:
+                os.remove(GROQ_OTKAZ)                         # отказ «лимит» остался от бесплатного — уши и чистовики не ждут
+            except OSError:
+                pass
         return 0
     if a and a[0] in ('igra', 'ya', 'gosti') and len(a) >= 2:
         if a[0] == 'gosti' and a[1] in ('u_plitki', 'vnizu'):
             q = 'gde=' + a[1]
         elif a[1] in ('vkl', 'vykl'):
             q = '%s=%s' % (a[0], '1' if a[1] == 'vkl' else '0')
+            if a[0] == 'igra':                       # помнит и после перезапуска моста
+                with open(IGRA_F, 'w') as f:
+                    f.write(a[1])
         else:
             print('sinhron igra|ya|gosti vkl|vykl; sinhron gosti u_plitki|vnizu.')
             return 1
@@ -980,8 +1081,15 @@ def main(a):
         print('Лимит Groq: %d запросов в день на модель%s.' % (s['limit_den'],
               ' — это мало: игру не подписываю, хватит примерно на %d фраз' % max(0, (od or 0) - (s.get('rezerv_ushej') or 0))
               if s['limit_den'] <= MALYJ_LIMIT else ''))
-    print('Игра: не больше трети бюджета; шум без речи пропущено %d%s.' % (
-        s.get('shum', 0), (', пауза ещё %d с' % s['igra_pauza']) if s.get('igra_pauza') else ''))
+    if igra_nado():
+        print('Игра: не больше трети бюджета; шум без речи пропущено %d%s.' % (
+            s.get('shum', 0), (', пауза ещё %d с' % s['igra_pauza']) if s.get('igra_pauza') else ''))
+    else:
+        print('Игру не слушаю: у неё свои субтитры (вернуть: sinhron igra vkl).')
+    if platnyy():
+        print('Платный Groq, субтитры: сегодня около %.2f $, за месяц %.2f $ из %g $%s. Уши Плюса и перевод — сверх этого, точный счёт — в кабинете Groq.' % (
+            Rashod.dollarov(time.strftime('%F')), Rashod.dollarov(time.strftime('%Y-%m')), potolok(),
+            ' — ПОТОЛОК, только черновики' if u_potolka() else ''))
     print('Фраз пришло %d, распознано запросами %d, субтитров %d; музыка игры мимо %d, выдумки %d, тишина %d, '
           'устарели %d, склеено %d; перевод — %s.' % (
               s.get('fraz', 0), s.get('zaprosov', 0), s.get('subtitrov', 0), s.get('muzyka', 0), s.get('vydumki', 0),
@@ -999,6 +1107,26 @@ def main(a):
     if s.get('oshibka'):
         print('Последняя ошибка: ' + s['oshibka'])
     return 0
+
+
+def uroven():
+    """Секунда тишины в Groq — и его же ответ, какой теперь предел на день."""
+    if not klyuch():
+        return 'Ключа Groq нет (! kluch) — уровень не проверил.'
+    s = Sinhron()
+    n = 32000
+    wav = b'RIFF' + (36 + n).to_bytes(4, 'little') + b'WAVEfmt ' + bytes((16, 0, 0, 0, 1, 0, 1, 0)) + (16000).to_bytes(4, 'little') + (
+        32000).to_bytes(4, 'little') + bytes((2, 0, 16, 0)) + b'data' + n.to_bytes(4, 'little') + bytes(n)
+    try:
+        s.whisper(Fraza('ya', wav, 0.5, -30.0, time.time(), 0.0), klyuch())
+    except Exception as e:
+        if getattr(e, 'code', 0) != 429:
+            return 'Groq не ответил (%s) — уровень не проверил.' % (getattr(e, 'code', '') or type(e).__name__)
+    if s.limit_den is None:
+        return 'Groq ответил, а предел на день не назвал — посмотри в кабинете, что план Developer.'
+    if s.limit_den <= 2000:
+        return 'ВНИМАНИЕ: Groq всё ещё отвечает как бесплатный — %d запросов в день. Проверь в кабинете, что план Developer и ключ из этого же кабинета.' % s.limit_den
+    return 'Groq подтвердил платный уровень: %d запросов в день.' % s.limit_den
 
 
 def opisanie(d):
