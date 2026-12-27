@@ -209,10 +209,11 @@ def eleven_sintez(tekst, temp, put, golos_id):
 # в скобках прямо в тексте: «[gasps] He JUMPS!»; в субтитры, дневник и перевод они не попадают. Не вышло, кончились кредиты или дневной
 # потолок — та же фраза голосом Авы, без пометок. Включить — `golos rasskaz vkl` (/root/.golos-rasskaz, ID голоса), ключ — тот же `kluch eleven`.
 RASSKAZ_F = os.environ.get('GOLOS_RASSKAZ', '/root/.golos-rasskaz')
-RASSKAZ_SCHYOT = os.environ.get('GOLOS_RASSKAZ_SCHYOT', '/root/.golos-rasskaz-schyot')      # {"potolok": N, "dni": {"2026-12-27": кредитов}}
+RASSKAZ_SCHYOT = os.environ.get('GOLOS_RASSKAZ_SCHYOT', '/root/.golos-rasskaz-schyot')      # {"potolok_znakov": N, "dni": {"2026-12-27": кредитов}}
 RASSKAZ_ID = 'vgY2u4uMeJ27m87AxkPi'                      # выбрал он, 27.12
 RASSKAZ_MODEL = os.environ.get('GOLOS_RASSKAZ_MODEL', 'eleven_v4_turbo')
-RASSKAZ_POTOLOK = 8000                                   # кредитов за вечер; у Turbo через API знак — полкредита
+RASSKAZ_POTOLOK = 90000                                  # знаков за вечер (он, 28.12): по 0,04 $ за тысячу — 3,6 $
+RASSKAZ_CENA = 0.04 if re.search('turbo|flash', RASSKAZ_MODEL) else 0.08      # $ за тысячу знаков через API
 RASSKAZ_PORCIYA = 300
 RASSKAZ_TEMP_F = os.environ.get('GOLOS_RASSKAZ_TEMP', '/root/.golos-rasskaz-temp')      # % от скорости оригинала; `golos rasskaz temp N`
 RASSKAZ_TEMP = 85                                        # 27.12, он: «медленнее, чем оригинал, процентов на 15»
@@ -226,7 +227,7 @@ def bez_pometok(t):
 
 
 def rasskaz_schyot(plyus=0, potolok=None):
-    """(за этот вечер, потолок, за месяц) в кредитах; plyus — добавить. Вечер кончается в десять утра: эфир идёт за полночь."""
+    """(за этот вечер, потолок, за месяц) в знаках; plyus — добавить знаков. Вечер кончается в десять утра: эфир идёт за полночь."""
     with _rasskaz_zamok:
         try:
             d = json.load(open(RASSKAZ_SCHYOT))
@@ -234,17 +235,17 @@ def rasskaz_schyot(plyus=0, potolok=None):
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             d, dni = {}, {}
         den = time.strftime('%Y-%m-%d', time.localtime(time.time() - 10 * 3600))
-        predel = potolok if potolok is not None else d.get('potolok') if isinstance(d.get('potolok'), (int, float)) else RASSKAZ_POTOLOK
+        predel = potolok if potolok is not None else d.get('potolok_znakov') if isinstance(d.get('potolok_znakov'), (int, float)) else RASSKAZ_POTOLOK
         if plyus or potolok is not None:
             dni[den] = round(dni.get(den, 0) + plyus, 1)
             with open(RASSKAZ_SCHYOT + '.tmp', 'w') as f:
-                json.dump({'potolok': predel, 'dni': dict(sorted(dni.items())[-90:])}, f)
+                json.dump({**({'potolok_znakov': predel} if potolok is not None or 'potolok_znakov' in d else {}), 'dni': dict(sorted(dni.items())[-90:])}, f)
             os.replace(RASSKAZ_SCHYOT + '.tmp', RASSKAZ_SCHYOT)
         return dni.get(den, 0), predel, sum(v for k, v in dni.items() if k[:7] == den[:7])
 
 
-def rasskaz_cena(tekst):
-    return len(tekst) * (0.5 if re.search('turbo|flash', RASSKAZ_MODEL) else 1)
+def rasskaz_dollary(znakov):
+    return ('%.2f $' % (znakov * RASSKAZ_CENA / 1000)).replace('.', ',')
 
 
 def rasskaz_golos(tekst=''):
@@ -256,7 +257,7 @@ def rasskaz_golos(tekst=''):
     if not re.fullmatch(r'[A-Za-z0-9]{8,40}', g) or time.time() < _rasskaz_otdyh[0] or not os.path.exists(ELEVEN_KEY):
         return None
     bylo, predel, _ = rasskaz_schyot()
-    if bylo + rasskaz_cena(tekst) > predel:
+    if bylo + len(tekst) > predel:
         log('живой голос: потолок вечера %d — эта фраза прежним голосом' % predel)
         return None
     return g
@@ -296,11 +297,7 @@ def rasskaz_sintez(tekst, put, golos_id):
     try:
         with urllib.request.urlopen(req, timeout=12) as r:
             zvuk = r.read()
-            try:
-                cena = float(r.headers.get('character-cost') or '')      # сколько списали на самом деле
-            except ValueError:
-                cena = rasskaz_cena(tekst)
-        rasskaz_schyot(cena)
+        rasskaz_schyot(len(tekst))
         if not zvuk:
             return False
         with open(put, 'wb') as f:
@@ -3170,11 +3167,11 @@ if __name__ == '__main__':
             print('golos rasskaz vkl [ID] | vykl | temp 60–130 | potolok N | proba — живой голос её рассказа')
             sys.exit(1)
         v, p, m = rasskaz_schyot()
-        print('Живой голос рассказчицы: %s, темп %d%%. За этот вечер %d кредитов из %d, за месяц %d.' % (
-            'выключен' if not os.path.exists(RASSKAZ_F) else 'включён' if os.path.exists(ELEVEN_KEY) else 'включён, но нет ключа (`! kluch eleven`)', rasskaz_temp(), v, p, m))
+        print('Живой голос рассказчицы: %s, темп %d%%. За этот вечер %d знаков из %d (%s), за месяц %d (%s).' % (
+            'выключен' if not os.path.exists(RASSKAZ_F) else 'включён' if os.path.exists(ELEVEN_KEY) else 'включён, но нет ключа (`! kluch eleven`)', rasskaz_temp(), v, p, rasskaz_dollary(v), m, rasskaz_dollary(m)))
         o = rasskaz_ostalos() if os.path.exists(ELEVEN_KEY) else None
         if o:
-            print('Счётчик ElevenLabs: потрачено %d из %d, осталось %d.' % (o[0], o[1], max(0, o[1] - o[0])))
+            print('Счётчик ElevenLabs: потрачено %d кредитов из %d, осталось %d.' % (o[0], o[1], max(0, o[1] - o[0])))
         sys.exit(0)
     if a and a[0] == 'pol':
         if len(a) < 2 or a[1] not in ('m', 'zh', 'moy'):
