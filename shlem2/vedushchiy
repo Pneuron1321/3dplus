@@ -2183,7 +2183,7 @@ def brosit_kosti(n, ot, do):
     return ('\n\nНАПАЛО НА РАССКАЗЧИЦУ, никто не выбирал:\n' + '\n'.join(out) + '\nЭто только имена чувств; что они такое в эту минуту и что делают с её голосом, решается в ней самой. '
             'Она держится за рассказ и борется с ними. '
             'Имя — не пометка: переводит его в свою вставку живому голосу — одно-два английских слова в скобках, понятные горлу, ровно там, где голос переламывается; одной-двух, редко трёх, на реплику довольно. '
-            'Остальное делают сами слова, обрыв, повтор, знак, ЗАГЛАВНЫЕ. Каждый знак платный: длинное чувство не длиннее реплика. Имён и объяснений вслух нет; рассказ — о том, что правда случилось, и понятен с первого раза. Слова между собой не склеивать.\n')
+            'Остальное делают сами слова, обрыв, повтор, знак, ЗАГЛАВНЫЕ. Каждый знак платный: длинное чувство не длиннее реплика. Имён и объяснений вслух нет, и фразой имя не пересказывать («я так и знала» — чувство, а не реплика); рассказ — о том, что правда случилось, и понятен с первого раза. Слова между собой не склеивать.\n')
 
 
 def zhrebiy(L):
@@ -6179,11 +6179,39 @@ def rasskaz_zhdet():
         return False
 
 
+# 27.12, он: «чтобы она говорила не всегда одной репликой, а иногда одной, иногда двумя, иногда тремя… приготовила одну, отправила в озвучку — сразу готовит следующую по
+# всем правилам: посмотреть игру, субтитры, историю… Сейчас она выкидывает реплику и снова затихает». «Не обязательно торопить: как только сможет сделать качественно».
+# Второй и третий — полные шаги: те же глаза, три варианта, сверка. Пропускают они только ожидание, пока накопится. Число — жребий; ей оно не известно.
+ZAHOD_VYKL = os.path.join(PAPKA, 'zahod-vykl')
+ZAHOD = {'ost': 0, 'do': 0.0, 'n': 1}
+
+
+def zahod_est(now):
+    return ZAHOD['ost'] > 0 and now < ZAHOD['do'] and not os.path.exists(ZAHOD_VYKL)
+
+
+def zahod_posle(vid, zemlya_, now):
+    """Шаг прозвучал: продолжать заход, начать новый или отдохнуть."""
+    if ZAHOD['ost'] > 0:
+        ZAHOD['ost'] -= 1
+        ZAHOD['n'] += 1
+    elif vid not in ('миг', 'отклик', 'прощание') and not os.path.exists(ZAHOD_VYKL):
+        ZAHOD.update(ost=random.choices((0, 1, 2), (4, 4, 3) if zemlya_ != 'разговор' else (7, 3, 0))[0], n=1)
+    ZAHOD['do'] = now + 6 * MINUTA
+    if ZAHOD['ost'] <= 0 and ZAHOD['n'] > 1:                  # после двух-трёх подряд — тишина длиннее: её тоже слышно
+        _BEG['ne_ranshe'] = now + sek(50) * (ZAHOD['n'] - 1)
+        ZAHOD['n'] = 1
+
+
+def zahod_brosit():
+    ZAHOD.update(ost=0, n=1)
+
+
 def vorota(now, V, th):
     """Можно ли заговорить сейчас: Плюс молчит, не бой, и он сделал паузу. Говорит долго — сильный повод не ждёт вечно."""
     if v_raunde():                                            # 26.12: Плюс говорит или думает — она готовит своё, а очередь голоса не даст наложиться
         return 'занято'
-    if rasskaz_zhdet():
+    if rasskaz_zhdet() and not zahod_est(now):
         return 'прежний рассказ ещё не прозвучал'
     if now - ALEX['t'] < 1.3:
         _BEG['zhdyot'] = _BEG.get('zhdyot') or now
@@ -6383,9 +6411,12 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
     if svoy:
         if now < _BEG['ne_ranshe'] and not pro:
             return 'рано'
-        if posl and not ey and not pro and now - posl['t'] - rech_sek(posl) < sek(MOLCHIT_POSLE):
+        if ey or pro:
+            zahod_brosit()                                    # отозвался или прощается — заход окончен
+        dalshe_ = zahod_est(now)
+        if posl and not ey and not pro and not dalshe_ and now - posl['t'] - rech_sek(posl) < sek(MOLCHIT_POSLE):
             return 'рано (в полёте)'
-        if not bolshoy and not ey and not pro and V < th:
+        if not bolshoy and not ey and not pro and not dalshe_ and V < th:
             return 'рано (копится)'
         pomeha = vorota(now, V, th)
         if pomeha:
@@ -6424,6 +6455,9 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
     if lad:
         sistema += remeslo_rol()
         dop = prezhde_slov(beg_chitat(), stroki, now)
+        if svoy and zahod_est(now) and posl:
+            dop += ('\n\nОНА ЕЩЁ НЕ ЗАМОЛЧАЛА: прошлую реплику зрители слышат прямо сейчас, эта прозвучит следом. Её потащило дальше: взглянуть заново — что за это время случилось в игре, что он сказал, '
+                    'что отозвалось из прежнего. Подхватить брошенное, возразить самой себе, свернуть в другое — но не повторить и не подвести итог тому, что уже сказано. Нечего прибавить — молчит.\n')
         if kosti_est() and vid != 'миг':
             dop += brosit_kosti(1 if bolshoy else 3, BOLSHOY[1] if bolshoy else 8, BOLSHOY[2] if bolshoy else razmer_shaga(beg_chitat(), vid, now)[2])
         zapros += dop
@@ -6515,12 +6549,15 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
         if pro:                                               # прощался не со зрителями — настоящее прощание ещё впереди
             with beg_pisat() as d:
                 d['prostilas'] = round(now - 3 * 3600 + 10 * MINUTA)
+        zahod_brosit()                                        # не вышло — заход кончился, не вымучивать
         if prichina == 'сама решила помолчать':
             _BEG.update(ne_ranshe=now + sek(45), osechki=0)
         return 'промолчала: ' + (ne_pusto(o.get('molchu')) or prichina)
     _BEG.update(ne_ranshe=0.0, osechki=0)
     if lad:
         lad_zapisat(rech, o, sila)
+    if svoy:
+        zahod_posle(vid, zemlya_, time.time())
     for g, t in rech:
         skazat_chast(g, t, vid=vid)
     if bolshoy:
@@ -7660,6 +7697,12 @@ def beg_komandy(a):
         d = beg_chitat()
         print('Вечеров в памяти %d, разговоров вне эфира %d, поняла %d (подтвердилось %d), находок %d, сложено записей %d.\n%s' % (len(vse_kolca(d)), len(vse_razgovory(d)), len(vse_ponyala(d)), len(tvyordoe(d)),
               len(pamyat_vsya()['nahodki']), len(pamyat_vsya()['svyortki']), '\n'.join('  ' + t for t in put_zhizni(d))))
+    elif x == 'zahod':
+        if a[1:2] == ['vykl']:
+            open(ZAHOD_VYKL, 'w').close()
+        elif a[1:2] == ['vkl'] and os.path.exists(ZAHOD_VYKL):
+            os.remove(ZAHOD_VYKL)
+        print('Заходы по две-три реплики: %s.' % ('выключены' if os.path.exists(ZAHOD_VYKL) else 'включены'))
     elif x == 'arsenal':
         u = spisok_f(ARSENAL_UBRANO)
         N = [int(q) - 1 for q in a[2:] if q.isdigit() and 1 <= int(q) <= len(ARSENAL)]
