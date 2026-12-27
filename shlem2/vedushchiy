@@ -1967,34 +1967,6 @@ def dlya_golosa(t):
     return out
 
 
-REAKCII_F = os.path.join(PAPKA, 'reakcii.json')
-REAKCII_ZADANIE = '''Рассказчица старой книги ведёт эфир по-английски живым голосом. Если её перебили на первой секунде, она начинает заново — но сперва вырывается короткая реакция, её фирменная: не совсем адекватная, смешная, светлая. Реакции записываются один раз и потом звучат к любому рассказу, поэтому в них нет событий, имён и чисел.
-Придумай %d новых. Каждая — это звук её собственного горла и, если хочется, одно-четыре случайных или нелепых слова: пометка в квадратных скобках (по-английски, 1–2 слова: что делает голос) плюс то, что слышно, буквами. Примеры устройства, не для повтора: «[hiccuping] Hic! Pardon the comma.», «[growling] Mrrrrr.», «[gasps] Marmalade!». Все разные по устройству: где-то только звук, где-то слово не к месту, где-то спор с самой собой; длина 1–3 секунды, до 60 знаков вместе с пометкой. Только голос: ни музыки, ни предметов, ни эффектов. Не обижаться на того, кто перебил, не жаловаться, не упрекать.
-Ответь одним JSON: {"reakcii":["…"]}.'''
-
-
-def reakcii_novye(n=6):
-    """Она сама пополняет запас реакций; голос запишет их один раз. Сколько добавлено."""
-    try:
-        L = [str(x) for x in json.load(open(REAKCII_F, encoding='utf-8'))]
-    except (OSError, ValueError, TypeError):
-        L = []
-    o = beg_model(REAKCII_ZADANIE % n, 'УЖЕ ЕСТЬ (не повторять ни слов, ни устройства):\n' + ('\n'.join(L[-60:]) or '—'))
-    novye = []
-    for x in (o.get('reakcii') if isinstance(o, dict) and isinstance(o.get('reakcii'), list) else []):
-        x = ' '.join(str(x).split())
-        p, chisto = POMETKA_RE.findall(x), bez_pometok(x)
-        if 0 < len(p) <= 3 and re.search('[A-Za-z]', chisto) and len(x) <= 70 and len(chisto.split()) <= 7 and not KIRILL.search(x) and not re.search(r'\d', x) \
-                and not any(NE_GORLOM_RE.search(y) and not GORLOM_RE.search(y) for y in p) and not OPASNO_RE.search(x) and x not in L + novye:
-            novye.append(x)
-    if novye:
-        os.makedirs(PAPKA, exist_ok=True)
-        with open(REAKCII_F + '.tmp', 'w', encoding='utf-8') as f:
-            json.dump((L + novye)[-60:], f, ensure_ascii=False, indent=0)
-        os.replace(REAKCII_F + '.tmp', REAKCII_F)
-    return novye
-
-
 def rol_golosa(otvet=False):
     """Как ей пользоваться живым голосом — только пока он включён."""
     if not zhivoy_golos():
@@ -6380,11 +6352,6 @@ def kolco():
         razvitie_zapisat(d)
     letopis('\n## Кольцо за %s\n%s\nВыходит с вопросом: %s\nОт следующего вечера ждёт: %s' % (d['kolca'][-1]['den'], x, d['kolca'][-1]['vopros'] or '—', d['kolca'][-1]['zhdu'] or '—'))
     pamyat_kopiya()                                           # копия — ему в Загрузки сразу: шлем могут снять в эту же минуту
-    if zhivoy_golos():
-        try:
-            reakcii_novye(5)                                  # к следующему вечеру — новые реакции: старые не приедаются
-        except Exception as e:
-            log('реакции:', type(e).__name__, str(e)[:80])
     if svernut():                                             # старые вечера складываются, чтобы вся жизнь была перед глазами
         razvitie_zapisat(beg_chitat())
         pamyat_kopiya()
@@ -7393,9 +7360,6 @@ def beg_komandy(a):
         d = beg_chitat()
         print('Вечеров в памяти %d, разговоров вне эфира %d, поняла %d (подтвердилось %d), находок %d, сложено записей %d.\n%s' % (len(vse_kolca(d)), len(vse_razgovory(d)), len(vse_ponyala(d)), len(tvyordoe(d)),
               len(pamyat_vsya()['nahodki']), len(pamyat_vsya()['svyortki']), '\n'.join('  ' + t for t in put_zhizni(d))))
-    elif x == 'reakcii':
-        n = int(a[1]) if len(a) > 1 and a[1].isdigit() else 6
-        print('\n'.join(reakcii_novye(max(1, min(30, n)))) or 'Новых не вышло.')
     elif x == 'slova':
         rassudit_slova(0)
         L = slova_zhivye(beg_chitat())

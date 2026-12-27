@@ -40,6 +40,7 @@
 #
 #   golos          — демон (второй не запустится: замок /tmp/golos-demon.lock)
 #   golos proba    — синтез одной фразы с замером, без демона
+import array
 import base64
 import difflib
 import fcntl
@@ -48,6 +49,7 @@ import heapq
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import queue
 import random
@@ -432,52 +434,15 @@ def rasskaz_sintez(tekst, put, golos_id):
     return False
 
 
-# 28.12, его задумка: перебили её рассказ в первую секунду — первые два раза она начинает заново со своей «ненормальной» реакции, с третьего ждёт,
-# как обычно. Реакции записаны один раз и играют из файлов: ни знака не тратят, рассказ тоже звучит с готового звука. Свои новые она пишет сама (vedushchiy).
-REAKCII_F = os.environ.get('GOLOS_REAKCII', '/root/.vedushchiy/reakcii.json')
+# 28.12, его задумка: перебили её рассказ в первую секунду — первые два раза она начинает заново со своей живой реакции, с третьего ждёт,
+# как обычно. Реакции — только настоящие, из её же рассказов в эфире: заранее ничего не сочиняем и не озвучиваем. Во время эфира не режем
+# (нагрузка на шлем): рассказы копятся в сейфе, после эфира ему предлагают разобрать — `golos rasskaz razobrat`.
 REAKCII_D = os.environ.get('GOLOS_REAKCII_D', '/root/.golos-reakcii')
-REAKCII = (
-    '[sneezing] Achoo! The dust has opinions.',
-    '[whispering] Shh... the pages are listening.',
-    '[laughing] Ha! Wrong teapot, wrong century!',
-    "[purring] Mrrrow? No, no. I'm a person. Mostly.",
-    '[gasps] Oh! My glasses were on my head!',
-    '[humming] Hmm-hmm-hmmm... oops, wrong tune.',
-    '[clearing throat] Ahem. Pickles.',
-    '[bleating] Baaa? No. Bad goat.',
-    '[squawking] Kraaa! That was a parrot. Mine.',
-    '[gulping] Gulp! I swallowed a comma.',
-    '[wheezing] Hhh... one more breath, one ghost.',
-    '[snorting] Hnf! Who laughed? Oh. Me.',
-    '[sniffling] Sniff. Rude pollen.',
-    '[spluttering] Pfff! Tangerine!',
-    '[mumbling] Mmph... banana socks. Banana socks.',
-    '[squeaking] Eek! Floorboards. Not me. Probably.',
-    '[hiccuping] Hic! Pardon the comma.',
-    '[growling] Mrrrrr.',
-    '[gasps] Marmalade!',
-    '[giggling][sobbing] Hee-hee... hoo-hoo-hoo.',
-    '[inhales sharply] Aaaah!',
-    '[operatic singing] Laaa-aa-AH!',
-)
 GROQ_KEY = os.environ.get('GOLOS_GROQ_KEY', '/root/.groq-key')
 GROQ_URL = os.environ.get('GOLOS_GROQ_URL', 'https://api.groq.com/openai/v1')
 REAK_RAZ = 2
 REAK_SRAZU = 1.0                   # с её речи: «на первой секунде попытки»; ухо узнаёт о нём позже на PEREBIT_SEK
 REAK_TISHINA = 0.6
-
-
-def reakcii_vse():
-    try:
-        L = json.load(open(REAKCII_F, encoding='utf-8'))
-        L = [x for x in L if isinstance(x, str) and re.search(r'[A-Za-z]', bez_pometok(x)) and len(x) <= 80] if isinstance(L, list) else []
-    except (OSError, ValueError):
-        L = []
-    return list(dict.fromkeys(L[-60:] + list(REAKCII)))
-
-
-def reakciya_fayl(t, golos_id):
-    return os.path.join(REAKCII_D, hashlib.md5(('%s|%s' % (golos_id, t)).encode()).hexdigest()[:16] + '.mp3')
 
 
 def reakcii_zhivye():
@@ -496,90 +461,13 @@ def json_polozhit(put, d):
 
 
 def reakcii_gotovy():
-    """[{'id', 't', 'f', 'ryadom', 'kogda'}] — что можно сыграть; давно не звучавшие и только что пойманные — первыми."""
+    """[{'id', 't', 'f', 'ryadom', 'kogda'}] — что можно сыграть; давно не звучавшие и новые — первыми."""
     try:
         g = open(RASSKAZ_F).read().strip()
     except OSError:
         return []
-    L = [{'t': t, 'f': reakciya_fayl(t, g), 'ryadom': '', 'kogda': ''} for t in reakcii_vse()]
-    L += [dict(x, f=os.path.join(REAKCII_D, os.path.basename(x['f']))) for x in reakcii_zhivye() if x.get('g') == g]
-    return sorted([dict(x, id=os.path.basename(x['f'])[:-4]) for x in L if os.path.exists(x['f'])], key=lambda x: os.path.getmtime(x['f']))
-
-
-def reakcii_spisok():
-    """Подписанный запас — ей на выбор (vedushchiy читает этот файл)."""
-    try:
-        os.makedirs(REAKCII_D, exist_ok=True)
-        json_polozhit(os.path.join(REAKCII_D, 'spisok.json'), [{k: x[k] for k in ('id', 't', 'ryadom', 'kogda')} for x in reakcii_gotovy()])
-    except OSError:
-        pass
-
-
-ZHIVYH_MAKS, ZHIVYH_NA_POMETKU = 400, 8
-REAK_TISHE = 4.5                   # дБ: тише её речи больше чем на столько — не звук
-KRAY = 'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.03,afade=t=in:d=0.02'
-
-
-def reakcii_pojmat(put, znaki):
-    """28.12: «сохранять вырезки этих звуков прямо по ходу стрима… подписывая их». Между словами до пометки и словами после неё — сам звук (смех,
-    всхлип); тихо или слишком коротко — пометка меняла только голос, вырезать нечего. Сколько поймано."""
-    ff = shutil.which('ffmpeg')
-    if not ff or not znaki:
-        return 0
-    tekst, n = ''.join(c for c, _, _ in znaki), 0
-    if len(tekst) != len(znaki):
-        return 0
-    try:
-        g = open(RASSKAZ_F).read().strip()
-    except OSError:
-        return 0
-    vse = reakcii_zhivye()
-    os.makedirs(REAKCII_D, exist_ok=True)
-    try:                                                      # громкость её речи: звук слышен рядом с ней, пауза и вдох — нет (28.12, записи Дарии)
-        r = subprocess.run([ff, '-nostats', '-i', put, '-af', 'volumedetect', '-f', 'null', '-'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-        rech = float(re.search(r'mean_volume: (-?[\d.]+)', r.stderr)[1])
-    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
-        return 0
-    for m in re.finditer(r'(?:' + POMETKA_RE.pattern + r'\s*)+', tekst):
-        t = m[0].strip()
-        if PODACHA_RE.search(t):
-            continue
-        do = next((i for i in range(m.start() - 1, -1, -1) if tekst[i].isalnum()), None)
-        posle = next((i for i in range(m.end(), len(tekst)) if tekst[i].isalnum()), None)
-        ot = znaki[do][2] if do is not None else 0.0
-        po = znaki[posle][1] if posle is not None else znaki[-1][2]
-        if znaki[m.end() - 1][2] - znaki[m.start()][1] >= 0.35:      # сервис дал время самой пометке — это и есть звук
-            ot, po = max(ot, znaki[m.start()][1]), min(po, znaki[m.end() - 1][2])
-        if not 0.35 <= po - ot <= 3.5:
-            continue
-        f = os.path.join(REAKCII_D, 'zh%d.mp3' % time.time_ns())
-        try:
-            r = subprocess.run([ff, '-v', 'info', '-nostats', '-y', '-ss', '%.3f' % ot, '-t', '%.3f' % (po - ot), '-i', put, '-af',
-                                KRAY + ',areverse,' + KRAY + ',areverse,volumedetect', '-c:a', 'libmp3lame', '-b:a', '128k', f],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
-            gr = re.search(r'mean_volume: (-?[\d.]+)', r.stderr)
-            if r.returncode or not gr or float(gr[1]) < rech - REAK_TISHE or dlitelnost(f) < 0.3:
-                os.path.exists(f) and os.remove(f)
-                continue
-        except (OSError, subprocess.SubprocessError):
-            continue
-        os.utime(f, (1, 1))                                   # свежее — первым на очереди
-        ryadom = ' '.join(bez_pometok(tekst[max(0, m.start() - 60):m.start()]).split()[-6:] + ['…'] + bez_pometok(tekst[m.end():m.end() + 60]).split()[:6])
-        vse.append({'f': os.path.basename(f), 'g': g, 't': t, 'ryadom': ryadom, 'kogda': time.strftime('%d.%m.%Y %H:%M')})
-        n += 1
-        svoi = [x for x in vse if x['t'] == t and x.get('g') == g]
-        for x in svoi[:-ZHIVYH_NA_POMETKU] + (vse[:-ZHIVYH_MAKS] if len(vse) > ZHIVYH_MAKS else []):
-            if x in vse:
-                vse.remove(x)
-                try:
-                    os.remove(os.path.join(REAKCII_D, x['f']))
-                except OSError:
-                    pass
-    if n:
-        json_polozhit(os.path.join(REAKCII_D, 'zhivye.json'), vse)
-        reakcii_spisok()
-        log('реакции: поймано из рассказа %d, живых в запасе %d' % (n, len(vse)))
-    return n
+    L = [dict(x, f=os.path.join(REAKCII_D, os.path.basename(x['f'])), id=os.path.basename(x['f'])[:-4]) for x in reakcii_zhivye() if x.get('g') == g]
+    return sorted([x for x in L if os.path.exists(x['f'])], key=lambda x: os.path.getmtime(x['f']))
 
 
 # 28.12, он: «каждая её фраза это произведение искусства и деньги… чтобы эфир не потерял ни одну». Рассказ лежит на диске со звуком, пока не
@@ -657,22 +545,6 @@ class Seyf:
                 del self.d[uid]
 
 
-RAZBOR_MAKS = 200
-
-
-def razbor_otlozhit(put, tekst):
-    """Сервис не дал времени знаков — рассказ целиком в папку: после эфира разберём по тексту и самому звуку."""
-    d = os.path.join(REAKCII_D, 'razobrat')
-    os.makedirs(d, exist_ok=True)
-    zhdut = sorted(f for f in os.listdir(d) if f.endswith('.mp3'))
-    for f in zhdut[:max(0, len(zhdut) - RAZBOR_MAKS + 1)]:
-        for x in (f, f[:-4] + '.json'):
-            os.path.exists(os.path.join(d, x)) and os.remove(os.path.join(d, x))
-    n = os.path.join(d, '%d' % time.time_ns())
-    json_polozhit(n + '.json', {'t': tekst})
-    shutil.copyfile(put, n + '.mp3')
-
-
 def slova_so_vremenem(put):
     """Whisper (Groq): [(слово, с, по)] или None — нет ключа, связи или лимит."""
     b = uuid.uuid4().hex
@@ -689,96 +561,158 @@ def slova_so_vremenem(put):
         return None
 
 
-def znaki_po_slovam(tekst, slova, dlit):
-    """Время каждого знака текста по расслышанным словам: слова сошлись — на них стоим, всё между ними (пометки, смех) — в промежутке."""
-    chisto = lambda w: re.sub(r'\W', '', w).lower()
-    v_pometke = [m.span() for m in POMETKA_RE.finditer(tekst)]
-    T = [m for m in re.finditer(r"[\w'’]+", tekst) if not any(a <= m.start() < b for a, b in v_pometke)]
-    sm = difflib.SequenceMatcher(None, [chisto(m[0]) for m in T], [chisto(w) for w, _, _ in slova], autojunk=False)
-    para = {i + n: j + n for i, j, l in sm.get_matching_blocks() for n in range(l)}
-    if len(para) < 0.6 * max(1, len(T)):
-        return None
-    vremya_ = [None] * len(tekst)
-    for i, m in enumerate(T):
-        if i in para:
-            _, a, b = slova[para[i]]
-            for n in range(len(m[0])):
-                vremya_[m.start() + n] = (a + (b - a) * n / len(m[0]), a + (b - a) * (n + 1) / len(m[0]))
-    # пометка, у которой соседнее слово не расслышано, — границы не точны: такую не вырезать
-    for a, b in v_pometke:
-        sosedi = [next((i for i in range(len(T) - 1, -1, -1) if T[i].end() <= a), None), next((i for i in range(len(T)) if T[i].start() >= b), None)]
-        if any(i is not None and i not in para for i in sosedi):
-            tekst = tekst[:a] + ' ' * (b - a) + tekst[b:]
-    out, posl, i = [], 0.0, 0
-    while i < len(tekst):
-        if vremya_[i]:
-            out.append((tekst[i], *vremya_[i]))
-            posl, i = max(posl, vremya_[i][1]), i + 1
+# --- чистая вырезка (28.12, его ухо: «грязно вырезаны, задеты куски»). Записи Дарии под лупой: настоящий звук — смех, фырканье, визг — отделён
+# от слов полной тишиной с обеих сторон, а время слов у распознавателя гуляет на полсекунды. Поэтому режем только по тишине, а не по словам,
+# и каждый кусок слушаем отдельно: расслышалось слово рассказа — кусок не берём. Лучше пропустить звук, чем взять грязный.
+TISHINA_DB, TISHINA_SEK = -58.0, 0.04
+ZVUK_OT, ZVUK_DO = 0.25, 3.5
+ZHIVYH_NA_POMETKU = 30
+MERESHITSYA = {'you', 'thank', 'thanks', 'bye', 'oh', 'ah', 'ha', 'hmm', 'mm', 'uh', 'so'}      # это распознаватель слышит и в смехе
+
+
+def ostrova(put):
+    """[(с, по, пик дБ)] — куски звука между полной тишиной, и средняя громкость речи."""
+    ff = shutil.which('ffmpeg')
+    b = subprocess.run([ff, '-v', 'error', '-i', put, '-ac', '1', '-ar', '16000', '-f', 's16le', '-'], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout if ff else b''
+    x = array.array('h', b[:len(b) // 2 * 2])
+    db = []
+    for i in range(0, len(x) - 159, 160):
+        db.append(10 * math.log10(sum(v * v for v in x[i:i + 160]) / 160 / 32768 ** 2 + 1e-12))
+    out, ot, tiho_ = [], None, 0
+    for i, v in enumerate(db + [-120.0] * int(TISHINA_SEK * 100 + 1)):
+        if v > TISHINA_DB:
+            ot, tiho_ = i if ot is None else ot, 0
+        elif ot is not None:
+            tiho_ += 1
+            if tiho_ >= TISHINA_SEK * 100:
+                a, b_ = ot, i - tiho_ + 1
+                out.append((a / 100, b_ / 100, max(db[a:b_])))
+                ot = None
+    gromkie = [v for v in db if v > TISHINA_DB]
+    return out, (10 * math.log10(sum(10 ** (v / 10) for v in gromkie) / len(gromkie)) if gromkie else -120.0)
+
+
+def chistoe_slovo(w):
+    return re.sub(r'\W', '', w).lower()
+
+
+def zvuki_mezhdu_slovami(put, tekst, slova):
+    """[(с, по, пометка, рядом)] — чистые звуки рассказа. slova — [(слово, с, по)] всего звука. None — слушать некому (нет связи)."""
+    O, rech = ostrova(put)
+    T = [m for m in re.finditer(r"[\w'’-]+", re.sub(POMETKA_RE, lambda m: ' ' * len(m[0]), tekst))]
+    svoi = {chistoe_slovo(p) for m in T for p in re.split('-', m[0]) if chistoe_slovo(p)}
+    vnutri = lambda o, zapas: [w for w in slova if o[0] - zapas <= w[1] and w[2] <= o[1] + zapas and 0.08 <= w[2] - w[1] <= 0.9]
+    vid = []                                                  # True — звук без слов
+    for o in O:
+        if not ZVUK_OT <= o[1] - o[0] <= ZVUK_DO or o[2] < rech or vnutri(o, 0.06):
+            vid.append(False)
             continue
-        j = next((n for n in range(i, len(tekst)) if vremya_[n]), len(tekst))
-        do = max(posl, vremya_[j][0] if j < len(tekst) else dlit)
-        # промежуток — пометкам; пробелы и знаки времени не занимают
-        p = [n for n in range(i, j) if any(a <= n < b for a, b in v_pometke) and tekst[n] != ' ' or tekst[n].isalnum()] or list(range(i, j))
-        shag, t = (do - posl) / len(p), posl
-        for n in range(i, j):
-            d = shag if n in p else 0.0
-            out.append((tekst[n], t, t + d))
-            t += d
-        posl, i = do, j
+        f = put[:-4] + '-uho%d.mp3' % (time.time_ns() % 10 ** 9)
+        try:
+            if not vyrezat(put, f, o[0], o[1]):
+                vid.append(False)
+                continue
+            u = slova_so_vremenem(f)
+        finally:
+            os.path.exists(f) and os.remove(f)
+        if u is None:
+            return None
+        uslyshal = [chistoe_slovo(p) for w, _, _ in u for p in re.split(r'[-\s]', w) if chistoe_slovo(p)]
+        vid.append(set(uslyshal) <= MERESHITSYA or not set(uslyshal) & svoi)
+    # слова — по островам речи; попавшее на звук (распознаватель ошибся во времени) — в следующую речь
+    mesto = {}
+    for w in slova:
+        c = (w[1] + w[2]) / 2
+        i = next((i for i, o in enumerate(O) if c <= o[1]), len(O) - 1)
+        while i < len(O) - 1 and vid[i]:
+            i += 1
+        mesto.setdefault(i, []).append(w[0])
+    ch = [chistoe_slovo(m[0]) for m in T]
+    poryadok = [(i, chistoe_slovo(w)) for i in sorted(mesto) for w in mesto[i]]
+    sm = difflib.SequenceMatcher(None, ch, [w for _, w in poryadok], autojunk=False)
+    para = [(a + n, poryadok[b + n][0]) for a, b, l in sm.get_matching_blocks() for n in range(l)]      # (слово текста, остров)
+    out = []
+    for i, o in enumerate(O):
+        if not vid[i]:
+            continue
+        do, posle = [n for n, k in para if k < i], [n for n, k in para if k > i]
+        a, b = T[max(do)].end() if do else 0, T[min(posle)].start() if posle else len(tekst)
+        P = [m[0] for m in POMETKA_RE.finditer(tekst, a, max(a, b)) if not PODACHA_RE.match(m[0])]
+        if not P and len(do) and max(do):                     # соседнее слово расслышано не там — пометка на одно слово левее
+            P = [m[0] for m in POMETKA_RE.finditer(tekst, T[max(do) - 1].end(), max(a, b)) if not PODACHA_RE.match(m[0])]
+        if P:                                                 # пометка на этом месте есть — это её звук, а не случайный вдох
+            out.append((o[0], o[1], ''.join(P[:2]), ' '.join(bez_pometok(tekst[max(0, a - 60):a]).split()[-6:] + ['…'] + bez_pometok(tekst[b:b + 60]).split()[:6])))
     return out
 
 
-def reakcii_razobrat(skolko=99):
-    """После эфира: отложенные рассказы → слова с временем → вырезки. Сколько поймано."""
-    d, n = os.path.join(REAKCII_D, 'razobrat'), 0
-    zhdut = sorted(f[:-4] for f in os.listdir(d) if f.endswith('.mp3')) if os.path.isdir(d) else []
-    for f in zhdut[:skolko]:
-        put = os.path.join(d, f)
-        try:
-            tekst = json.load(open(put + '.json', encoding='utf-8'))['t']
-        except (OSError, ValueError, KeyError):
-            tekst = ''
-        if POMETKA_RE.search(tekst):
-            slova = slova_so_vremenem(put + '.mp3')
-            if slova is None:
-                break                                         # связи нет — разберём в другой раз
-            n += reakcii_pojmat(put + '.mp3', znaki_po_slovam(tekst, slova, dlitelnost(put + '.mp3'))) or 0
-        for x in ('.mp3', '.json'):
-            os.path.exists(put + x) and os.remove(put + x)
-    return n
+def vyrezat(put, kuda, ot, po):
+    """Кусок между двумя тишинами — с запасом в саму тишину, чтобы не срезать ни начала, ни хвоста."""
+    try:
+        d = po - ot + 0.04
+        return subprocess.run([shutil.which('ffmpeg') or 'ffmpeg', '-v', 'error', '-y', '-i', put, '-af', 'atrim=%.3f:%.3f,asetpts=PTS-STARTPTS,afade=t=in:d=0.008,afade=t=out:st=%.3f:d=0.015'
+                               % (max(0.0, ot - 0.02), po + 0.02, max(0.0, d - 0.015)), '-c:a', 'libmp3lame', '-b:a', '128k', kuda],
+                              stdin=subprocess.DEVNULL, timeout=30).returncode == 0 and os.path.getsize(kuda) > 500
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
-def reakcii_zapisat(skolko=99):
-    """Записать недостающие. Сколько записано сейчас."""
-    n = 0
+def slova_iz_znakov(znaki):
+    """Время знаков сервиса → [(слово, с, по)]; пометки — не слова."""
+    if not znaki or any(len(c) != 1 for c, _, _ in znaki):
+        return None
+    t = re.sub(POMETKA_RE, lambda m: ' ' * len(m[0]), ''.join(c for c, _, _ in znaki))
+    return [(m[0], znaki[m.start()][1], znaki[m.end() - 1][2]) for m in re.finditer(r"[\w'’]+", t)]
+
+
+def razbor_zhdut():
+    """Озвученные порции с пометками, которых ещё не разбирали: [(файл сейфа, номер)]. Ничего, кроме отметки, во время эфира не делается."""
+    L = []
+    for f in sorted(os.listdir(SEYF_D)) if os.path.isdir(SEYF_D) else []:
+        if f.endswith('.json'):
+            try:
+                x = json.load(open(os.path.join(SEYF_D, f), encoding='utf-8'))
+                if x['sost'] != 'zhdet':
+                    L += [(f, i) for i, p in enumerate(x['porcii']) if p.get('zvuk') and 'razobrano' not in p and any(POMETKA_RE.search(v) for v in p['zhiv'].values())]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass
+    return L
+
+
+def razobrat(skazat=lambda t: None):
+    """После эфира, когда он согласен. Сколько звуков поймано; -1 — слушать некому (нет ключа Groq или связи), остальное ждёт."""
+    n, zhdut = 0, razbor_zhdut()
+    vse = reakcii_zhivye()
     os.makedirs(REAKCII_D, exist_ok=True)
-    for t in reakcii_vse():
-        g = rasskaz_golos(t)
-        if not g or n >= skolko:
-            break
-        f = reakciya_fayl(t, g)
-        if os.path.exists(f):
-            continue
-        if not rasskaz_sintez(t, f + '.tmp.mp3', g):
-            break
-        os.replace(f + '.tmp.mp3', f)
-        n += 1
-    if n:
-        reakcii_spisok()
-        log('реакции: записано новых %d' % n)
+    try:
+        g = open(RASSKAZ_F).read().strip()
+    except OSError:
+        g = RASSKAZ_ID
+    for nomer, (f, i) in enumerate(zhdut, 1):
+        x = json.load(open(os.path.join(SEYF_D, f), encoding='utf-8'))
+        p = x['porcii'][i]
+        put = os.path.join(SEYF_D, p['zvuk']['f'])
+        tekst = ' '.join(p['zhiv'].get(q, q) for q in p['predl'])
+        naydeno = []
+        if os.path.exists(put):
+            slova = slova_iz_znakov(p.get('znaki')) or slova_so_vremenem(put)
+            naydeno = zvuki_mezhdu_slovami(put, tekst, slova) if slova is not None else None
+            if naydeno is None:
+                return -1 if not n else n
+        for ot, po, t, ryadom in naydeno:
+            kuda = 'zh%d.mp3' % time.time_ns()
+            if not vyrezat(put, os.path.join(REAKCII_D, kuda), ot, po):
+                continue
+            os.utime(os.path.join(REAKCII_D, kuda), (1, 1))      # новое — первым на очереди
+            vse.append({'f': kuda, 'g': g, 't': t, 'ryadom': ryadom, 'kogda': time.strftime('%d.%m.%Y %H:%M', time.localtime(x['t'])), 'sek': round(po - ot, 2)})
+            n += 1
+            for y in [y for y in vse if y['t'] == t and y.get('g') == g][:-ZHIVYH_NA_POMETKU]:
+                vse.remove(y)                                 # из запаса — не из сейфа: сам рассказ цел
+                os.path.exists(os.path.join(REAKCII_D, y['f'])) and os.remove(os.path.join(REAKCII_D, y['f']))
+        json_polozhit(os.path.join(REAKCII_D, 'zhivye.json'), vse)
+        p['razobrano'] = len(naydeno)
+        json_polozhit(os.path.join(SEYF_D, f), x)
+        skazat('%d из %d: поймано %d' % (nomer, len(zhdut), n))
     return n
-
-
-def reakcii_fonom(g=None):
-    reakcii_spisok()
-    while True:
-        try:
-            reakcii_zapisat(5)
-            if g is None or not g.efir_bylo:                  # эфир кончился — разобрать отложенное
-                reakcii_razobrat(5)
-        except Exception as e:
-            log('реакции:', type(e).__name__, str(e)[:80])
-        time.sleep(60)
 
 
 def rasskaz_nachala(predl, znaki):
@@ -2197,7 +2131,7 @@ class Golos:
         self.perebil_uchten = 0.0
         self.upr = {}              # 22.12: uid → как идёт упрямая реплика (запинки, вздохи, когда пробовать)
         self.reak_posl = []
-        self.seyf, self.seyf_t, self.efir_videl, self.vozvrashchat = Seyf(), 0.0, False, 0.0
+        self.seyf, self.seyf_t, self.efir_videl, self.predlozheno = Seyf(), 0.0, False, None
         self.perebita = {}         # uid рассказа → сколько раз перебили на первой секунде (28.12)
         self.ved_ostatok = None    # uid реплики соведущей, оборванной Александром: остаток договорит после тишины
         self.perevod_t = 0.0       # когда договорена последняя порция перевода
@@ -2725,6 +2659,7 @@ class Golos:
             svobodno = not any(x.golos in VEDY for x in self.q) and self.igrok is None
         if self.efir_videl and self.ne_efir_t and now - self.ne_efir_t > SEYF_OBRYV:      # эфир кончился: в пустой зал не рассказывать
             staroe = {x.uid for x in self.q if x.seyf and x.t < self.ne_efir_t}
+            self.predlozhit_razbor()
             if staroe:
                 self.vybrosit(lambda x: x.uid in staroe)
                 log('эфир кончился — не прозвучало рассказов: %d, записи в %s' % (len(staroe), SEYF_D))
@@ -2750,6 +2685,19 @@ class Golos:
                 os.remove(VED_ZHDUT)
         except OSError:
             pass
+
+    def predlozhit_razbor(self):
+        """Эфир кончился: один раз сказать ему в ухо, что есть что разобрать. Сама ничего не запускает."""
+        if self.predlozheno == self.ne_efir_t:
+            return
+        self.predlozheno = self.ne_efir_t
+        n = len(razbor_zhdut())
+        if n:
+            imya = '%d.uho' % time.time_ns()
+            with open(os.path.join(Q, imya + '.tmp'), 'w', encoding='utf-8') as f:
+                f.write('После эфира можно разобрать рассказы соведущей на живые реакции, их накопилось %d. Скажи: разбери реакции.' % n)
+            os.replace(os.path.join(Q, imya + '.tmp'), os.path.join(Q, imya))
+            log('предложил разобрать рассказы: %d' % n)
 
     def seyf_vernut(self, uid, x):
         novye, pervyy = [], not any(p['skazana'] for p in x['porcii'])
@@ -3018,16 +2966,17 @@ class Golos:
         if not k.reak and (n > REAK_RAZ or not n and not gotovy):
             return False                                      # уже ждала своего момента (или записей ещё нет) — дальше как обычно
         R, svezhie = [], [x for x in gotovy[:max(4, len(gotovy) // 2)] if x['id'] not in self.reak_posl] or gotovy
-        for x in random.sample(svezhie, min(len(svezhie), random.choice((1, 1, 2, 2, 3)))):
+        for x in random.sample(svezhie, min(len(svezhie), 1)):      # 28.12, он: одна реакция, не 1–3
             put = os.path.join(MP3, 'reak-%d.mp3' % time.time_ns())
             try:
                 shutil.copyfile(x['f'], put)
                 os.utime(x['f'])
-                r = Kusok(bez_pometok(x['t']) or 'Ah', k.uid, k.t, False)
+                r = Kusok('Ah', k.uid, k.t, False)
                 r.golos, r.vid, r.uho, r.reak, r.otvet = k.golos, k.vid, k.uho, True, k.otvet
                 r.mp3[r.temp], r.dlit[r.temp], r.nachala[r.temp] = put, self.dlit_f(put), [0.0]
                 R.append(r)
                 self.reak_posl = (self.reak_posl + [x['id']])[-4:]
+                podpis = x['t']
             except OSError:
                 pass
         self.stop_igrok()
@@ -3045,7 +2994,7 @@ class Golos:
             del self.perebita[u]
         self.ved_ostatok = None if R else k.uid
         self.ved_zhdu, self.srez_ved = None, 0.0
-        log('перебили на первой секунде (%d-й раз) — %s' % (n + 1, 'заново, сперва: ' + ' + '.join(r.tekst for r in R) if R else 'больше не лезет: дождётся тишины и начнёт с начала'))
+        log('перебили на первой секунде (%d-й раз) — %s' % (n + 1, 'заново, сперва: ' + podpis if R else 'больше не лезет: дождётся тишины и начнёт с начала'))
         return True
 
     @staticmethod
@@ -3588,13 +3537,6 @@ class Golos:
                 nachala = nachala or razmetka(k.predl, getattr(self.sintez, 'metki', None), dlit)
                 if k.seyf and iz_servisa:
                     self.seyf.zvuk(k, put, k.tochno, nachala, dlit, zhivoy)
-                if zh and iz_servisa and k.vid == 'ved':
-                    kop = put[:-4] + '-kop.mp3'      # вырезать — своим потоком, со своей копии: рассказ не ждёт
-                    try:
-                        shutil.copyfile(put, kop)
-                        threading.Thread(target=self.pojmat, args=(kop, zhivoy, zh), daemon=True).start()
-                    except OSError:
-                        pass
             sob = getattr(self.sintez, 'metki', None) if ok else None
             with self.cv:
                 k.mp3[temp] = put if ok else (PUSTO if ok is None else False)
@@ -3618,18 +3560,6 @@ class Golos:
                 self.cv.notify_all()
             if pervyy:
                 metka('sintez', k.uid, '%.2f' % (time.time() - t0))
-
-    @staticmethod
-    def pojmat(kop, znaki, tekst=''):
-        try:
-            if not znaki or any(len(c) != 1 for c, _, _ in znaki) or bez_pometok(''.join(c for c, _, _ in znaki)).split() != bez_pometok(tekst).split():
-                razbor_otlozhit(kop, tekst)                   # времени нет или оно не от этого текста
-            else:
-                reakcii_pojmat(kop, znaki)
-        except Exception as e:
-            log('реакции: не вырезал —', type(e).__name__, str(e)[:80])
-        finally:
-            os.path.exists(kop) and os.remove(kop)
 
     def gotovyy(self, tekst, temp, put, golos=None):
         """Синтез с кэшем: короткая фраза, уже сказанная раньше, берётся
@@ -3788,7 +3718,6 @@ def demon():
     for _ in range(POTOKOV_SINTEZA):
         threading.Thread(target=g.gotovit, daemon=True).start()
     threading.Thread(target=g.progret, daemon=True).start()
-    threading.Thread(target=reakcii_fonom, args=(g,), daemon=True).start()
     threading.Thread(target=g.slushat_mik, daemon=True).start()
     st = versii()
     n = 0
@@ -3879,10 +3808,35 @@ if __name__ == '__main__':
             ves = sum(os.path.getsize(os.path.join(SEYF_D, f)) for f in os.listdir(SEYF_D)) if L else 0
             print('Рассказов %d, не прозвучало %d. Записи: %s — %d МБ, свободно в шлеме %d ГБ. Ничего не стирается.' % (len(L), sum(x['sost'] != 'skazan' for x in L), SEYF_D, ves >> 20, shutil.disk_usage('/').free >> 30))
             sys.exit(0)
+        elif b and b[0] == 'razobrat':
+            zh = len(razbor_zhdut())
+            if not zh:
+                print('Разбирать нечего: новых рассказов с пометками нет.')
+                sys.exit(0)
+            print('Рассказов на разбор: %d.' % zh, flush=True)
+            n = razobrat(lambda t: print('  ' + t, flush=True))
+            print('Слушать некому: нет ключа Groq или связи. Рассказы целы, разберу в другой раз.' if n < 0 else
+                  'Чистых реакций поймано %d, всего в запасе %d. Послушать: golos rasskaz reakcii slushat; не нравится — golos rasskaz reakcii ubrat НОМЕР.' % (n, len(reakcii_gotovy())))
+            sys.exit(0)
         elif b and b[0] == 'reakcii':
-            n = reakcii_zapisat()
-            reakcii_razobrat()
-            print('Реакций записано %d из %d (новых %d), поймано живых %d.' % (len(reakcii_gotovy()) - len(reakcii_zhivye()), len(reakcii_vse()), n, len(reakcii_zhivye())))
+            L = sorted(reakcii_gotovy(), key=lambda x: x['id'])
+            nom = [int(y) for y in b[2:] if y.isdigit() and 1 <= int(y) <= len(L)]
+            if b[1:2] == ['ubrat'] and nom:
+                ub = [L[i - 1] for i in nom]
+                json_polozhit(os.path.join(REAKCII_D, 'zhivye.json'), [x for x in reakcii_zhivye() if x['f'][:-4] not in {y['id'] for y in ub}])
+                for x in ub:
+                    os.remove(x['f'])
+                print('Убрал: ' + ', '.join(x['t'] for x in ub) + '. Сами рассказы целы. Номера сдвинулись.')
+                sys.exit(0)
+            for i, x in enumerate(L, 1):
+                if b[1:2] == ['slushat'] and nom and i not in nom:
+                    continue
+                print('%d) %s %s с — %s — «%s»' % (i, x['t'], x.get('sek', ''), x['kogda'], x['ryadom']), flush=True)
+                if b[1:2] == ['slushat']:
+                    subprocess.run([PLAY, x['f']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    time.sleep(0.6)
+            print('Реакций в запасе %d, рассказов ждёт разбора %d.' % (len(L), len(razbor_zhdut())))
+            sys.exit(0)
         elif b and b[0] == 'proba':
             g, t = rasskaz_golos(), ' '.join(b[1:]) or '[whispers] Dear readers... [gasps] it WORKS! [laughs] Oh, turn the page!'
             put = os.path.join(MP3, 'rasskaz-proba.mp3')
@@ -3892,7 +3846,7 @@ if __name__ == '__main__':
                 subprocess.run([PLAY, put], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             print('Живой голос ответил.' if ok else 'Не вышло: причина строкой выше.' if g else 'Живой голос выключен, нет ключа или потолок вечера.')
         elif b:
-            print('golos rasskaz vkl [ID] | vykl | model turbo|v4 | temp 60–130 | potolok N | proba | reakcii | arhiv — живой голос её рассказа')
+            print('golos rasskaz vkl [ID] | vykl | model turbo|v4 | temp 60–130 | potolok N | proba | razobrat | reakcii [slushat|ubrat N] | arhiv — живой голос её рассказа')
             sys.exit(1)
         v, p, m = rasskaz_schyot()
         print('Живой голос рассказчицы: %s, модель %s, темп %d%%. За этот вечер %d знаков из %d (%s), за месяц %d (%s).' % (
