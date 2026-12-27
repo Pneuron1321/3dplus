@@ -24,6 +24,8 @@
   gosti gromkost 80       — гости в шлеме, % (0–300; тихий голос гостя мост и так выравнивает сам)
   gosti efir 100          — гости в эфире, % (0–200)
   gosti kartinka vkl | vykl — картинка эфира гостям (выкл — только звук: раздача тесная)
+  gosti twitch vkl | vykl — гости смотрят картинку плеером Twitch: полное качество, отстаёт на секунды, голоса вживую
+                            (мост 2.8.45; vykl — маленькая картинка сразу из шлема; гость может выбрать и сам)
   gosti eho 0.25          — заслонка эха (0 — выкл), gosti eho db 10 — насколько глушить
   gosti tunnel            — сам туннель и голос «гость ждёт» (запускает gosti start)
 Адрес туннеля и ссылки — как ключи: не печатать, не читать вслух, не в кадр (консоль бывает в эфире);
@@ -53,6 +55,8 @@ SOST = os.environ.get('GOSTI_SOST', '/tmp/gosti.json')
 LOG = os.environ.get('GOSTI_LOG', '/tmp/gosti-tunnel.log')
 TOKEN = os.environ.get('GOSTI_TOKEN', '/root/.gosti-tunnel')          # секрет: не печатать
 ADRES_F = os.environ.get('GOSTI_ADRES', '/root/.gosti-adres')
+KANAL_F = os.environ.get('USHI_KANAL', '/root/.twitch-kanal')
+BEZ_TV = os.environ.get('GOSTI_BEZ_TV', '/root/.gosti-bez-twitch')          # есть файл — картинка гостям только из шлема
 GOLOS_Q = os.environ.get('GOSTI_GOLOS_Q', '/tmp/golos/q')
 CLOUDFLARED = os.environ.get('GOSTI_CLOUDFLARED', '')
 SEK = float(os.environ.get('GOSTI_SEK', 1))
@@ -128,6 +132,25 @@ def cloudflared():
 
 
 # ---------- туннель (демон) ----------
+
+def kanal_twitch():
+    """Канал для плеера у гостей (27.12: «качественная картинка как на твиче… главное что голос в реальном времени»); '' — не показывать."""
+    if os.path.exists(BEZ_TV):
+        return ''
+    try:
+        k = open(KANAL_F, encoding='utf-8').read().split()
+    except OSError:
+        return ''
+    k = k[0].lstrip('#').lower() if k else ''
+    return k if re.fullmatch(r'[a-z0-9_]{3,25}', k) else ''
+
+
+def kanal_otdat(r):
+    """Мост забывает канал при перезапуске; старый мост (до 2.8.45) о нём не знает — не трогаем."""
+    k = (r or {}).get('komnata') or {}
+    if (r or {}).get('idyot') and 'twitch' in k and (k['twitch'] or '') != kanal_twitch():
+        most_ili('/gosti/nastroyka?' + urllib.parse.urlencode({'twitch': kanal_twitch() or '-'}))      # «-» — убрать: пустое значение в адресе теряется
+
 
 class Tunnel:
     def __init__(self):
@@ -215,6 +238,7 @@ class Tunnel:
             if not self.adres or self.stop:
                 continue
             r = most_ili('/gosti')
+            kanal_otdat(r)
             if r and r.get('idyot') and not (r.get('komnata') or {}).get('tunnel'):
                 if self.otdat(self.adres):
                     log('туннель: мост перезапускался — адрес отдан снова')
@@ -512,6 +536,18 @@ def main(a):
     if c in ('gromkost', 'efir') and ost and ost[0].isdigit():
         g = int(ost[0]) / 100
         return nastroyka(**({'shlem': min(g, 3.0)} if c == 'gromkost' else {'efir': min(g, 2.0)}))
+    if c == 'twitch' and ost and ost[0] in ('vkl', 'vykl'):
+        if ost[0] == 'vykl':
+            open(BEZ_TV, 'w').close()
+        elif os.path.exists(BEZ_TV):
+            os.remove(BEZ_TV)
+        r = most_ili('/gosti')
+        if r and r.get('idyot') and 'twitch' not in (r.get('komnata') or {}):
+            print('Этот мост картинку Twitch гостям не умеет: нужна версия 2.8.45.'); return 1
+        kanal_otdat(r)
+        print('Гости смотрят маленькую картинку из шлема.' if ost[0] == 'vykl' else 'Гости смотрят картинку с Twitch: полное качество, голоса вживую.' if kanal_twitch()
+              else 'Канал Twitch не задан: chat kanal twitch ИМЯ.')
+        return 0
     if c == 'kartinka' and ost and ost[0] in ('vkl', 'vykl'):
         return nastroyka(kartinka='1' if ost[0] == 'vkl' else '0')
     if c == 'eho' and ost:
