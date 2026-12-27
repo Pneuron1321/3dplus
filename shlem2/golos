@@ -782,6 +782,7 @@ METKA_POLYA = '\u2063\u2063\u2063'
 POLYA_GROMKOST = 0.5
 # 24.12: миг соведущей — чуть медленнее обычного (метка невидимая, ставит vedushchiy)
 METKA_MEDL = '\u2064\u2064\u2064'
+METKA_ZHIV = '\u2062\u2060\u2062'                                             # 28.12: её рассказ, хоть и без единой пометки, — живым голосом
 MEDL_PCT = -10
 UPR_ITOG = os.environ.get('GOLOS_UPR_ITOG', '/tmp/golos.upryamaya.jsonl')
 UPR_PAUZA = 0.9                    # с: после обрыва раньше не лезет
@@ -2325,14 +2326,15 @@ class Golos:
             tekst, v_uho = tolko_v_uho(tekst)
         brit, upr, vzdoh, polya = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw, METKA_POLYA in raw
         otvet = METKA_OTVET in raw and vid in ('ved', 'vedu')
-        pometki = []
+        pometki, zhivaya = [], False
         if vid in ('ved', 'vedu'):         # пометки — одним знаком, прилипшим к слову: разбор на предложения их не заметит
             if vid == 'ved' and not polya and not vzdoh and os.path.exists(RASSKAZ_F):
                 def spryatat(m):
                     pometki.append(m.group(0))
                     return chr(0xE100 + len(pometki) - 1)
                 tekst = re.sub('([\ue100-\ue1ff])\\s+', r'\1', POMETKA_RE.sub(spryatat, re.sub('[\ue100-\ue1ff]', '', tekst), count=40))
-            tekst = bez_pometok(re.sub(r'\.{3,}', '…', tekst) if pometki else tekst)      # многоточие — даровая пауза, для живого голоса его беречь
+            zhivaya = vid == 'ved' and METKA_ZHIV in raw and not polya and not vzdoh and os.path.exists(RASSKAZ_F)
+            tekst = bez_pometok(re.sub(r'\.{3,}', '…', tekst) if pometki or zhivaya else tekst)      # многоточие — даровая пауза, для живого голоса его беречь
         tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2064]', '', tekst)))   # 06.11: без обращений по имени
         s_pometkami, tekst = tekst, re.sub('[\ue100-\ue1ff]', '', tekst)
         if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
@@ -2360,7 +2362,7 @@ class Golos:
         dalshe = vid == 'potok'            # продолжение ответа рации: не начало
         ps = porcii(tekst, pervyy=0 if dalshe or vid in ('ved', 'vedu') and not otvet else 100, fraza=otvet)      # 24.12: у соведущей первая порция — не обрывок до запятой («Искала,» — и тишина)
         zhiv, podacha = {}, next((x for x in pometki[:1] if PODACHA_RE.match(x) and s_pometkami[:1] == '\ue100'), '')
-        if pometki and re.search(r'\w', tekst):
+        if (pometki or zhivaya) and re.search(r'\w', tekst):
             polnye = porcii(s_pometkami, pervyy=0, predely=(RASSKAZ_PORCIYA,))
             chisto = lambda f: re.sub('[\ue100-\ue1ff]', '', f).strip()
             ps = [[chisto(f) for f in p if re.search(r'\w', chisto(f))] for p in polnye]
