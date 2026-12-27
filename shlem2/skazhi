@@ -64,7 +64,7 @@ def ochered(t0):
 
 def stary(text):
     """Как раньше, без демона: синтез программой edge-tts и play-audio."""
-    parts = kuski(text)
+    parts = kuski(re.sub(r"\[[A-Za-z][A-Za-z' ,-]{1,40}\]\s*", '', text))      # пометки живого голоса обычный прочёл бы вслух
     if not parts:
         return 0
     t0 = time.time()
