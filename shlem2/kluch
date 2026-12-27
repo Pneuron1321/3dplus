@@ -54,7 +54,7 @@ if [ "$1" = eleven ]; then
   c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H @"$h" https://api.elevenlabs.io/v1/user)
   rm -f "$h"
   case "$c" in
-    200) echo "Ключ ElevenLabs сохранён и работает. Буфер очищен. Дальше: golos moy ID_ГОЛОСА." ;;
+    200) echo "Ключ ElevenLabs сохранён и работает. Буфер очищен. Голос рассказчицы: golos rasskaz vkl." ;;
     401) echo "Ключ сохранён, но ElevenLabs его не принял (401). Скопируй ключ заново." ;;
     *) echo "Ключ сохранён; ElevenLabs не ответил (код $c) — проверь интернет." ;;
   esac

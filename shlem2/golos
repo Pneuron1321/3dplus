@@ -205,6 +205,105 @@ def eleven_sintez(tekst, temp, put, golos_id):
             return True
     os.replace(syroy, put)
     return True
+# 27.12 (Александр): соведущая в роли рассказчицы — живым голосом ElevenLabs, ответы ему — прежним (Ава). Живой кусок узнаётся по пометкам
+# в скобках прямо в тексте: «[gasps] He JUMPS!»; в субтитры, дневник и перевод они не попадают. Не вышло, кончились кредиты или дневной
+# потолок — та же фраза голосом Авы, без пометок. Включить — `golos rasskaz vkl` (/root/.golos-rasskaz, ID голоса), ключ — тот же `kluch eleven`.
+RASSKAZ_F = os.environ.get('GOLOS_RASSKAZ', '/root/.golos-rasskaz')
+RASSKAZ_SCHYOT = os.environ.get('GOLOS_RASSKAZ_SCHYOT', '/root/.golos-rasskaz-schyot')      # {"potolok": N, "dni": {"2026-12-27": кредитов}}
+RASSKAZ_ID = 'vgY2u4uMeJ27m87AxkPi'                      # выбрал он, 27.12
+RASSKAZ_MODEL = os.environ.get('GOLOS_RASSKAZ_MODEL', 'eleven_v4_turbo')
+RASSKAZ_POTOLOK = 8000                                   # кредитов за вечер; у Turbo через API знак — полкредита
+RASSKAZ_PORCIYA = 300
+POMETKA_RE = re.compile(r"\[([A-Za-z][A-Za-z' ,-]{1,40})\]")
+_rasskaz_otdyh = [0.0]
+_rasskaz_zamok = threading.Lock()
+
+
+def bez_pometok(t):
+    return re.sub(r'\s+([.,!?…])', r'\1', re.sub(r'[ \t]{2,}', ' ', POMETKA_RE.sub(' ', t))).strip() if POMETKA_RE.search(t) else t
+
+
+def rasskaz_schyot(plyus=0, potolok=None):
+    """(за этот вечер, потолок, за месяц) в кредитах; plyus — добавить. Вечер кончается в десять утра: эфир идёт за полночь."""
+    with _rasskaz_zamok:
+        try:
+            d = json.load(open(RASSKAZ_SCHYOT))
+            dni = {str(k): float(v) for k, v in d['dni'].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            d, dni = {}, {}
+        den = time.strftime('%Y-%m-%d', time.localtime(time.time() - 10 * 3600))
+        predel = potolok if potolok is not None else d.get('potolok') if isinstance(d.get('potolok'), (int, float)) else RASSKAZ_POTOLOK
+        if plyus or potolok is not None:
+            dni[den] = round(dni.get(den, 0) + plyus, 1)
+            with open(RASSKAZ_SCHYOT + '.tmp', 'w') as f:
+                json.dump({'potolok': predel, 'dni': dict(sorted(dni.items())[-90:])}, f)
+            os.replace(RASSKAZ_SCHYOT + '.tmp', RASSKAZ_SCHYOT)
+        return dni.get(den, 0), predel, sum(v for k, v in dni.items() if k[:7] == den[:7])
+
+
+def rasskaz_cena(tekst):
+    return len(tekst) * (0.5 if re.search('turbo|flash', RASSKAZ_MODEL) else 1)
+
+
+def rasskaz_golos(tekst=''):
+    """ID живого голоса, если он включён, есть ключ, сервис не отдыхает и вечер не упёрся в потолок; иначе None."""
+    try:
+        g = open(RASSKAZ_F).read().strip()
+    except OSError:
+        return None
+    if not re.fullmatch(r'[A-Za-z0-9]{8,40}', g) or time.time() < _rasskaz_otdyh[0] or not os.path.exists(ELEVEN_KEY):
+        return None
+    bylo, predel, _ = rasskaz_schyot()
+    if bylo + rasskaz_cena(tekst) > predel:
+        log('живой голос: потолок вечера %d — эта фраза прежним голосом' % predel)
+        return None
+    return g
+
+
+def rasskaz_sintez(tekst, put, golos_id):
+    """Живой голос с пометками. Настройки не шлём — звучит так, как он слышал на сайте. True — вышло."""
+    req = urllib.request.Request('%s/v1/text-to-speech/%s?output_format=mp3_44100_128' % (ELEVEN_URL, golos_id),
+                                 data=json.dumps({'text': tekst, 'model_id': RASSKAZ_MODEL}).encode(), method='POST',
+                                 headers={'xi-api-key': open(ELEVEN_KEY).read().strip(),
+                                          'Content-Type': 'application/json', 'Accept': 'audio/mpeg'})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            zvuk = r.read()
+            try:
+                cena = float(r.headers.get('character-cost') or '')      # сколько списали на самом деле
+            except ValueError:
+                cena = rasskaz_cena(tekst)
+        rasskaz_schyot(cena)
+        if not zvuk:
+            return False
+        with open(put, 'wb') as f:
+            f.write(zvuk)
+        return True
+    except urllib.error.HTTPError as e:
+        try:
+            prichina = str((json.loads(e.read()[:4000]).get('detail') or {}).get('status') or '')[:60]
+        except (ValueError, AttributeError, OSError):
+            prichina = ''
+        otdyh = ELEVEN_PAUZA if e.code in (401, 402, 403, 429) else 60
+        _rasskaz_otdyh[0] = time.time() + otdyh
+        log('живой голос: HTTP %d %s — прежним голосом, отдыхает %d с' % (e.code, prichina, otdyh))
+    except Exception as e:
+        _rasskaz_otdyh[0] = time.time() + 60
+        log('живой голос: %s — прежним голосом, отдыхает 60 с' % type(e).__name__)
+    return False
+
+
+def rasskaz_ostalos():
+    """Настоящий счётчик ElevenLabs: (потрачено, всего) или None (нет связи или у ключа нет права это читать)."""
+    try:
+        req = urllib.request.Request(ELEVEN_URL + '/v1/user/subscription', headers={'xi-api-key': open(ELEVEN_KEY).read().strip()})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.load(r)
+        return int(d['character_count']), int(d['character_limit'])
+    except Exception:
+        return None
+
+
 # Соведущая (12.10, Александр): свой голос — Серафина; темп, порции, очередь, эфир, субтитры — как у Авы.
 VOICE_VED = os.environ.get('GOLOS_VOICE_VED', 'en-US-AvaMultilingualNeural')
 VOICE_VED_BRIT = os.environ.get('GOLOS_VOICE_VED_BRIT', 'en-GB-SoniaNeural')   # 22.12: соведущая изредка шутит по-британски
@@ -294,7 +393,7 @@ SVOYA_KNOPKA = ('ved', 'vedu', 'zaranee', 'perev')      # «🔇 ГОЛОС ПЛ
 
 def klyuch_frazy(t):
     """По чему перевод находит свою фразу: первые знаки без пробелов, знаков и невидимых меток."""
-    return re.sub(r'\W+', '', str(t).lower())[:80]
+    return re.sub(r'\W+', '', bez_pometok(str(t)).lower())[:80]
 
 
 def po_angliyski(t):
@@ -1207,12 +1306,13 @@ class Kusok:
         self.vid = None           # откуда пришло: hook, pre, potok0, potok, ved… (потом — «новая ли это реплика»)
         self.popytok, self.zanovo, self.sboev = 0, 0.0, 0      # 27.12: синтез не вышел — ещё раз; мост не сыграл — ещё раз
         self.para = None          # перевод: uid её фразы, после которой он звучит
+        self.zhiv = {}            # 27.12: предложение → оно же с пометками для живого голоса
 
     def ostatok(self, predl):
         """Та же порция без сказанного: чья, кому, каким темпом, чей перевод — прежнее. (24.12: у оборванного перевода терялось, чей он, — и
         остаток выбрасывался.)"""
         k = Kusok(predl, self.uid, self.t, False, self.dosluh)
-        for x in ('bystro', 'golos', 'chat', 'uho', 'vid', 'pct', 'upr', 'vzdoh', 'polya', 'para'):
+        for x in ('bystro', 'golos', 'chat', 'uho', 'vid', 'pct', 'upr', 'vzdoh', 'polya', 'para', 'zhiv'):
             setattr(k, x, getattr(self, x))
         return k
 
@@ -1220,6 +1320,8 @@ class Kusok:
     def temp(self):
         if self.vid == 'sufler':
             return SUFLER_TEMP         # подсказка суфлёра — чуть медленнее: её повторяют
+        if self.zhiv:
+            return TEMP                # живой голос темпа не меняет: второй раз синтезировать — второй раз платить
         if self.pct:
             return rate_iz_procenta(self.pct)
         return BYSTREE if self.bystro else TEMP
@@ -1694,7 +1796,16 @@ class Golos:
             tekst, v_uho = tolko_v_uho(tekst)
         brit, upr, vzdoh, polya = METKA_BRIT in raw, METKA_UPR in raw, METKA_VZDOH in raw, METKA_POLYA in raw
         otvet = METKA_OTVET in raw and vid in ('ved', 'vedu')
+        pometki = []
+        if vid in ('ved', 'vedu'):         # пометки — одним знаком, прилипшим к слову: разбор на предложения их не заметит
+            if vid == 'ved' and not polya and not vzdoh and os.path.exists(RASSKAZ_F):
+                def spryatat(m):
+                    pometki.append(m.group(0))
+                    return chr(0xE100 + len(pometki) - 1)
+                tekst = re.sub('([\ue100-\ue1ff])\\s+', r'\1', POMETKA_RE.sub(spryatat, re.sub('[\ue100-\ue1ff]', '', tekst), count=40))
+            tekst = bez_pometok(re.sub(r'\.{3,}', '…', tekst) if pometki else tekst)      # многоточие — даровая пауза, для живого голоса его беречь
         tekst = bez_imeni(dlya_uha(re.sub('[\u2060-\u2064]', '', tekst)))   # 06.11: без обращений по имени
+        s_pometkami, tekst = tekst, re.sub('[\ue100-\ue1ff]', '', tekst)
         if vid in ('hook', 'potok0', 'potok', 'ved', 'joy'):
             otvet_v_dnevnik(vid, tekst)      # 04.12: «нет журнала моих ответов» — теперь есть, с датой
         klyuch = re.sub(r'\W+', '', tekst.lower())
@@ -1719,6 +1830,13 @@ class Golos:
         self.skazano = (self.skazano + [klyuch])[-20:]
         dalshe = vid == 'potok'            # продолжение ответа рации: не начало
         ps = porcii(tekst, pervyy=0 if dalshe or vid in ('ved', 'vedu') and not otvet else 100, fraza=otvet)      # 24.12: у соведущей первая порция — не обрывок до запятой («Искала,» — и тишина)
+        zhiv = {}
+        if pometki and re.search(r'\w', tekst):
+            polnye = porcii(s_pometkami, pervyy=0, predely=(RASSKAZ_PORCIYA,))
+            chisto = lambda f: re.sub('[\ue100-\ue1ff]', '', f).strip()
+            ps = [[chisto(f) for f in p if re.search(r'\w', chisto(f))] for p in polnye]
+            ps = [p for p in ps if p]
+            zhiv = {chisto(f): re.sub('[\ue100-\ue1ff]', lambda m: pometki[ord(m.group(0)) - 0xE100] + ' ', f).strip() for p in polnye for f in p}
         if not dalshe:
             metka('golos', ns, '%d кусков' % len(ps))
         # Ответ Александру (хук Stop, рация) и реплика соведущего (skazhi от vedushchiy — «.ved»):
@@ -1745,7 +1863,7 @@ class Golos:
                 if vid in ('ved', 'vedu'):
                     k.golos = VOICE_VED_BRIT if brit else VOICE_VED    # соведущая — своим голосом (12.10)
                 k.uho = vid in UHO_VIDY or v_uho
-                k.vid, k.otvet = vid, otvet
+                k.vid, k.otvet, k.zhiv = vid, otvet, zhiv
                 k.upr, k.vzdoh, k.polya = upr and vid == 'ved', vzdoh and vid == 'ved', polya and vid == 'ved'
                 if k.vzdoh:
                     k.dosluh = False
@@ -2741,7 +2859,12 @@ class Golos:
             tl = getattr(self.sintez, 'tl', None)
             if tl is not None:
                 tl.metki = None                # фраза из кэша — без чужих меток прошлого синтеза
-            ok = self.gotovyy(k.tekst, temp, put, k.golos or golos_perevoda(k))
+            ok = False
+            if k.zhiv:                         # её рассказ — живым голосом; не вышло — прежним, фраза не пропадёт
+                zh = ' '.join(k.zhiv.get(f, f) for f in k.predl)
+                g = rasskaz_golos(zh)
+                ok = bool(g) and rasskaz_sintez(zh, put, g)
+            ok = ok or self.gotovyy(k.tekst, temp, put, k.golos or golos_perevoda(k))
             nachala, dlit = None, 0.0
             if ok and (k.vzdoh or k.polya):
                 tishe(put, VZDOH_GROMKOST if k.vzdoh else POLYA_GROMKOST)
@@ -2990,6 +3113,38 @@ if __name__ == '__main__':
             os.environ['GOLOS_PEREZAPUSK'] = '1'
             os.execv(py, [py, ME] + a)
         sys.exit(proba(' '.join(a[1:]) or 'Привет, я Плюс. Так я звучу.'))
+    if a and a[0] == 'rasskaz':
+        b = a[1:]
+        if b and b[0] == 'vkl':
+            i = b[1] if len(b) > 1 else RASSKAZ_ID
+            if not re.fullmatch(r'[A-Za-z0-9]{8,40}', i):
+                print('ID голоса — латинские буквы и цифры.')
+                sys.exit(1)
+            with open(RASSKAZ_F, 'w') as f:
+                f.write(i + '\n')
+        elif b and b[0] == 'vykl':
+            if os.path.exists(RASSKAZ_F):
+                os.remove(RASSKAZ_F)
+        elif len(b) == 2 and b[0] == 'potolok' and b[1].isdigit():
+            rasskaz_schyot(potolok=int(b[1]))
+        elif b and b[0] == 'proba':
+            g, t = rasskaz_golos(), ' '.join(b[1:]) or '[whispers] Dear readers... [gasps] it WORKS! [laughs] Oh, turn the page!'
+            put = os.path.join(MP3, 'rasskaz-proba.mp3')
+            os.makedirs(MP3, exist_ok=True)
+            ok = bool(g) and rasskaz_sintez(t, put, g)
+            if ok:
+                subprocess.run([PLAY, put], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print('Живой голос ответил.' if ok else 'Не вышло — причина в /tmp/golos.log.')
+        elif b:
+            print('golos rasskaz vkl [ID] | vykl | potolok N | proba — живой голос её рассказа')
+            sys.exit(1)
+        v, p, m = rasskaz_schyot()
+        print('Живой голос рассказчицы: %s. За этот вечер %d кредитов из %d, за месяц %d.' % (
+            'выключен' if not os.path.exists(RASSKAZ_F) else 'включён' if os.path.exists(ELEVEN_KEY) else 'включён, но нет ключа (`! kluch eleven`)', v, p, m))
+        o = rasskaz_ostalos() if os.path.exists(ELEVEN_KEY) else None
+        if o:
+            print('Счётчик ElevenLabs: потрачено %d из %d, осталось %d.' % (o[0], o[1], max(0, o[1] - o[0])))
+        sys.exit(0)
     if a and a[0] == 'pol':
         if len(a) < 2 or a[1] not in ('m', 'zh', 'moy'):
             print('golos pol m | zh | moy — голос Плюса: мужской (Эндрю), женский или свой (ElevenLabs); сейчас: %s'

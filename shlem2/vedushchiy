@@ -1883,6 +1883,94 @@ def potom_zhdat():
         _POTOM[0].join()
 
 
+# 27.12 (Александр): рассказ — живым голосом, ответы ему — прежним. Кусок с пометками «[gasps]» голос играет живьём (golos rasskaz vkl).
+# Внутри этого файла речь всегда чистая: пометки снимаются при разборе ответа модели и возвращаются в последний миг, для голоса.
+RASSKAZ_F = os.environ.get('GOLOS_RASSKAZ', '/root/.golos-rasskaz')
+POMETKI_F = os.path.join(PAPKA, 'pometki.json')
+POMETKA_RE = re.compile(r"\[([A-Za-z][A-Za-z' ,-]{1,40})\]")
+AKKORD_RE = re.compile(r"(?:\[[A-Za-z][A-Za-z' ,-]{1,40}\]\s*){2,}")
+POMETOK_MAKS = 8
+POMETKI_NE = {'chewing'}                                      # ему не понравилось
+_S_POMETKAMI = {}
+
+
+def bez_pometok(t):
+    return re.sub(r'\s+([.,!?…])', r'\1', ' '.join(POMETKA_RE.sub(' ', t).split())) if POMETKA_RE.search(t) else t
+
+
+def zhivoy_golos():
+    return os.path.exists(RASSKAZ_F)
+
+
+def pometki_bylo():
+    try:
+        L = json.load(open(POMETKI_F, encoding='utf-8'))
+        return [[str(y) for y in x] for x in L if isinstance(x, list)] if isinstance(L, list) else []      # по реплике: пометки, связки — через «+»
+    except (OSError, ValueError):
+        return []
+
+
+def snyat_pometki(t, igrat=True):
+    """Чистый текст; как его сыграть — запомнить до самого голоса."""
+    chisto = bez_pometok(t)
+    if igrat and chisto != t and zhivoy_golos() and not KIRILL.search(chisto):
+        _S_POMETKAMI[chisto] = ' '.join(t.split())
+        for k in list(_S_POMETKAMI)[:-40]:
+            del _S_POMETKAMI[k]
+    return chisto
+
+
+def dlya_golosa(t):
+    """Вернуть пометки. Лишние, длинные и связку, которая недавно уже была, — убрать: каждый знак платный, а повтор скучен."""
+    if not zhivoy_golos():
+        return t
+    out = t
+    for chisto in sorted(_S_POMETKAMI, key=len, reverse=True):
+        if chisto and chisto in out:
+            out = out.replace(chisto, _S_POMETKAMI[chisto], 1)
+            break
+    else:
+        return t
+    for chisto in sorted(_S_POMETKAMI, key=len, reverse=True):      # куски одной речи могли склеиться
+        if chisto and _S_POMETKAMI[chisto] not in out and chisto in out:
+            out = out.replace(chisto, _S_POMETKAMI[chisto], 1)
+    bylo, svyazki, igrano = pometki_bylo(), [], []
+    nedavno = {y for x in bylo[-12:] for y in x if '+' in y}
+    ustali = set(bylo[-1]) & set(bylo[-2]) if len(bylo) > 1 else set()      # звучали и в прошлый раз, и в позапрошлый — отдыхают
+
+    def akkord(m):
+        p = [x.strip().lower() for x in POMETKA_RE.findall(m[0])]
+        k = '+'.join(sorted(p[:2]))
+        if k in nedavno or k in svyazki:
+            return '[%s] ' % p[0]
+        svyazki.append(k)
+        return ''.join('[%s]' % x for x in p[:2]) + ' '
+
+    def odna(m):
+        x = m[1].strip().lower()
+        if len(igrano) >= POMETOK_MAKS or x in POMETKI_NE or x in ustali or len(x.split()) > 3 or len(x) > 24:
+            return ''
+        igrano.append(x)
+        return '[%s]' % x
+    out = ' '.join(POMETKA_RE.sub(odna, AKKORD_RE.sub(akkord, out)).split())
+    if igrano:
+        try:
+            with open(POMETKI_F + '.tmp', 'w', encoding='utf-8') as f:
+                json.dump((bylo + [list(dict.fromkeys(igrano)) + svyazki])[-60:], f, ensure_ascii=False)
+            os.replace(POMETKI_F + '.tmp', POMETKI_F)
+        except OSError:
+            pass
+    return out
+
+
+def rol_golosa(otvet=False):
+    """Как ей пользоваться живым голосом — только пока он включён."""
+    if not zhivoy_golos():
+        return ''
+    bylo = list(dict.fromkeys(y for x in reversed(pometki_bylo()[-10:]) for y in x))[:45]
+    return ROL_GOLOS + (ROL_GOLOS_OTVET if otvet else ROL_GOLOS_SVOY) + ('УЖЕ ИГРАЛА НЕДАВНО, эти отдыхают — сегодня нужны другие: %s.\n' % ', '.join(bylo) if bylo else '')
+
+
 def skazat(tekst, vid='', ru=None, en=None, komu='', uho=False, upr=False, polya=False, medl=False, bystro=False, dalshe=False):
     """Голосом Плюса — через голос-демон (как её обычная речь): рот, субтитры — сами.
     Потом (17.10, Александр): реплика в журнале и в общем dialog.jsonl на двух языках — оригинал и перевод."""
@@ -1890,7 +1978,7 @@ def skazat(tekst, vid='', ru=None, en=None, komu='', uho=False, upr=False, polya
         log('skazat: Александр говорит — всё равно сказала после 6 с ожидания')
     okno_pisat('Соведущая%s: ' % (' (на полях)' if polya else '') + tekst)                         # 19.10: Александр видит, что она говорит (перевод — следом)
     try:
-        subprocess.run([SKAZHI, (METKA_POLYA if polya else METKA_UPR if upr and os.path.exists(NASTOYCHIVO) else '') + (METKA_MEDL if medl else '') + (METKA_OTVET if komu == 'alex' and not polya else '') + (METKA_DALSHE if dalshe else '') + tekst], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.run([SKAZHI, (METKA_POLYA if polya else METKA_UPR if upr and os.path.exists(NASTOYCHIVO) else '') + (METKA_MEDL if medl else '') + (METKA_OTVET if komu == 'alex' and not polya else '') + (METKA_DALSHE if dalshe else '') + (tekst if polya else dlya_golosa(tekst))], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=10,
                        env=dict(os.environ, SKAZHI_VID='vedu' if uho else 'ved'))   # договорит — уши слушают секунду
     except Exception as e:
@@ -2430,6 +2518,13 @@ oshibki — фактические ошибки: сказанное о случ�
 sila — 0: просто фраза, без которой ничего не потерялось: названо то, что и так на экране, совпадение ради совпадения, общая мудрость, красивость, наигрыш; 1: терпимо; 2: к месту и интересно: мысль, которой у зрителя не было, — о нём, о людях, о мире, о её собственном вопросе; 3: так сказать мог только тот, кто прожил с ним весь этот вечер и правда хочет понять. Из двух равных сильнее та, что растёт из её прошлого шага: другая могла бы прозвучать в любую минуту.
 Ответь одним JSON: {"1":{"oshibki":[],"sila":0},"2":{…},"3":{…}}.'''
 ROL_EN = '''ЯЗЫК СЕЙЧАС: английский. Всё в "rech" — живая разговорная английская речь, те же правила; остальные поля — по-русски.'''
+
+ROL_GOLOS = '''ЕЁ НОВЫЙ ГОЛОС. Рассказ она теперь может сыграть: голос исполняет пометки в квадратных скобках, стоящие прямо в тексте "rech"; вслух и в субтитрах их нет. Пометка — только то, что можно УСЛЫШАТЬ в голосе, одно-два слова по-английски: жесты и взгляды (кланяется, протирает очки) не звучат и стоят денег. О чём чувство — говорят слова. Готового списка нет, и это главное: ему интересно, пока он не знает, как она прозвучит в следующий раз. Искать везде — в теле (икота, зевок, дрожь), в чужом ремесле (аукционист, диктор, судья, оперная певица), в возрасте и чине, в состоянии (обижена, влюблена, заговорщица), в темпе и громкости, в существах и механизмах — и дальше, чего здесь не названо. В каждой реплике — хотя бы одна пометка, которой ещё не было, и приём не тот, что в прошлый раз. Голос может не понять новую — не беда, это проба; он засмеялся или отозвался — запомнить, что сработало, и не повторить, а пойти от этого дальше.
+Необычное рождается не в пометке, а в том, с чем она столкнулась. Принципов много, и это только начало: пометка спорит со словами ([mourning] о найденных ключах); две несовместимые подряд ([demonic][polite]); слово заело — трижды, каждый раз с другим телом; чувство врывается посреди фразы или опаздывает на фразу; после излишка — фраза совсем без пометки. В реплике сходятся хотя бы два принципа, каждый раз другие, а свои новые она выводит сама из того, что прозвучало удачно. Звук вокруг (страница, колокол) — не больше одного на реплику: главное играет её собственный голос, и хотя бы раз он сходит с ума — две несовместимые подряд или чувство вопреки словам. Чувства рассказчицы не совсем адекватны поводу, и это её сила; светло, без беды. Каждый знак пометки платный: 3–7 на реплику, вместе не больше шестой части текста. Даром работают КАПС, многоточие, повтор, растя-янутое слово. События — как всегда, только из строк; без пометок текст должен быть так же понятен.
+'''
+ROL_GOLOS_SVOY = 'Эта реплика — её рассказ: играет её она.\n'
+ROL_GOLOS_OTVET = '''Сейчас он обратился к ней, и голосов у неё два. Ответ ему — прежним голосом: без единой пометки, отдельным куском "rech". Просит рассказать, или момент просится в книгу — следом, отдельным куском, рассказчица с пометками: рассказ целиком там, прежним голосом его не пересказывать. Простой ответ рассказчицы не требует. Пометки и простой ответ в одном куске не смешивать.
+'''
 
 # Какой это шаг — решает то, что её толкнуло; форма шага решает ответ (его вопрос в письме). (задача, слов от, слов до)
 VIDY = {
@@ -5567,7 +5662,7 @@ def razobrat_rech(r):
         if isinstance(x, str):
             x = ['эфир', x]
         if isinstance(x, (list, tuple)) and len(x) >= 2:
-            t = ' '.join(str(x[1] or '').split())
+            t = snyat_pometki(' '.join(str(x[1] or '').split()), not str(x[0]).strip().lower().startswith(('пол', 'себе')))
             if t[:1] == '«' and t[-1:] == '»' and '»' not in t[1:-1]:
                 t = t[1:-1].strip()                           # вся реплика в кавычках — это обёртка; кавычки внутри — его слова
             if re.search(r'\w', t):
@@ -6026,7 +6121,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
                     d['prostilas'] = round(now)
                 else:
                     d['bolshoy_t'] = now - (BOLSHOY_RAZ - 3) * MINUTA    # и неудачная попытка — попытка: снова через три минуты
-    sistema = ROL + ('' if ru else ROL_EN + '\n') + (ROL_BOLSHOY if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else ROL_OTVET)
+    sistema = ROL + ('' if ru else ROL_EN + '\n' + rol_golosa()) + (ROL_BOLSHOY if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else ROL_OTVET)
     o = beg_model(sistema, zapros, [x for x in (kadr, ryad) if x], beg_modeli()[0] if pro else None)      # прощание не ждёт: малое усилие — 3 с вместо 8
     if nemoy:
         return json.dumps(o, ensure_ascii=False)
@@ -6688,7 +6783,7 @@ GOLOS_OTVET_T = os.environ.get('GOLOS_VED_OTVET_T', '/tmp/golos.ved-otvet')     
 
 
 def sistema_otveta(ru, mozhet_ne_ey=False):
-    return ROL + (ROL_EMU_MOZHET if mozhet_ne_ey else ROL_EMU) + '\n' + ('' if ru else ROL_EN + '\n') + ROL_PERVAYA + ROL_EMU_OTVET + SRAZU
+    return ROL + (ROL_EMU_MOZHET if mozhet_ne_ey else ROL_EMU) + '\n' + ('' if ru else ROL_EN + '\n' + rol_golosa(True)) + ROL_PERVAYA + ROL_EMU_OTVET + SRAZU
 
 
 class KadrFonom:
@@ -6791,6 +6886,9 @@ def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None)
         for g, t, dalshe in zg.chasti():
             if skazal_tiho(t0):                               # остановил посреди ответа — остальное не звучит
                 break
+            t = snyat_pometki(t, bool(rech) and g != 'поля')       # первая фраза — ответ ему: всегда прежним голосом
+            if not re.search(r'\w', t):
+                continue
             otsev = proverit(t, zapros, d, False, ru)
             if otsev or sum(len(x.split()) for _, x in rech) > (240 if emu and PODROBNO_RE.search(emu) else 130 if os.path.exists(RASSKAZCHIK) else 90):
                 continue
