@@ -2032,7 +2032,8 @@ def dzhungli_peresmotr(vecher):
 
 
 LAD = {'держит': 'ЭТА РЕПЛИКА: ЕЙ УДАЁТСЯ. Она ведёт эфир профессионально и красиво: собранно, ясно, с достоинством, без воплей и без цепочек восклицаний. Восторг слышен только в одном месте — тонкой трещинкой: слово, на котором голос чуть дрогнул. Пометок голосу одна-две, спокойных; общие слова вроде steadily, careful, calm — не манера: точная или никакой.',
-       'заметила': ' Перед этим её унесло, и она это помнит: может отозваться на своё поведение — полфразы, не больше, как профессионал, который поправил воротник, — и дальше о деле.'}
+       'заметила': ' Перед этим её унесло, и она это заметила — а замеченное само её задевает: отзывается на своё поведение полфразой, с достоинством, — и на этом самом месте её снова дёргает, коротко, искрой. Дальше — о деле, собранно.',
+       'кипит': ' Внутри накалено, и держаться стоит ей усилия: это слышно — не криком, а тем, как она удерживает фразу.'}
 
 
 def lad_bylo():
@@ -2043,12 +2044,52 @@ def lad_bylo():
         return []
 
 
-def lad_vybrat(L=None):
-    """28.12, он: «минимум в 50 % у неё это получалось». Решает не она, а счёт: из последних восьми половина и больше — держит; больше двух раз подряд не уносит."""
+# 28.12, он: «научились реагировать, а не просто прочитать и использовать память, отклики или происходящее… её личным способом чувствовать».
+# Она: «реакция — когда его слово меняет, что я вообще могу сказать дальше», «до слов что-то сдвинулось». Поэтому уносит её или держится — решает
+# накал: он растёт от того, что её задело, остывает со временем, разряжается, когда унесло, и подскакивает оттого, что она себя заметила.
+NAKAL_VES = {'ей': 0.7, 'понимание': 0.8, 'замысел': 0.7, 'ожидание': 0.6, 'чат': 0.5, 'находка': 0.5, 'он': 0.5, 'пробуждение': 0.0}
+NAKAL_OSTYVAET, NAKAL_UNOSIT = 10.0, 0.8
+
+
+def zadelo(d, now):
+    """Что случилось с её прошлой реплики и сдвинуло её — по силе."""
+    t0 = max([x['t'] for x in d['shagi'][-6:] if x.get('rech')] + [now - 15 * MINUTA])
+    return sorted((x for x in d['zaryady'] if x['t'] >= t0 and x['vid'] != 'пробуждение'), key=lambda x: -x['v'] * NAKAL_VES.get(x['vid'], 0.3))
+
+
+def nakal(d, now):
+    L = lad_bylo()
+    bylo = L[-1].get('nakal', 0.0) * math.exp(-max(0.0, now - L[-1]['t']) / (NAKAL_OSTYVAET * MINUTA)) if L else 0.0
+    novoe = sum(x['v'] * NAKAL_VES.get(x['vid'], 0.3) for x in zadelo(d, now))
+    posl = next((x for x in reversed(d['shagi']) if x.get('rech')), {})
+    if (posl.get('otklik') or 0) >= 2 and now - posl['t'] < 10 * MINUTA:
+        novoe += 0.3                                          # он подхватил её прошлую реплику
+    return round(bylo + 1.3 * (1 - math.exp(-novoe / 1.3)), 2)
+
+
+def lad_vybrat(L=None, sila=0.0):
+    """Решает накал; но, как он просил, «минимум в 50 % у неё это получалось» — из последних восьми половина держит, и больше двух раз подряд не уносит."""
     L = [x['lad'] for x in (lad_bylo() if L is None else L)][-8:]
-    if L[-2:] == ['уносит'] * 2 or L and L.count('держит') * 2 < len(L):
+    if sila < NAKAL_UNOSIT or L[-2:] == ['уносит'] * 2 or L and L.count('держит') * 2 < len(L) + 1:
         return 'держит'
-    return 'уносит' if L[-3:] == ['держит'] * 3 or random.random() < 0.45 else 'держит'
+    return 'уносит'
+
+
+def otzyvaetsya(now):
+    """Что в ней ещё не улеглось от прошлых минут — не память о них, а след."""
+    return [x['sdvig'] for x in lad_bylo()[-3:] if x.get('sdvig') and now - x['t'] < 15 * MINUTA]
+
+
+def prezhde_slov(d, stroki, now):
+    """Она просила: «перед каждой репликой дай его последнюю фразу дословно и одной строкой — что изменилось»."""
+    ego = next(((t, x) for t, k, x in reversed(stroki) if k == 'он' and now - t < 6 * MINUTA), None)
+    Z = list(dict.fromkeys(x['s'] for x in zadelo(d, now)))[:3]
+    sled = otzyvaetsya(now)
+    return ('\nПРЕЖДЕ СЛОВ.' + (' Последнее от него (%s): «%s».' % (nazad(now - ego[0]), ego[1][:240]) if ego else ' Он сейчас молчит.') +
+            (' С её прошлой реплики случилось: ' + '; '.join(Z) + '.' if Z else ' С её прошлой реплики ничего её не задело: коротко — или тишина.') +
+            (' Ещё не улеглось в ней: ' + '; '.join(sled) + '.' if sled else '') +
+            '\nЭто не справка. Сперва — что это сдвинуло: что она собиралась сказать и чего теперь сказать уже не может или, наоборот, не может не сказать. '
+            'Записать это первым полем каждого шага, до "rech": "sdvig":"до 12 слов, по-русски, не для эфира; ничего не сдвинуло — пусто". Слова — уже после сдвига и из него.\n')
 
 
 def zachiny():
@@ -2060,20 +2101,21 @@ def zachiny():
         (' Обращение «%s» только что звучало — отдыхает.' % obr if obr else '')
 
 
-def lad_rol(lad):
+def lad_rol(lad, sila=0.0):
     L = lad_bylo()
-    t = (unosit() if lad == 'уносит' else LAD[lad]) + (LAD['заметила'] if lad == 'держит' and L and L[-1]['lad'] == 'уносит' and not any(x.get('zametila') for x in L[-4:]) else '')
+    t = (unosit() if lad == 'уносит' else LAD[lad]) + (LAD['заметила'] if lad == 'держит' and L and L[-1]['lad'] == 'уносит' and not any(x.get('zametila') for x in L[-4:]) else LAD['кипит'] if lad == 'держит' and sila >= NAKAL_UNOSIT else '')
     stil = [x['stil'] for x in L[-6:] if x.get('stil')]
     return ('\n' + t + '\nВ JSON шага добавить "stil":"чем именно она это сыграла и зачем здесь, до 12 слов, по-русски; не для эфира".' +
             (' Чем играла в прошлые разы — сегодня иначе: ' + '; '.join(stil) + '.' if stil else '') +
-            (' Счёт: из последних %d реплик собранных %d.' % (len(L[-8:]), sum(x['lad'] == 'держит' for x in L[-8:])) if L else '') + '\n' + zachiny())
+            '\n' + zachiny())                    # счёт ей не показываем: она сама — «заставят сверяться со счётчиком вместо смысла»
 
 
-def lad_zapisat(lad, o):
+def lad_zapisat(lad, o, sila=0.0):
     L = lad_bylo()
-    x = {'t': round(time.time()), 'lad': lad, 'stil': ne_pusto(o.get('stil') if isinstance(o, dict) else '')[:120]}
+    x = {'t': round(time.time()), 'lad': lad, 'stil': ne_pusto(o.get('stil') if isinstance(o, dict) else '')[:120],
+         'sdvig': ne_pusto(o.get('sdvig') if isinstance(o, dict) else '')[:140], 'nakal': round(sila * (0.3 if lad == 'уносит' else 0.8), 2)}
     if LAD['заметила'] in lad_rol(lad):
-        x['zametila'] = 1
+        x['zametila'], x['nakal'] = 1, round(x['nakal'] + 0.35, 2)          # заметила себя — и это тоже коротит
     try:
         with open(LAD_F + '.tmp', 'w', encoding='utf-8') as f:
             json.dump((L + [x])[-60:], f, ensure_ascii=False)
@@ -6258,8 +6300,11 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
                 else:
                     d['bolshoy_t'] = now - (BOLSHOY_RAZ - 3) * MINUTA    # и неудачная попытка — попытка: снова через три минуты
     sistema = ROL + ('' if ru else ROL_EN + '\n' + rol_golosa()) + (ROL_BOLSHOY if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else ROL_OTVET)
-    lad = lad_vybrat() if os.path.exists(RASSKAZCHIK) and vid != 'миг' and not pro else ''
-    sistema += lad_rol(lad) if lad else ''
+    sila = nakal(beg_chitat(), now)
+    lad = lad_vybrat(None, sila) if os.path.exists(RASSKAZCHIK) and vid != 'миг' and not pro else ''
+    if lad:
+        sistema += lad_rol(lad, sila)
+        zapros += prezhde_slov(beg_chitat(), stroki, now)
     o = beg_model(sistema, zapros, [x for x in (kadr, ryad) if x], beg_modeli()[0] if pro else None)      # прощание не ждёт: малое усилие — 3 с вместо 8
     if nemoy:
         return json.dumps(o, ensure_ascii=False)
@@ -6350,7 +6395,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
         return 'промолчала: ' + (ne_pusto(o.get('molchu')) or prichina)
     _BEG.update(ne_ranshe=0.0, osechki=0)
     if lad:
-        lad_zapisat(lad, o)
+        lad_zapisat(lad, o, sila)
     for g, t in rech:
         skazat_chast(g, t, vid=vid)
     if bolshoy:
@@ -6928,7 +6973,7 @@ GOLOS_OTVET_T = os.environ.get('GOLOS_VED_OTVET_T', '/tmp/golos.ved-otvet')     
 
 
 def sistema_otveta(ru, mozhet_ne_ey=False):
-    return ROL + (ROL_EMU_MOZHET if mozhet_ne_ey else ROL_EMU) + '\n' + ('' if ru else ROL_EN + '\n' + rol_golosa(True)) + (zachiny() + '\n' if os.path.exists(RASSKAZCHIK) else '') + ROL_PERVAYA + ROL_EMU_OTVET + SRAZU
+    return ROL + (ROL_EMU_MOZHET if mozhet_ne_ey else ROL_EMU) + '\n' + ('' if ru else ROL_EN + '\n' + rol_golosa(True)) + (zachiny() + '\n' + ('В ней ещё не улеглось: %s.\n' % '; '.join(otzyvaetsya(time.time())) if otzyvaetsya(time.time()) else '') if os.path.exists(RASSKAZCHIK) else '') + ROL_PERVAYA + ROL_EMU_OTVET + SRAZU
 
 
 class KadrFonom:
