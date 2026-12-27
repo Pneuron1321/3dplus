@@ -323,11 +323,13 @@ PLUS_PERED = 1.0
 PLUS_PERED_MAKS = 12.0
 PLUS_BEZ_MIK = 3.0
 # 1.11 (Александр: «перебил — замолчи, договорил — продолжи с места обрыва, не повторяй сказанное»):
-PLUS_DOLGO = 30.0                  # с: Александр говорил дольше — остаток оборванного ответа не договариваем
 LAT_ZVUKA = 0.2                    # с: звук доходит до уха позже метки времени (буфер моста) — берём с запасом
 KONEC_PREDL = 0.4                  # с: до конца предложения остаётся меньше — оно уже, считай, прозвучало
 VED_ZHDAT = 3600.0                 # 26.12, Александр: «она должна в любом случае договаривать любую реплику» (было 30)
 VED_ZOV_ZHDAT = 40.0               # с: он позвал её — прежнее договорит после ответа; ответа нет столько — договаривает и без него
+SINTEZ_POPYTOK, SINTEZ_PAUZA = 6, 1.0      # повторы: через 1, 2, 4, 8, 16 с
+MOST_ZHDAT = 120.0                  # с: её фраза для эфира ждёт мост
+SBOEV_MAKS = 3                      # столько раз мост может не сыграть одну порцию
 OTVET_PAUZA_MAKS = 2.5              # с: ответ на его же вопрос дольше тишины не ждёт (и русский перевод ответа)
 VED_SOBRAT_OTVET = 2.5              # а ответ ему — не дольше стольких секунд после того, как готово первое предложение: он ждёт
 VED_SOBRAT = 20.0                  # 24.12: фраза соведущей ждёт, пока синтезируются все её порции, — не дольше; спешить ей некуда, а дыра посреди фразы слышна всем
@@ -1202,6 +1204,7 @@ class Kusok:
         self.vzdoh = False        # тихое «ааай…»: без субтитров, перебили — пропало
         self.polya = False        # пометка на полях: вполголоса, субтитр в скобках
         self.vid = None           # откуда пришло: hook, pre, potok0, potok, ved… (потом — «новая ли это реплика»)
+        self.popytok, self.zanovo, self.sboev = 0, 0.0, 0      # 27.12: синтез не вышел — ещё раз; мост не сыграл — ещё раз
         self.para = None          # перевод: uid её фразы, после которой он звучит
 
     def ostatok(self, predl):
@@ -1325,6 +1328,7 @@ class Ryadom:
         self.konec_t = 0.0                 # когда договорена (или прервана) последняя порция
         self.zhdu = None                   # (uid, с какого времени ждёт его тишины)
         self.perebil = 0.0                 # он заговорил поверх перевода
+        self.posle_sboya = 0.0
 
     def zanyat(self):
         return self.igrok is not None or bool(self.q)
@@ -1439,8 +1443,13 @@ class Ryadom:
                 log('мост оборвал перевод — пауза')
             else:
                 log('перевод не сыграл:', getattr(ig, 'err', '') or end)
+                k.sboev += 1
+                if k.sboev < SBOEV_MAKS:
+                    self.posle_sboya = time.time() + 1.0
+                    return
+                log('ПОТЕРЯНО: перевод не сыграл %d раза: «%s»' % (k.sboev, k.tekst[:80]))
                 g.vybrosit(lambda x: x.uid == k.uid)
-        if not self.q or derzhit() or g.pauza():
+        if not self.q or derzhit() or g.pauza() or time.time() < self.posle_sboya:
             return
         if vyklyuchena('perev'):
             g.vybrosit(lambda x: x.vid == 'perev')
@@ -1493,6 +1502,7 @@ class Golos:
         self.sk, self.skor_pct, self.skor_uids = vremya(SKOROST.replace('skorost', 'skorost')), None, set()
         self.pz = vremya(PAUZA)
         self.vz = vremya(VED_ZOV)
+        self.posle_sboya = 0.0
         self.vz_zhdu = 0.0         # 26.12: до какого времени её прежняя реплика ждёт ответа на его зов
         self.dl = max(vremya(DALSHE), self.pz)
         self.vnesh = 0.0           # мост сам оборвал (вызов «плюс плюс» в приложении)
@@ -1949,13 +1959,7 @@ class Golos:
                     and now - self.perebil_zhdu >= PLUS_TISHINA:
                 self.perebil_zhdu = 0.0
                 self.dl = now
-                if self.plus_ostatok and self.mik_gromko - self.perebil_nachalo > PLUS_DOLGO:
-                    uid = self.plus_ostatok[0]
-                    self.vybrosit(lambda x: x.uid == uid)
-                    self.plus_ostatok = None
-                    log('Александр говорил дольше %d с — остаток не договариваю' % PLUS_DOLGO)
-                else:
-                    log('Александр замолчал — Плюс продолжает')
+                log('Александр замолчал — Плюс продолжает')      # 27.12, он: «Плюсу тоже всегда договаривать» (было: говорил дольше 30 с — остаток прочь)
         if derzhit():
             if self.igrok and not getattr(self.igrok, 'vne_ocheredi', False):
                 ig = self.igrok
@@ -1990,9 +1994,9 @@ class Golos:
                 self.stop_igrok()          # «в ухо» — сразу снять из эфира, доскажет мост
         if self.pauza() and time.time() - max(self.pz, self.vnesh) > PAUZA_MAKS:
             granica = max(self.pz, self.vnesh)
-            self.vybrosit(lambda k: k.t < granica and k.vid not in ('ved', 'vedu', 'perev'))
+            self.vybrosit(lambda k: k.t < granica and k.vid == 'sufler')      # 27.12: пропадает только подсказка, она к месту минуту
             self.dl = time.time()
-            log('пауза затянулась — прерванное не договариваю')
+            log('пауза затянулась — договариваю прерванное')
         self.novyy_efir()
 
     def ved_brosit(self, do):
@@ -2106,7 +2110,7 @@ class Golos:
             self.ved_ostatok = None
 
     def plus_ostatok_ustarel(self):
-        """Остаток ответа Плюса, оборванного Александром, не договариваем, если после обрыва пришла новая реплика
+        """27.12: остаток ответа Плюса договаривается всегда; пришёл ответ на новое — сперва он, остаток за ним. Прежде: не договариваем, если после обрыва пришла новая реплика
         Плюса (не продолжение рации, не соведущая, не чат). Сам остаток кончился — забываем."""
         if not self.plus_ostatok:
             return
@@ -2117,10 +2121,15 @@ class Golos:
                          and k.t > t - 0.5 for k in self.q)
         if not est:
             self.plus_ostatok = None
-        elif novaya:
-            self.vybrosit(lambda x: x.uid == uid)
+        elif novaya and self.igrok is None:
+            with self.cv:
+                novye = {k.uid for k in self.q if k.uid != uid and not k.chat and k.golos not in VEDY and k.vid != 'potok' and k.t > t - 0.5}
+                i = max(i for i, k in enumerate(self.q) if k.uid in novye)
+                svoi = [k for k in self.q[:i + 1] if k.uid == uid]
+                self.q[:i + 1] = [k for k in self.q[:i + 1] if k.uid != uid] + svoi
+                self.cv.notify_all()
             self.plus_ostatok = None
-            log('остаток Плюса не договариваю: уже есть новая реплика')
+            log('сперва новый ответ Плюса, остаток прежнего — за ним')
 
     def primenit_skorost(self):
         """02.12 (Александр: «на 35 % быстрее с этого места»): звучащая порция обрывается, остаток — с прерванной фразы
@@ -2425,9 +2434,13 @@ class Golos:
                 return                     # порция осталась первой — сыграет play-audio
             else:
                 log('не сыграл:', getattr(igrok, 'err', '') or end)
-                uid = k.uid
+                uid, k.sboev = k.uid, k.sboev + 1
+                if k.sboev < SBOEV_MAKS:
+                    self.posle_sboya = time.time() + 1.0
+                    return                 # порция осталась первой: через секунду ещё раз
+                log('ПОТЕРЯНО: не сыграл %d раза: «%s»' % (k.sboev, k.tekst[:80]))
                 self.vybrosit(lambda x: x.uid == uid)   # реплику не мучаем кусками
-        if derzhit():
+        if derzhit() or time.time() < self.posle_sboya:
             return                         # «плюс пауза» — ждём, пока снимут
         if any(vyklyuchena(k.vid) for k in list(self.q)):
             self.vybrosit(lambda k: vyklyuchena(k.vid))
@@ -2446,6 +2459,8 @@ class Golos:
         if put is None:
             if k.vid == 'perev' and k.pervyy:
                 self.mimo_perevoda()
+            if k.popytok >= 3:
+                self.bez_seti()            # сервис голоса лежит: сказать сразу, а фразу пробовать дальше
             return                         # ещё готовится
         if put is False or put == PUSTO:
             self.vybrosit(lambda x: x is k)
@@ -2489,6 +2504,9 @@ class Golos:
             self.igrok = self.Most(put, 'uho', kto, **dop)
             kuda = 'uho'
         elif not m and mimo:
+            if time.time() - k.t < MOST_ZHDAT:   # 27.12: мост споткнулся на минуту — фраза ждёт его, а Плюс пока идёт вперёд
+                self.plus_vperyod()
+                return
             uid = k.uid                          # мост не играет, а в уши её английский не нужен: молчит вся фраза, и перевод
             self.vybrosit(lambda x: x.uid == uid)
             if uid in self.ved_frazy:
@@ -2708,12 +2726,12 @@ class Golos:
                 zadacha = None
                 while zadacha is None:
                     for k in self.v_rabotu():
-                        if k.temp not in k.mp3:
+                        if k.temp not in k.mp3 and time.time() >= k.zanovo:
                             zadacha = (k, k.temp)
                             k.mp3[k.temp] = None   # в работе: второй поток синтеза берёт следующую
                             break
                     else:
-                        self.cv.wait(1)
+                        self.cv.wait(0.25 if any(x.zanovo > time.time() for x in self.v_rabotu()) else 1)
                 k, temp = zadacha
                 pervyy = k.pervyy and temp == TEMP
                 self.n += 1
@@ -2737,6 +2755,14 @@ class Golos:
             sob = getattr(self.sintez, 'metki', None) if ok else None
             with self.cv:
                 k.mp3[temp] = put if ok else (PUSTO if ok is None else False)
+                if ok is False and k.vid != 'sufler' and not k.vzdoh:
+                    k.popytok += 1                                 # сервис голоса споткнулся: раньше фраза молча пропадала целиком
+                    if k.popytok < SINTEZ_POPYTOK:
+                        k.zanovo = time.time() + SINTEZ_PAUZA * 2 ** (k.popytok - 1)
+                        del k.mp3[temp]
+                        log('голос не собрался (%d-й раз) — попробую ещё' % k.popytok)
+                    else:
+                        log('ПОТЕРЯНО: голос не собрался %d раз: «%s»' % (k.popytok, k.tekst[:80]))
                 if ok:
                     k.nachala[temp], k.dlit[temp] = nachala, dlit
                     if sob:
