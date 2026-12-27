@@ -6,6 +6,7 @@
   titr plus [--sek N] ТЕКСТ   — кусок ответа Плюса вслух (голос-демон шлёт сам; «в ухо» — нет)
   titr skryt | pokazat        — убрать / вернуть субтитры в эфире
   titr status
+  titr perevod ya [plus ved gosti] — чьи субтитры переводить (по умолчанию только его)
   titr plus|ved vkl|vykl      — субтитры Плюса, соведущей (его, гостей, игры — `sinhron ya|gosti|igra vkl|vykl`)
 Переводит Groq (openai/gpt-oss-20b, запасная — gpt-oss-120b), ключ — /root/.groq-key: его не
 читать вслух и не печатать. Только пока идёт эфир: без эфира — молча, без похода в Groq.
@@ -29,6 +30,7 @@ GROQ = os.environ.get('TITR_GROQ_URL', 'https://api.groq.com/openai/v1/chat/comp
 MODELI = os.environ.get('TITR_MODEL', 'openai/gpt-oss-20b,openai/gpt-oss-120b').split(',')
 LOG = os.environ.get('TITR_LOG', '/tmp/titr.log')
 ISTORIYA = os.environ.get('TITR_ISTORIYA', '/tmp/titr-istoriya.log')   # разговор вечера — для соведущего
+PEREVOD_F = os.environ.get('TITR_PEREVOD', '/root/.titr-perevod')      # чьи субтитры переводить: ya plus ved gosti igra
 VYKL_F = os.environ.get('TITR_VYKL', '/root/.titr-vykl')      # чьи субтитры выключены: «plus ved»
 KIRILL = re.compile('[А-Яа-яЁёІіЇїЄєҐґ]')
 # 17.10: перевод реплик соведущей шёл в мужском роде и на «вы» («я уверен… ваше настроение»), а голос женский
@@ -159,6 +161,14 @@ def sprosit(zadanie, tekst, max_tokens=300):
     return None
 
 
+def perevodit(kto):
+    """27.12, Александр: «отключить перевод на всём, кроме моих субтитров». Нет файла — переводим только его; вернуть — `titr perevod ya plus ved gosti`."""
+    try:
+        return kto in open(PEREVOD_F).read().split()
+    except OSError:
+        return kto == 'ya'
+
+
 def vyklyucheny():
     """26.12, Александр: отдельные выключатели — «plus», «ved»; выключенное не показываем и не переводим."""
     try:
@@ -241,6 +251,13 @@ def main(a):
             print('Приложение 2 не отвечает: открой Quest Claude Bridge 2 и «Начать захват».')
             return 1
         print('Субтитры: ' + ('в эфире.' if d.get('vidny') else 'скрыты.'))
+        return 0
+    if a[0] == 'perevod':
+        x = [k for k in a[1:] if k in ('ya', 'plus', 'ved', 'gosti', 'igra')]
+        if a[1:]:
+            with open(PEREVOD_F, 'w') as f:
+                f.write(' '.join(x))
+        print('Перевод субтитров: %s. Остальные — одним рядом, как сказано.' % (', '.join(k for k in ('ya', 'plus', 'ved', 'gosti', 'igra') if perevodit(k)) or 'никому'))
         return 0
     if a[0] in ('plus', 'ved') and len(a) == 2 and a[1] in ('vkl', 'vykl'):
         x = vyklyucheny() - {a[0]} | ({a[0]} if a[1] == 'vykl' else set())

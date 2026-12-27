@@ -54,6 +54,7 @@ PEREVOD = os.environ.get('SINHRON_PEREVOD', 'openai/gpt-oss-20b,openai/gpt-oss-1
 KEY = os.environ.get('SINHRON_KEY', '/root/.groq-key')
 RPM_F = os.environ.get('SINHRON_RPM_F', '/root/.sinhron-rpm')
 ASH_F = os.environ.get('SINHRON_ASH_F', '/root/.sinhron-ash')
+PEREVOD_F = os.environ.get('SINHRON_PEREVOD_F', '/root/.titr-perevod')
 IGRA_F = os.environ.get('SINHRON_IGRA_F', '/root/.sinhron-igra')
 RASHOD_F = os.environ.get('SINHRON_RASHOD_F', '/root/.sinhron-rashod.json')
 POTOLOK_F = os.environ.get('SINHRON_POTOLOK_F', '/root/.sinhron-potolok')     # долларов в месяц на субтитры
@@ -184,6 +185,15 @@ def model():
 
 def platnyy():
     return ash() == 0 and rpm() > 20
+
+
+def perevodit(golos):
+    """27.12, Александр: переводить только его. Тот же файл, что у titr: ya plus ved gosti igra."""
+    kto = golos if golos in ('ya', 'igra') else 'gosti'
+    try:
+        return kto in open(PEREVOD_F).read().split()
+    except OSError:
+        return kto == 'ya'
 
 
 def uroven_t():
@@ -856,7 +866,7 @@ class Sinhron:
                     self.lock.wait(5 * SEK)
                 pervaya = self.perevod[0][3]
                 zhdat = ZHDAT_PEREVOD * SEK - (time.time() - pervaya)
-                if zhdat > 0 and len(self.perevod) < 4:
+                if zhdat > 0 and len(self.perevod) < 4 and any(perevodit(x[0]) for x in self.perevod):      # без перевода ждать нечего
                     self.lock.wait(zhdat)
                 pachka, self.perevod = self.perevod, []
             try:
@@ -879,6 +889,13 @@ class Sinhron:
                 self.pokazat(golos, tekst, p, yazyk, rid, tochno=i < 0)
 
     def perevesti(self, pachka):
+        nado = [i for i, x in enumerate(pachka) if perevodit(x[0])]
+        out = [None] * len(pachka)
+        for i, p in zip(nado, self.perevesti_nado([pachka[i] for i in nado]) if nado else []):
+            out[i] = p
+        return out
+
+    def perevesti_nado(self, pachka):
         key = klyuch()
         if not key or not pachka:
             return [None] * len(pachka)

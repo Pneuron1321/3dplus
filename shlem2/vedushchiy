@@ -1841,14 +1841,22 @@ def perevod_groq(tekst):
         return None
 
 
+def ne_tolko_ego():
+    """27.12, он: переводить только его субтитры. Её русский ему в уши делает она сама, Groq не нужен."""
+    try:
+        return 'ved' in open(os.environ.get('TITR_PEREVOD', '/root/.titr-perevod')).read().split()
+    except OSError:
+        return False
+
+
 def dve_stroki(tekst, ru=None, en=None):
     """(ru, en) для реплики: недостающее переводим (по языку самой реплики)."""
     if KIRILL.search(tekst):
         ru = ru or tekst
-        en = en or perevod_groq(tekst)
+        en = en or (perevod_groq(tekst) if ne_tolko_ego() else None)
     else:
         en = en or tekst
-        ru = ru or perevod_groq(tekst)
+        ru = ru or (perevod_groq(tekst) if ne_tolko_ego() else None)
     return ru, en
 
 

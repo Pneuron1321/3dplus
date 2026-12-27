@@ -889,7 +889,8 @@ class Titry:
     def perevesti(self, uid, frazy, ved=False):
         if not self.m or not frazy or not self.efir_idyot():
             return
-        if self.vykl('ved' if ved else 'plus'):
+        kto = 'ved' if ved else 'plus'
+        if self.vykl(kto) or not getattr(self.m, 'perevodit', lambda k: True)(kto):
             return
         with self.cv:
             if uid in self.perevody:
