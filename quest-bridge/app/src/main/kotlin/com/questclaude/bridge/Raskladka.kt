@@ -67,6 +67,12 @@ object Raskladka {
         }
     }
 
+    /** 2.8.45 (Александр 26.12: «чтобы субтитры гостей показывали под их видео… компактно»): ширина пузыря под плиткой. */
+    const val PUZYR_POD_SHIR = 380f
+    /** Сколько места под плиткой [i] до следующей (или до Плюса внизу слева), точки 1080p. */
+    fun podPlitkoy(plitki: List<Plitka>, i: Int): Float =
+        (if (i + 1 < plitki.size) plitki[i + 1].y else NIZ + 12f) - plitki[i].niz - 8f
+
     /** Левый край пузыря субтитров у плитки. */
     fun puzyrX(p: Plitka) = p.pravo + PUZYR_OTSTUP
 

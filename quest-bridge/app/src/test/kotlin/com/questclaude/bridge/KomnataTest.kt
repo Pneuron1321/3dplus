@@ -26,6 +26,18 @@ class KomnataTest {
     private fun voyti(klyuch: String, imya: String, kamera: Boolean = true, mikrofon: Boolean = true) =
         Svyaz().let { s -> k.vhod(s, klyuch, imya, kamera, mikrofon) to s }
 
+    /** 2.8.45: канал Twitch — в «привет» и при смене; чужое в адрес плеера не попадёт. */
+    @Test fun kanalTwitch() {
+        val (_, s0) = voyti(kl.moder, "Мод")
+        assertTrue(s0.posl("privet")!!.contains("\"twitch\":null"))
+        k.twitch = " Proba_Kanal "
+        assertTrue(s0.posl("twitch")!!.contains("\"kanal\":\"proba_kanal\""))
+        val (_, s1) = voyti(kl.moder, "Второй")
+        assertTrue(s1.posl("privet")!!.contains("\"twitch\":\"proba_kanal\""))
+        assertTrue(k.status().contains("\"twitch\":\"proba_kanal\""))
+        for (plohoy in listOf("a&parent=x", "<b>", "ab", "x".repeat(26), "")) { k.twitch = "proba_kanal"; k.twitch = plohoy; assertNull(plohoy, k.twitch) }
+    }
+
     @Test fun klyuchiSozdayutsyaIHranyatsya() {
         assertNotNull(sohraneno)
         val p = sohraneno!!.split(' ')

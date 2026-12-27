@@ -72,6 +72,35 @@ class MikserTest {
         return out.toShortArray()
     }
 
+    /** 2.8.45: картинка гостя — с Twitch, на 2 с позади. Звук игры у него — тоже на 2 с позади, голоса — сразу; у соседа всё как было. */
+    @Test fun igraPodKartinkuTwitchGolosaSrazu() {
+        val (a, sa) = gost("Анна", mikrofon = false)
+        val (b, sb) = gost("Боря", mikrofon = false)
+        k.sam(a, null, null, 1.0, false, zad = 2000)
+        k.sam(b, null, null, 1.0, true)
+        assertEquals(2000, a.zadMs)
+        val shlem = ShortArray(Mikser.KADR)
+        fun ton(f: Double, amp: Double, t: Int) = ShortArray(Mikser.KADR) { (amp * sin(2 * PI * f * (t * 960 + it) / 48000)).toInt().toShort() }
+        val tih = ShortArray(Mikser.KADR)
+        val vsego = 250                                       // 5 с: игра зазвучала на 1-й секунде, голос — на 3-й
+        for (t in 0 until vsego) {
+            m.fon(if (t >= 50) ton(700.0, 6000.0, t) else tih, Mikser.KADR)
+            m.golos(if (t >= 150) ton(1500.0, 6000.0, t) else tih, Mikser.KADR)
+            m.tik(shlem)
+        }
+        fun nachalo(s: Svyaz, f: Double): Int {               // такт, с которого тон слышен
+            val x = raskodirovat(s.pakety)
+            return (0 until x.size / 960).first { ton(x.copyOfRange(it * 960, (it + 1) * 960), f) > 800 }
+        }
+        val igraA = nachalo(sa, 700.0); val igraB = nachalo(sb, 700.0)
+        assertEquals("игра у Анны — на 2 с позже, чем у соседа", 100.0, (igraA - igraB).toDouble(), 2.0)
+        assertEquals("голос — обоим сразу", nachalo(sb, 1500.0).toDouble(), nachalo(sa, 1500.0).toDouble(), 1.0)
+        k.sam(a, null, null, null, null, zad = 99_000)
+        assertEquals(Mikser.ZAD_MAKS_MS, a.zadMs)
+        k.sam(a, null, null, null, null, zad = -5)
+        assertEquals(0, a.zadMs)
+    }
+
     @Test fun kazhdyySlyshitVsehKromeSebya() {
         val (a, sa) = gost("А")
         val (b, sb) = gost("Б")

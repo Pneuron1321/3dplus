@@ -124,7 +124,7 @@ class Nalozhenie(
     private val plechiImg = kartinka(ctx, "plus-plechi.png")     // плечи модели, тот же масштаб
     private val nachalo = System.currentTimeMillis()                  // время розы
     // стиль «Визор» (2.7.0): свои картинки слоёв — только когда стиль включён (старый стиль их не трогает)
-    private val viz by lazy { VizorPlashki(ctx, VizorKist(ctx), cel, top, igra, chat, nalet, itogi) { imyaGolosa(it) } }
+    private val viz by lazy { VizorPlashki(ctx, VizorKist(ctx), cel, top, igra, chat, nalet, itogi, { cvetGolosa(it) }) { imyaGolosa(it) } }
     private val licoPryamoe = kartinka(ctx, "plus-lico-pryamoe.png") ?: lico   // щёки прямые, подбородок плоский
     private val telo by lazy { kartinka(ctx, "plus-telo.png") }      // 2.7.2: Плюс во весь рост (визор)
     private val prised by lazy { (1..4).map { kartinka(ctx, "plus-prised-$it.png") } }
@@ -138,7 +138,7 @@ class Nalozhenie(
     /** Счётчики (2.8.2): картинка по числу строк — чат встаёт ровно под карточку. */
     private val svV by lazy { (1..2).map { Bitmap.createBitmap(Vizor.SV_W, Vizor.schetH(it).toInt(), Bitmap.Config.ARGB_8888) } }
     private val nkV by lazy { Bitmap.createBitmap(Vizor.NK_W, Vizor.NK_H, Bitmap.Config.ARGB_8888) }
-    private val titrV by lazy { Bitmap.createBitmap(Vizor.TW, Vizor.TH, Bitmap.Config.ARGB_8888) }
+    private val titrV by lazy { Bitmap.createBitmap(Vizor.TW, Vizor.TH_SLOY, Bitmap.Config.ARGB_8888) }
     private val mzV by lazy { Bitmap.createBitmap(Vizor.MZW, Vizor.MZH, Bitmap.Config.ARGB_8888) }
     private var scenaBmp: Bitmap? = null                         // 1920×1080 — только пока сцена на экране
     private var spBmp: Bitmap? = null                            // 2.8.5: живой Плюс сцены (Vizor.SP_W×SP_H), пока сцена
@@ -877,7 +877,8 @@ class Nalozhenie(
         tc.drawColor(0, PorterDuff.Mode.CLEAR)
         tt.textSize = TSZ
         class Ryad(val imya: String, val cvetImeni: Int, val cvet: Int, val tekst: String)
-        val repliki = ts.map { st ->
+        val vmeste = ts.map { Titry.golosNiza(it.kto) }.distinct().size > 1
+        val repliki = (if (vmeste) ts.sortedBy { Titry.ryad(it.kto) } else ts).map { st ->
             val imya = imyaGolosa(st.kto)
             val ci = cvetGolosa(st.kto)
             perenos(imya + "  " + st.tekst, TW - 40f, 2).mapIndexed { i, l -> Ryad(if (i == 0) imya else "", ci, Color.WHITE, l) } +
@@ -885,7 +886,7 @@ class Nalozhenie(
                 else perenos(st.perevod, TW - 40f, 2).map { Ryad("", ci, Color.rgb(190, 225, 255), it) })
         }
         val vse = mutableListOf<Ryad>()
-        val predel = if (ts.any { Titry.gost(it.kto) }) TSTROK_VNIZU else TSTROK   // гость внизу — три голоса
+        val predel = if (vmeste || ts.any { Titry.gost(it.kto) }) TSTROK_VNIZU else TSTROK   // говорят вместе — места на всех
         for (r in repliki.asReversed()) {
             if (vse.size + r.size > predel) break
             vse.addAll(0, r)
@@ -927,6 +928,7 @@ class Nalozhenie(
     private fun imyaGolosa(kto: String): String = when (kto) {
         "plus" -> "PLUS"                     // 2.8.14 (Александр 25.11): подписи «PLUS» и «JOY» (Джой — творческий режим Плюса)
         "joy" -> "JOY"
+        "ved" -> "CO-HOST"                   // 2.8.45: соведущая — своей подписью (раньше шла как PLUS)
         "igra" -> "GAME"
         "ya" -> "ALEXANDER"
         else -> gosti?.komnata?.imyaGolosa(kto)?.uppercase() ?: "GUEST"
@@ -935,6 +937,7 @@ class Nalozhenie(
     private fun cvetGolosa(kto: String): Int = when (kto) {
         "plus" -> Color.rgb(255, 205, 70)
         "joy" -> Color.rgb(255, 120, 210)    // 2.8.14: Джой — розовый, чтобы отличать от Плюса
+        "ved" -> Color.rgb(200, 160, 255)
         "igra" -> Color.rgb(140, 225, 140)
         "ya" -> Color.rgb(130, 200, 255)
         else -> gosti?.komnata?.poGolosu(kto)?.let { cvetRamki(it) } ?: cvetRamki(null)
@@ -1048,34 +1051,43 @@ class Nalozhenie(
         lbc.drawColor(0, PorterDuff.Mode.CLEAR)
         val g = gosti ?: return false
         var est = false
-        for ((u, p) in g.naEkrane()) {
+        val vse = g.naEkrane()
+        for ((nomer, up) in vse.withIndex()) {
+            val (u, p) = up
             val st = pz.lastOrNull { it.kto == u.golos } ?: continue
             val cvet = cvetRamki(u)
-            val shir = Raskladka.PUZYR_SHIR - 36f
-            tt.textSize = 24f
-            val ryady = perenos(st.tekst, shir, 2).map { it to true }.toMutableList()
-            tt.textSize = 21f
-            if (st.perevod.isNotEmpty()) ryady += perenos(st.perevod, shir, 2).map { it to false }
-            val shirTeksta = ryady.maxOf { (l, ori) -> tt.textSize = if (ori) 24f else 21f; tt.measureText(l) }
-            val h = 16f + ryady.sumOf { (_, ori) -> (if (ori) 31.0 else 27.0) }.toFloat() + 6f
-            val x0 = Raskladka.puzyrX(p)
+            class Vid(val sz: Float, val szP: Float, val shag: Float, val shagP: Float, shir: Float, n: Int) {
+                val ryady: List<Pair<String, Boolean>>
+                init {
+                    tt.textSize = sz
+                    val r = perenos(st.tekst, shir, n).map { it to true }.toMutableList()
+                    tt.textSize = szP
+                    if (st.perevod.isNotEmpty()) r += perenos(st.perevod, shir, 2).map { it to false }
+                    ryady = r
+                }
+                val shirTeksta = ryady.maxOf { (l, ori) -> tt.textSize = if (ori) sz else szP; tt.measureText(l) }
+                val h = 12f + ryady.sumOf { (_, ori) -> (if (ori) shag else shagP).toDouble() }.toFloat() + 6f
+            }
+            // 2.8.45: под его видео, мельче и до трёх строк; места нет (плитки вплотную) — справа, как раньше
+            val pod1 = Vid(20f, 18f, 26f, 23f, Raskladka.PUZYR_POD_SHIR - 32f, 3)
+            val vnizu = p.video && pod1.h <= Raskladka.podPlitkoy(vse.map { it.second }, nomer)
+            val v = if (vnizu) pod1 else Vid(24f, 21f, 31f, 27f, Raskladka.PUZYR_SHIR - 36f, 2)
+            val x0 = if (vnizu) p.x else Raskladka.puzyrX(p)
             val cy = p.centrY - Raskladka.SLOY_Y
-            val y0 = (cy - h / 2).coerceIn(0f, Raskladka.SLOY_H - h)
-            val r = RectF(x0, y0, x0 + shirTeksta + 36f, y0 + h)
+            val y0 = if (vnizu) p.niz + 8f - Raskladka.SLOY_Y else (cy - v.h / 2).coerceIn(0f, Raskladka.SLOY_H - v.h)
             pod.color = Color.argb(185, 8, 10, 16)
-            lbc.drawRoundRect(r, 14f, 14f, pod)
-            val hvost = Path().apply { moveTo(x0 + 1f, cy - 10f); lineTo(x0 - 11f, cy); lineTo(x0 + 1f, cy + 10f); close() }
+            lbc.drawRoundRect(RectF(x0, y0, x0 + v.shirTeksta + 36f, y0 + v.h), 14f, 14f, pod)
             pod.color = cvet
-            lbc.drawPath(hvost, pod)
-            lbc.drawRoundRect(RectF(x0, y0 + 6f, x0 + 5f, y0 + h - 6f), 2.5f, 2.5f, pod)
-            var y = y0 + 8f
-            for ((l, ori) in ryady) {
-                val sz = if (ori) 24f else 21f
-                y += if (ori) 31f else 27f
+            if (!vnizu) lbc.drawPath(Path().apply { moveTo(x0 + 1f, cy - 10f); lineTo(x0 - 11f, cy); lineTo(x0 + 1f, cy + 10f); close() }, pod)
+            lbc.drawRoundRect(RectF(x0, y0 + 6f, x0 + 5f, y0 + v.h - 6f), 2.5f, 2.5f, pod)
+            var y = y0 + 6f
+            for ((l, ori) in v.ryady) {
+                val sz = if (ori) v.sz else v.szP
+                y += if (ori) v.shag else v.shagP
                 tto.textSize = sz; tto.strokeWidth = 4f
-                lbc.drawText(l, x0 + 20f, y - 7f, tto)
+                lbc.drawText(l, x0 + 20f, y - 5f, tto)
                 tt.textSize = sz; tt.color = if (ori) Color.WHITE else Color.rgb(190, 225, 255)
-                lbc.drawText(l, x0 + 20f, y - 7f, tt)
+                lbc.drawText(l, x0 + 20f, y - 5f, tt)
             }
             est = true
         }

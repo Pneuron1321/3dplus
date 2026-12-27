@@ -9,7 +9,7 @@ package com.questclaude.bridge
  *
  * 2.5.0 (гости и «каждый голос»): ещё голоса — "igra" (звук игры) и "g1"…"g3" (гости); их фразы
  * распознаёт и переводит демон sinhron (Rech → Whisper → перевод → /titr, ot=s). Внизу — Александр,
- * Плюс и игра (не больше MAKS реплик); у каждого гостя — своя последняя реплика (пузырь у плитки),
+ * Плюс, соведущая и игра (с 2.8.45 — одновременно, каждый своим рядом); у каждого гостя — своя последняя реплика (пузырь у плитки),
  * или все внизу (gostiVnizu). Пока sinhron слушает микрофон, «titr ya» от ушей — тот же голос второй
  * раз: не берём ([yaOtSinhrona]).
  *
@@ -99,7 +99,10 @@ class Titry(
         if (!vidny) return emptyList()
         val vnizu = { s: Stroka -> !gost(s.kto) || gostiVnizu || (uPlitok != null && s.kto !in uPlitok) }
         val vse = stroki.filter(vnizu)
-        val niz = vse.takeLast(if (vse.takeLast(MAKS_VNIZU).any { gost(it.kto) }) MAKS_VNIZU else MAKS)
+        // 2.8.45 (Александр 26.12: «видно только одни субтитры, либо тебя, либо меня… одновременно могли и мои быть, и твои»):
+        // говорят несколько — у каждого голоса своя последняя реплика; говорит один — две его последние, как раньше
+        val golosa = vse.groupBy { golosNiza(it.kto) }.let { m -> if (m.size > 1) m - "igra" else m }   // игра уступает людям
+        val niz = if (golosa.size > 1) golosa.values.map { it.last() }.sortedBy { it.rodilsyaMs }.takeLast(MAKS_VNIZU) else golosa.values.flatten().takeLast(MAKS)
         val gosti = stroki.filter { gost(it.kto) && !vnizu(it) }.groupBy { it.kto }.values.map { it.last() }
         return stroki.filter { it in niz || it in gosti }
     }
@@ -120,12 +123,16 @@ class Titry(
     }
 
     companion object {
-        val KTO = setOf("ya", "plus", "joy", "igra", "g1", "g2", "g3")   // 2.8.14: joy — Джой
+        val KTO = setOf("ya", "plus", "joy", "ved", "igra", "g1", "g2", "g3")   // 2.8.14: joy — Джой; 2.8.45: ved — соведущая
         const val MAKS = 2
         const val MAKS_VNIZU = 3
         const val HRANIT = 12
 
-        fun gost(kto: String) = kto.length == 2 && kto[0] == 'g' 
+        /** Чей это ряд внизу: Плюс и Джой — один голос. */
+        fun golosNiza(kto: String) = if (kto == "joy") "plus" else kto
+        /** Место ряда сверху вниз, когда говорят вместе: гости, соведущая, Плюс и ниже всех Александр — ряды не прыгают. */
+        fun ryad(kto: String) = when (golosNiza(kto)) { "igra" -> 0; "ved" -> 2; "plus" -> 3; "ya" -> 4; else -> 1 }
+        fun gost(kto: String) = kto.length == 2 && kto[0] == 'g'
         const val MAKS_DLINA = 160
         const val MIN_SEK = 2.5
         /** Фраза ушей и реплика sinhron — один разговор, если между ними не больше (мс). */

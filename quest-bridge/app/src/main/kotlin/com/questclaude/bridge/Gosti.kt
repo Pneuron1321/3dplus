@@ -276,6 +276,7 @@ class Gosti(private val dir: File, private val stranicaAifona: () -> String?) : 
         q["efir"]?.toFloatOrNull()?.let { mikser.gromkostEfir = it.coerceIn(0f, 2f) }
         q["eho"]?.toFloatOrNull()?.let { mikser.eho = it.coerceIn(0f, 1f) }
         q["eho_db"]?.toFloatOrNull()?.let { mikser.ehoDb = it.coerceIn(0f, 30f) }
+        q["twitch"]?.let { komnata.twitch = it }                                   // 2.8.45: канал — от gosti; «-» — убрать
         q["kartinka"]?.let { kartinka = it != "0"; pisat(KARTINKA, if (kartinka) "1" else "0"); izmenilos() }
         pisat(NASTROYKA, "${mikser.gromkostShlem} ${mikser.gromkostEfir} ${mikser.eho} ${mikser.ehoDb}")
         return status()

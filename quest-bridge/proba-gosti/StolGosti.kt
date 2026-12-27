@@ -23,6 +23,9 @@ fun main(args: Array<String>) {
     val komnata = Komnata(kl).apply { adres = "http://127.0.0.1:$port" }
     File(out, "klyuchi.json").writeText("{\"hozyain\":\"${kl.hozyain}\",\"moder\":\"${kl.moder}\",\"gost\":\"${kl.gost}\"}")
     val mikser = Mikser(komnata)
+    thread(isDaemon = true) {                                  // 2.8.45: канал Twitch — из файла twitch в папке отчёта
+        while (true) { File(out, "twitch").takeIf { it.exists() }?.let { komnata.twitch = it.readText().trim() }; Thread.sleep(200) }
+    }
 
     class Pishet(val id: Int) {
         val dec = OpusDecoder(48000, 1)

@@ -26,6 +26,11 @@ fun kadryVizor(out: File) {
             Triple("plus", "Саша, слева полиция — сверни во двор", "Sasha, police on the left — turn into the yard"),
             Triple("ya", "Держись, сейчас уйдём через мост!", "Hold on, we're losing them over the bridge!"))),
         // 2.7.9: Плюс внизу слева, над ним — плитки гостей (места — Raskladka.plitki; рамки и имена — в gosti-maket)
+        VizVaryant("vizor-vmeste", ya, schet = true, niz = listOf(
+            Triple("ved", "I had a whole chapter ready for that silver sedan. Magnificent chapter. It had a prologue.", ""),
+            Triple("plus", "Поворот через двести метров направо, потом мост.", ""),
+            Triple("ya", "Подожди, я сначала посмотрю, что там за шлагбаумом стоит", "Wait, let me first check what's behind that barrier"))),
+        VizVaryant("vizor-dvoe", ya, niz = listOf(Triple("plus", "Слышу, меняю звук.", ""), Triple("ya", "Плюс, сделай игру потише", "Plus, turn the game down"))),
         VizVaryant("vizor-gosti-2", ya, gostey = 2),
         // 2.8.2: счётчики зрителей и фолловеров (под налётом), ник внизу, строка доната (под карточкой топа)
         VizVaryant("vizor-schet", ya, schet = true, niz = listOf(
@@ -164,7 +169,7 @@ private fun kadrViz(v: VizVaryant, dir: File): ABitmap {
     val levoT = maxOf(Vizor.PL.r, Vizor.NK_X + (if (v.schet) viz.nkShirina else 0f))      // как в Razvilka.titryLevo
     if (ts.isNotEmpty()) {                                                                      // nc (2.8.10: не влезли — меньше)
         val tm = Vizor.titryMesto(minOf(Vizor.PRAVO, r[0].toFloat()), levoT)
-        val tv = Vizor.TITRY_VERH + Vizor.TH * (1f - tm[1])
+        val tv = Vizor.TITRY_VERH_SLOYA + Vizor.TH_SLOY * (1f - tm[1])
         kc.drawBitmap(titrB, null, ARectF(tm[0], tv, tm[0] + titrB.width * tm[1], tv + titrB.height * tm[1]), null)
     }
     if (s.rz.chatMesto >= 60) {                                                                 // pc

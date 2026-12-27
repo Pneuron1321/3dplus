@@ -97,3 +97,13 @@ body.polnyy .polnyyPanel .krug{width:60px;height:60px;font-size:26px}
 .laitNiz button{flex:1}
 button.krasnyy2{background:#5a1c1c}
 body.lait .prevyu,body.lait .paneli{display:none!important}
+/* 2.8.45: плеер Twitch у гостя (Twitch просит не меньше 400×300 и ничем его не закрывать) */
+.tvOkno{position:absolute;inset:0;background:#000;overflow:hidden}
+.tvOkno iframe{position:absolute;left:50%;top:0;transform:translateX(-50%);width:100%;min-width:400px;height:100%;border:0}
+body.tv main{max-width:1240px}
+body.tv .prevyu canvas,body.tv .prevyuNet{visibility:hidden}
+@media (max-width:720px){body.tv .prevyu{aspect-ratio:auto;height:max(300px,56.25vw)}}
+@media (max-width:440px){body.tv .prevyu{width:calc(100% + 32px);margin:0 -16px;border-radius:0}}
+body.polnyy.tv .prevyu{width:100vw;margin:0;height:100vh;height:100dvh}
+body.polnyy.tv .tvOkno{bottom:96px}
+body.lait #tvPod{display:none!important}

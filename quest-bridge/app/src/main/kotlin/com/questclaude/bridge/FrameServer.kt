@@ -91,7 +91,7 @@ import kotlin.concurrent.thread
  *   POST /gosti/adres        -> тело — адрес туннеля https://….trycloudflare.com (пусто — нет туннеля); обратно не отдаётся
  *   GET /gosti/ssylki        -> открыть на 10 минут страницу ссылок для айфона (plus.local:8770/gosti): {"adres","ip","sek"}
  *   GET /gosti/sobytiya?posle=N&zhdat=S -> кто ждёт, вошёл, вышел (для голоса в ухо), ждать до S с
- *   GET /gosti/nastroyka?shlem=0.8&efir=1&eho=0.25&eho_db=10&kartinka=0|1
+ *   GET /gosti/nastroyka?shlem=0.8&efir=1&eho=0.25&eho_db=10&kartinka=0|1&twitch=КАНАЛ
  *   GET /titry/rech?zhdat=S  -> следующая фраза для субтитров (WAV 16 кГц; X-Golos, X-Nachalo, X-Tihih, X-Db), 204 — нет
  *   GET /titry/upr?ya=0|1&igra=0|1&gosti=0|1&gde=u_plitki|vnizu -> какие голоса слушать, где субтитры гостей
  *   GET /klipy, /klipy/otkryt, /klipy/zakryt -> страница клипов для айфона (2.7.0, KlipyStranica): на 15 минут,

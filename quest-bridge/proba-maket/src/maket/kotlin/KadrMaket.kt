@@ -60,6 +60,10 @@ fun main(args: Array<String>) {
                 Triple("igra", "Enemy UAV spotted!", "Замечен вражеский дрон!")),
             mapOf("Max" to ("Вижу двоих на крыше, справа от тебя" to "I see two on the roof, to your right"),
                 "Lena" to ("Nice shot! That was insane" to "Отличный выстрел! Это было безумие")), muzyka = true),
+        Varyant("gosti-maket-odin", 2,                                 // 2.8.45: один гость — его слова под его видео
+            listOf(Gost("Max", "moder", kamera = true, govorit = true, fon = siniy)),
+            listOf(Triple("ved", "He rides on, and the bridge hums.", ""), Triple("ya", "Макс, прикрой слева", "Max, cover the left")),
+            mapOf("Max" to ("Вижу двоих на крыше, справа от тебя, осторожно" to ""))),
         Varyant("gosti-maket-3", 3,
             listOf(Gost("Max", "moder", kamera = true, fon = siniy), Gost("Lena", "gost", kamera = false, govorit = true),
                 Gost("Dima", "gost", kamera = true, mikrofon = false, fon = lilovyy)),

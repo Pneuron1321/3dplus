@@ -823,7 +823,9 @@ class Razvilka(private val w: Int, private val h: Int) {
         var y: Int
         // 2.8.12: своё место слоя (голосом через Плюса) — левый верхний угол из настроек, вместо обычного
         Oformlenie.mestoSloya(ugol)?.let { m ->
-            x = (m[0] * s).toInt().coerceIn(0, maxOf(0, o.w - w)); y = gl(m[1]).coerceIn(0, maxOf(0, o.h - h))
+            // 2.8.45: слой субтитров стал выше (верх пуст) — карточка остаётся там, где он её поставил
+            val verh = if (ugol == "nc") m[1] - (Vizor.TH_SLOY - Vizor.TH) else m[1]
+            x = (m[0] * s).toInt().coerceIn(0, maxOf(0, o.w - w)); y = gl(verh).coerceIn(0, maxOf(0, o.h - h))
             if (ugol == "pc") chatMesto = Vizor.CH                     // чат на своём месте — без поиска просвета
             x0Viz = x; y0Viz = y
             return true
@@ -841,7 +843,7 @@ class Razvilka(private val w: Int, private val h: Int) {
             }          // 2.7.9: место розы; 2.8.7: любое
             "nc" -> {                                                                       // 2.8.10: не влезли — меньше, низ на месте
                 val t = titryLevo(o)
-                x = (t[0] * s).toInt(); y = gl(Vizor.TITRY_VERH + Vizor.TH * (1f - t[1]))
+                x = (t[0] * s).toInt(); y = gl(Vizor.TITRY_VERH_SLOYA + Vizor.TH_SLOY * (1f - t[1]))
             }
             "lg", "lb" -> { x = 0; y = o.h - ((Raskladka.SLOY_Y + sl.h) * s).toInt() }
             "vse" -> { x = 0; y = 0 }

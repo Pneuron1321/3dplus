@@ -49,12 +49,15 @@
   <!-- в эфире -->
   <section id="ekranEfir" class="ekran" hidden>
     <div id="prevyuBlok" class="prevyu"><canvas id="prevyu" width="640" height="360"></canvas><div id="prevyuNet" class="prevyuNet"></div>
+      <div id="tv" class="tvOkno" hidden></div>
       <div id="polnyyPanel" class="polnyyPanel">
         <button id="knMikP" class="krug vkl" type="button" title="Микрофон">🎤</button>
         <button id="knKamP" class="krug vkl" type="button" title="Камера">📷</button>
         <button id="knNazad" class="krug vkl" type="button" title="Обратно в окно">⤡</button>
       </div>
     </div>
+    <!-- 2.8.45: картинка — только плеером Twitch (полное качество, отстаёт); голоса всегда вживую -->
+    <p id="tvPod" class="sovet" hidden></p>
     <div id="zametka" class="zametka" hidden></div>
     <!-- ⚡ Лайт (2.8.8): слышно только Александра и Плюса, четыре кнопки -->
     <div id="laitBlok" class="laitBlok" hidden>

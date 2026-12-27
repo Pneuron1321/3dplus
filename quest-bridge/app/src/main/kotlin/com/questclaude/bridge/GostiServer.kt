@@ -149,7 +149,7 @@ class GostiServer(
             "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n" +
             "Permissions-Policy: camera=(self), microphone=(self)\r\n" +
             "Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss: ws:; " +
-            "img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'\r\n" +
+            "img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src https://player.twitch.tv; frame-ancestors 'none'\r\n" +
             "Connection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
         out.write(telo)
         out.flush()
@@ -227,7 +227,7 @@ class GostiServer(
             when (t) {
                 "uhozhu" -> return true
                 "sam" -> komnata.sam(ya, m.bool("kamera"), m.bool("mikrofon"), m.num("igra"), m.bool("prevyu"), m.bool("raciya"),
-                    m.bool("lait"), m.bool("aleks"), m.bool("plus"))
+                    m.bool("lait"), m.bool("aleks"), m.bool("plus"), m.num("zad")?.toInt())
                 "upr" -> tekst("{\"t\":\"upr_otvet\",\"chto\":${Komnata.js(m.str("chto"))},\"otvet\":" +
                     komnata.upr(ya, m.str("chto") ?: "", m.int("id"), m.str("dop")) + "}")
                 "ping" -> tekst("{\"t\":\"pong\",\"c\":${m.num("c")?.toLong() ?: 0},\"s\":${System.currentTimeMillis()}}")

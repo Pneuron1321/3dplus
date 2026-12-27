@@ -30,7 +30,8 @@ class VizorPlashki(
     private val chat: Chat,
     private val nalet: Nalet,
     private val itogi: Itogi,
-    /** Имя голоса для субтитров (ALEXANDER, PLUS, GAME, гость). */
+    private val cvetGolosa: (String) -> Int = { Vizor.ZOLOTO },
+    /** Имя голоса для субтитров (ALEXANDER, PLUS, CO-HOST, GAME, гость). */
     private val imyaGolosa: (String) -> String,
 ) {
     // ---------- скобы и линия ----------
@@ -402,6 +403,7 @@ class VizorPlashki(
         val c = Canvas(b)
         c.drawColor(0, PorterDuff.Mode.CLEAR)
         if (ts.isEmpty()) return false
+        if (ts.map { Titry.golosNiza(it.kto) }.distinct().size > 1) { titryVmeste(c, b, ts); return true }
         val w = b.width.toFloat()
         val shir = w - 60f
         val nov = ts.last()
@@ -434,6 +436,60 @@ class VizorPlashki(
             niz = rr.top - 8f
         }
         return true
+    }
+
+    /**
+     * 2.8.45 (Александр 26.12: «видно только одни субтитры, либо тебя, либо меня… чтобы одновременно могли и мои быть, и
+     * твои… уместить это всё компактно»): у каждого голоса — своя карточка, имя цветом голоса в начале строки, до двух строк;
+     * у Александра ещё строка перевода. Места постоянные (Titry.ryad), Александр — ниже всех: заговорил второй — ряды не прыгают.
+     */
+    private fun titryVmeste(c: Canvas, b: Bitmap, ts: List<Titry.Stroka>) {
+        val w = b.width.toFloat()
+        val shir = w - 48f
+        class Karta(val imya: String, val cvet: Int, var ryady: List<String>, var per: String) {
+            fun vys() = 14f + ryady.size * 34f + (if (per.isEmpty()) 0f else 30f)
+        }
+        val kk = ts.sortedBy { Titry.ryad(it.kto) }.map { st ->
+            val im = imyaGolosa(st.kto) + "  "
+            Karta(im, cvetGolosa(st.kto), perenosPosle(st.tekst, shir, ktoK.measureText(im)),
+                if (st.perevod.isEmpty()) "" else kist.vlezet(perevodK, st.perevod, shir))
+        }
+        fun vsego() = kk.sumOf { it.vys().toDouble() }.toFloat() + (kk.size - 1) * 6f
+        for (k in kk) if (vsego() > b.height && k.ryady.size > 1)            // не влезли — верхние короче
+            k.ryady = listOf(kist.vlezet(kratkoK, k.ryady.joinToString(" "), shir - ktoK.measureText(k.imya)))
+        val imyaK = kist.metka()
+        var niz = b.height.toFloat()
+        for (k in kk.asReversed()) {
+            val iw = ktoK.measureText(k.imya)
+            val sh = maxOf(iw + kratkoK.measureText(k.ryady[0]), k.ryady.drop(1).maxOfOrNull { kratkoK.measureText(it) } ?: 0f, perevodK.measureText(k.per)) + 40f
+            val r = RectF((w - sh) / 2, niz - k.vys(), (w + sh) / 2, niz)
+            if (r.top < 0f) break
+            kist.karta(c, r, radius = 18f, fon = Vizor.TITRY_FON)
+            imyaK.color = k.cvet
+            var y = r.top + 7f
+            for ((i, l) in k.ryady.withIndex()) {
+                y += 34f
+                if (i == 0) c.drawText(k.imya, r.left + 20f, y - 9f, imyaK)
+                c.drawText(l, r.left + 20f + (if (i == 0) iw else 0f), y - 8f, kratkoK)
+            }
+            if (k.per.isNotEmpty()) c.drawText(k.per, r.left + 20f, y + 23f, perevodK)
+            niz = r.top - 6f
+        }
+    }
+
+    /** Две строки, первая короче на имя. */
+    private fun perenosPosle(t: String, shir: Float, imya: Float): List<String> {
+        if (kratkoK.measureText(t) <= shir - imya) return listOf(t)
+        var pervaya = ""
+        val slova = t.split(' ')
+        var n = 0
+        while (n < slova.size) {
+            val p = if (pervaya.isEmpty()) slova[n] else pervaya + " " + slova[n]
+            if (kratkoK.measureText(p) > shir - imya && pervaya.isNotEmpty()) break
+            pervaya = p; n++
+        }
+        val ost = slova.drop(n).joinToString(" ")
+        return if (ost.isEmpty()) listOf(pervaya) else listOf(pervaya, kist.vlezet(kratkoK, ost, shir))
     }
 
     // ---------- «сейчас играет» ----------

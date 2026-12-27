@@ -23,8 +23,10 @@ class TitryTest {
         t.dobavit("ya", "one", 10.0)
         t.dobavit("plus", "two", 10.0)
         t.dobavit("plus", "three", 10.0)
-        assertEquals(listOf("two", "three"), t.seychas().map { it.tekst })
+        assertEquals(listOf("one", "three"), t.seychas().map { it.tekst })        // 2.8.45: говорят двое — у каждого своя последняя
         assertEquals("plus", t.seychas().last().kto)
+        val odin = Titry({ now }).apply { dobavit("plus", "one", 10.0); dobavit("plus", "two", 10.0); dobavit("plus", "three", 10.0) }
+        assertEquals(listOf("two", "three"), odin.seychas().map { it.tekst })      // один — две его последние
     }
 
     @Test fun sekVGranicah() {
@@ -88,6 +90,22 @@ class TitryTest {
         val bezPlitki = t.seychas(uPlitok = setOf("g1"))
         assertEquals(listOf("g1", "g2", "ya", "plus"), bezPlitki.map { it.kto })
         assertEquals(1, bezPlitki.count { it.kto == "g1" })
+    }
+
+    /** 2.8.45 (Александр 26.12): он, Плюс и соведущая говорят одновременно — видно всех троих, у каждого его последняя реплика. */
+    @Test fun vseVmeste() {
+        t.dobavit("ya", "Смотри, мост", 10.0, "Look, the bridge")
+        t.dobavit("ved", "He rides on.", 10.0)
+        t.dobavit("plus", "Вижу мост.", 10.0)
+        t.dobavit("ved", "And the bridge hums!", 10.0)
+        t.dobavit("ved", "Hear it?", 10.0)
+        val s = t.seychas()
+        assertEquals(setOf("ya", "plus", "ved"), s.map { it.kto }.toSet())
+        assertEquals("Смотри, мост", s.first { it.kto == "ya" }.tekst)                    // три её строки его не вытеснили
+        assertEquals("Hear it?", s.first { it.kto == "ved" }.tekst)
+        assertEquals(listOf("ved", "plus", "ya"), s.sortedBy { Titry.ryad(it.kto) }.map { it.kto })
+        t.dobavit("joy", "Радуюсь!", 10.0)                                                // Джой — тот же голос, что Плюс
+        assertEquals(setOf("ya", "joy", "ved"), t.seychas().map { it.kto }.toSet())
     }
 
     /** Пока sinhron слушает микрофон — фраза ушей (titr ya) не дублируется; от sinhron (ot=s) — да. */

@@ -41,6 +41,10 @@
     lnMik: 'Мой микрофон', lnKam: 'Моя камера', lnAleks: 'Голос Александра', lnPlus: 'Голос Плюса', lnPolnyy: 'Полный режим', lnVyyti: 'Выйти',
     prevyuZhdi: 'Картинка эфира появится, когда начнётся эфир.', prevyuNet: 'Этот браузер не показывает картинку эфира — смотри стрим на Twitch, звук идёт отсюда.',
     prevyuVykl: 'Картинка эфира выключена (тесная сеть шлема) — смотри стрим на Twitch.',
+    tvZhdi: 'Картинка — с Twitch. Не пошла сама — нажми ▶ в плеере. Голоса идут вживую.',
+    tvIdyot: 'Картинка с Twitch отстаёт на {n} с. Голоса — вживую, звук игры подогнан под картинку.',
+    tvNet: 'На Twitch эфира сейчас нет. Начнётся — картинка появится здесь сама, а голоса слышно уже сейчас.',
+    tvZvuk: '🔇 Выключи звук в самом плеере Twitch: всё уже слышно отсюда, а его микрофон поймает как эхо.',
     vKadre: 'Ты в кадре.', zaKadrom: 'Ты за кадром — слушаешь и управляешь.', skryt: 'Модератор убрал тебя с экрана — звук идёт.',
     tolkoUho: 'Сейчас тебя слышит только ведущий — в эфире тебя нет.', golosU: '👂 Только мне', golosE: '🎙 В эфир',
     zaglushen: 'Модератор выключил тебе микрофон.', mestNet: 'Мест в кадре нет — включить камеру или микрофон нельзя.',
@@ -91,6 +95,10 @@
     lnMik: 'My mic', lnKam: 'My camera', lnAleks: 'Alexander\'s voice', lnPlus: 'Plus\'s voice', lnPolnyy: 'Full mode', lnVyyti: 'Leave',
     prevyuZhdi: 'The stream picture appears when the stream starts.', prevyuNet: 'This browser cannot show the stream picture — watch on Twitch, audio comes from here.',
     prevyuVykl: 'Stream picture is off (tight headset network) — watch on Twitch.',
+    tvZhdi: 'The picture comes from Twitch. If it does not start, press ▶ in the player. Voices are live.',
+    tvIdyot: 'The Twitch picture is {n} s behind. Voices are live, the game sound is matched to the picture.',
+    tvNet: 'Not live on Twitch right now. The picture appears here once it starts; voices already work.',
+    tvZvuk: '🔇 Mute the Twitch player itself: you already hear everything here, and your mic would catch it as an echo.',
     vKadre: 'You are on screen.', zaKadrom: 'You are off screen — listening and moderating.', skryt: 'The moderator hid you from the screen — audio still on.',
     tolkoUho: 'Right now only the host hears you — you are off air.', golosU: '👂 Only me', golosE: '🎙 On air',
     zaglushen: 'The moderator muted your microphone.', mestNet: 'No free spots on screen — camera and mic cannot be turned on.',
@@ -142,6 +150,9 @@
     // ⚡ Лайт (2.8.8): ?lait в ссылке или прошлый выбор; слышу ли Александра и Плюса
     lait: poisk.has('lait') || hash.get('l') === '1' || (() => { try { return localStorage.getItem('plus-lait') === '1'; } catch (x) { return false; } })(),
     aleks: true, plus: true,
+    // 2.8.45: картинка плеером Twitch — канал из шлема; канала нет (старый скрипт, `gosti twitch vykl`) — маленькая из шлема, как раньше
+    kanal: '',
+    tvIgraet: false, tvNet: false, tvZad: 0, tvPoslano: 0, tvSekund: 0, tvSoZvukom: false,
   };
   const umeet = {
     zvuk: typeof WebAssembly === 'object' && 'AudioWorkletNode' in window,
@@ -399,6 +410,7 @@
     document.body.classList.toggle('lait', v);
     pokaz('laitBlok', v);
     knopki();
+    tvPrimenit();
   }
   function laitStavit(vkl) {
     S.lait = vkl;
@@ -474,7 +486,8 @@
     if (S.ws && S.ws.readyState === 1 && S.vnutri)
       S.ws.send(JSON.stringify(Object.assign({ t: 'sam', kamera: S.kamera && !!(S.stream && S.stream.getVideoTracks()[0]), mikrofon: S.mikrofon,
         igra: Number($('igra').value) / 100, raciya: S.raciya,
-        lait: S.lait, aleks: S.aleks, plus: S.plus, prevyu: !S.lait }, dop || {})));
+        lait: S.lait, aleks: S.aleks, plus: S.plus,
+        prevyu: !S.lait && !S.kanal, zad: tvVidno() ? S.tvZad : 0 }, dop || {})));
   }
 
   // Вопрос с двумя ясными ответами (confirm на телефоне — «OK / Отмена», непонятно, что чем)
@@ -706,6 +719,57 @@
     return { d: out, opisanie };
   }
 
+  // ---------- картинка с Twitch (2.8.45) ----------
+  // Плеер — их страница в рамке: чужого кода у нас нет (ключ гостя ему не виден). О себе он рассказывает сам, сообщениями:
+  // отставание от эфира (hlsLatencyBroadcaster), включён ли звук, есть ли эфир. По отставанию шлем придерживает звук игры;
+  // голоса — всегда сразу. Пока Twitch играет, маленькая картинка шлему не нужна — сеть и видеокарта свободнее.
+  const TV = 'https://player.twitch.tv';
+  const tvRamka = () => $('tv').querySelector('iframe');
+  const tvMozhno = () => !!S.kanal && S.vnutri && S.rol !== 'hozyain' && !S.lait;
+  const tvVidno = () => S.tvIgraet && !S.tvNet && !!tvRamka();
+  function tvPrimenit() {
+    const nado = tvMozhno(), est = tvRamka();
+    if (est && (!nado || est.dataset.kanal !== S.kanal)) { est.remove(); S.tvIgraet = false; S.tvSoZvukom = false; S.tvZad = 0; }
+    if (nado && !tvRamka()) {
+      const f = document.createElement('iframe');
+      f.dataset.kanal = S.kanal; f.title = 'Twitch'; f.allow = 'autoplay; fullscreen'; f.allowFullscreen = true; f.referrerPolicy = 'no-referrer';
+      f.src = TV + '/?channel=' + encodeURIComponent(S.kanal) + '&parent=' + encodeURIComponent(location.hostname) + '&muted=true&autoplay=true';
+      $('tv').appendChild(f);
+    }
+    tvPokazat();
+  }
+  function tvPokazat() {
+    const v = !!tvRamka();
+    pokaz('tv', v); pokaz('tvPod', v); document.body.classList.toggle('tv', v);
+    $('tvPod').textContent = S.tvNet ? T.tvNet : S.tvSoZvukom && S.tvIgraet ? T.tvZvuk
+      : S.tvIgraet && S.tvSekund ? T.tvIdyot.replace('{n}', Math.max(1, Math.round(S.tvSekund))) : T.tvZhdi;
+    const x = S.kanal + ':' + (tvVidno() ? S.tvZad : 0);
+    if (x !== S.tvPoslano) { S.tvPoslano = x; otpravitSam(); if (!S.kanal && S.kodek) { S.zhdemKlyuch = true; prositKlyuch(); } }
+  }
+  function tvZanovo() {                                                    // эфир начался, а плеер стоит — открыть его заново
+    if (!S.tvNet || !tvRamka()) return;
+    tvRamka().remove(); S.tvNet = false; S.tvIgraet = false; tvPrimenit();
+  }
+  function tvSoobshchenie(e) {
+    const f = tvRamka(), d = e.data;
+    if (e.origin !== TV || !f || e.source !== f.contentWindow || !d || typeof d !== 'object') return;
+    if (d.namespace === 'twitch-embed') {
+      if (d.eventName === 'offline') { S.tvNet = true; S.tvIgraet = false; S.tvSekund = 0; S.tvZad = 0; } else if (d.eventName === 'online' || d.eventName === 'playing') S.tvNet = false;
+      if (d.eventName === 'playing') S.tvIgraet = true;
+    } else if (d.namespace === 'twitch-embed-player-proxy' && d.eventName === 'UPDATE_STATE') {
+      const p = d.params || {}, st = (p.stats && p.stats.videoStats) || {}, sek = Number(st.hlsLatencyBroadcaster) || 0;
+      if (sek > 0 && sek < 60) {
+        S.tvIgraet = true; S.tvNet = false;
+        S.tvSekund = S.tvSekund ? S.tvSekund * 0.7 + sek * 0.3 : sek;
+        // наш звук и так в пути: его дорогу и запас из отставания вычесть; мелкую дрожь не гонять — слышно
+        const zad = Math.max(0, Math.min(15000, Math.round(S.tvSekund * 1000 - S.rttMs / 2 - S.buferMs)));
+        if (Math.abs(zad - S.tvZad) >= 400) S.tvZad = zad;
+      }
+      if (typeof p.muted === 'boolean') S.tvSoZvukom = !p.muted && (p.volume === undefined || p.volume > 0);
+    } else return;
+    tvPokazat();
+  }
+
   function prevyuTekst(t) { const e = $('prevyuNet'); e.textContent = t; e.hidden = !t; }
 
   // ---------- соединение ----------
@@ -767,13 +831,14 @@
         S.rol = m.rol; S.sost = m.sost; S.id = m.id; S.cvet = m.cvet; S.efir = !!m.efir; S.mest = m.mest;
         S.zheton = m.zheton || ''; sessionStorage.setItem('plus-z', S.zheton);
         S.zaglushen = !!m.zaglushen; S.uho = !!m.uho; S.skryt = !!m.skryt; primenitZapret(!!m.kamera_zapret);
+        S.kanal = m.twitch || '';
         S.vnutri = m.sost === 'vnutri';
         if (!m.kamera && S.kamera && S.rol !== 'hozyain') { S.kamera = false; pokazatSebya(); }
         if (!m.mikrofon && S.mikrofon && S.rol !== 'hozyain') { S.mikrofon = false; knopki(); }
         zametka('');
-        if (S.vnutri) { ekran('ekranEfir'); sostoyanie(); S.nuzhenKlyuch = true; if (S.kodek) prositKlyuch(); budilnik(); golosaReshit(); otpravitSam(); }
+        if (S.vnutri) { ekran('ekranEfir'); if (!S.byl) { S.byl = true; window.scrollTo(0, 0); } sostoyanie(); S.nuzhenKlyuch = true; if (S.kodek) prositKlyuch(); budilnik(); golosaReshit(); otpravitSam(); }
         else ekran('ekranZhdi');
-        pokaz('paneli', S.rol !== 'hozyain'); pokaz('prevyuBlok', S.rol !== 'hozyain'); laitPokazat();
+        pokaz('paneli', S.rol !== 'hozyain'); pokaz('prevyuBlok', S.rol !== 'hozyain'); laitPokazat(); tvPrimenit();
         $('tochka').classList.toggle('efir', S.efir);
         if (!umeet.vdec) prevyuTekst(T.prevyuNet); else if (!S.kodek) prevyuTekst(S.efir ? '' : T.prevyuZhdi);
         break;
@@ -792,13 +857,16 @@
         for (const d of $('pultLyudi').children) d.classList.toggle('govorit', S.govoryat.has(Number(d.dataset.id)));
         break;
       case 'video': videoNastroit(m.kodek); break;
+      case 'twitch': S.kanal = m.kanal || ''; S.tvNet = false; tvPrimenit(); break;
       case 'kluch': S.nuzhenKlyuch = true; break;
       case 'zaglushen': S.zaglushen = !!m.da; S.uho = !!m.uho; knopki(); sostoyanie(); break;
       case 'kamera_zapret': primenitZapret(!!m.da); break;
       case 'skryt': S.skryt = !!m.da; sostoyanie(); break;
       case 'mest_net': zametka(T.mestNet); break;
       case 'efir': S.efir = !!m.idyot; $('tochka').classList.toggle('efir', S.efir); sostoyanie();
-        if (!S.efir) { S.kodek = ''; prevyuTekst(T.prevyuZhdi); } break;
+        if (!S.efir) { S.kodek = ''; prevyuTekst(T.prevyuZhdi); }
+        else for (const cherez of [20000, 45000, 90000]) setTimeout(tvZanovo, cherez);                  // на Twitch эфир появляется чуть позже
+        break;
       case 'pong': S.pongMs = Date.now(); S.rttMs = Date.now() - m.c; stroka(); break;
       case 'proch': S.ushel = true; konec(T.prichina[m.prichina] || m.prichina); break;
       case 'upr_otvet':
@@ -823,7 +891,7 @@
   }
 
   function konec(t) {
-    S.ushel = true;
+    S.ushel = true; S.vnutri = false; tvPrimenit();
     try { if (S.ws) S.ws.close(); } catch (x) { }
     if (S.stream) S.stream.getTracks().forEach((x) => x.stop());
     if (S.ctx) S.ctx.close().catch(() => {});
@@ -944,6 +1012,7 @@
     // ⚡ Лайт: на входе — выбор, в эфире — четыре кнопки и «Полный режим»
     $('knLait').onclick = () => { S.lait = !S.lait; try { localStorage.setItem('plus-lait', S.lait ? '1' : '0'); } catch (x) { } knopki(); };
     $('knVLait').onclick = () => laitStavit(true);
+    window.addEventListener('message', tvSoobshchenie);
     $('lnPolnyy').onclick = () => laitStavit(false);
     $('lnMik').onclick = mikrofonTumbler;
     $('lnKam').onclick = kameraTumbler;

@@ -41,6 +41,7 @@ class Mikser(
         val kadr = ShortArray(KADR)
         var zvuchit = false                               // в этом такте пришёл звук
         var urovenDb = -90f
+        var zad = 0                                       // на сколько тактов сейчас придержан его звук игры
         var usil = 1f                                     // выравнивание голоса (2.7.7): тихий микрофон — громче
         var govoritDo = 0L
         var seqVyhod = 0
@@ -127,6 +128,7 @@ class Mikser(
         val vnutri = komnata.vnutri().filter { it.rol != "hozyain" }
         val estMic = mic.vzyat(micKadr)
         fonBuf.vzyat(fonKadr)
+        System.arraycopy(fonKadr, 0, ist, ((istN % IST) * KADR).toInt(), KADR); istN++
         golosBuf.vzyat(golosKadr)
         val estShepot = shepot.vzyatMono(shepotKadr, KADR)
         java.util.Arrays.fill(shlemF, 0f)
@@ -186,7 +188,8 @@ class Mikser(
             val gIgra = if (u.lait) 0f else u.igra
             val gPlus = if (u.lait && !u.slyshuPlus) 0f else 1f
             val gMic = if (u.lait && !u.slyshuAleks) 0f else MIC_USIL * micUsil
-            for (i in 0 until KADR) smes[i] = fonKadr[i] * gIgra + golosKadr[i] * gPlus + micKadr[i] * gMic
+            val igra = if (gIgra > 0f) fonDlya(k, u.zadMs / 20) else fonKadr
+            for (i in 0 until KADR) smes[i] = igra[i] * gIgra + golosKadr[i] * gPlus + micKadr[i] * gMic
             if (estShepot && gPlus > 0f) for (i in 0 until KADR) smes[i] += shepotKadr[i] * gPlus
             if (!u.lait) for (o in zvuchat) if (o.id != u.id) for (i in 0 until KADR) smes[i] += o.kadr[i] * o.usil
             for (i in 0 until KADR) izMiks[i] = myagko(smes[i])
@@ -198,6 +201,29 @@ class Mikser(
         }
         return gostZvuchit(nowMs)
     }
+
+    /**
+     * 2.8.45: гость смотрит Twitch, а тот отстаёт на секунды, — его звук игры берём из прошлого, на [cel] тактов назад;
+     * голоса при этом идут сразу. Сменилась задержка — один такт плавного перехода, без щелчка.
+     */
+    private fun fonDlya(k: Kanal, cel: Int): ShortArray {
+        val c = cel.coerceIn(0, IST - 1)
+        if (c == 0 && k.zad == 0) return fonKadr
+        izIst(k.zad, fonStar)
+        if (c == k.zad) return fonStar
+        izIst(c, fonNov)
+        for (i in 0 until KADR) fonStar[i] = ((fonStar[i] * (KADR - i) + fonNov[i] * i) / KADR).toShort()
+        k.zad = c
+        return fonStar
+    }
+    private fun izIst(z: Int, kuda: ShortArray) {
+        if (z >= istN) java.util.Arrays.fill(kuda, 0)
+        else System.arraycopy(ist, (((istN - 1 - z) % IST) * KADR).toInt(), kuda, 0, KADR)
+    }
+    private val ist = ShortArray(IST * KADR)                 // последние 15 с звука игры, 1,4 МБ
+    private var istN = 0L
+    private val fonStar = ShortArray(KADR)
+    private val fonNov = ShortArray(KADR)
 
     /** Гости в звук эфира: стерео [out] (L,R…), [frames] кадров 48 кГц — поток эфира. */
     fun vEfir(out: ShortArray, frames: Int) {
@@ -248,6 +274,8 @@ class Mikser(
     companion object {
         const val RATE = 48000
         const val KADR = 960                                 // 20 мс
+        const val IST = 751                                  // тактов истории звука игры: 15 с
+        const val ZAD_MAKS_MS = 15_000
         const val MIC_RATE = 16000
         /** Микрофон ушей пишется без усиления — гостям, как в эфире, громче. */
         const val MIC_USIL = 3f

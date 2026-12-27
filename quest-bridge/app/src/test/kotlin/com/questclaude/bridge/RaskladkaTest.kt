@@ -75,4 +75,12 @@ class RaskladkaTest {
         assertEquals(b[0].s, b[1].s, 0.5f)
         assertTrue(b[0].pravo + 14f <= Raskladka.SLOY_LG)                         // свечение влезает в слой рамок
     }
+
+    /** 2.8.45: субтитр гостя — под его видео; один гость — место есть, плитки вплотную — нет (тогда справа, как раньше). */
+    @Test fun podPlitkoyMesto() {
+        val odna = Raskladka.plitki(1, 2)
+        org.junit.Assert.assertTrue("" + Raskladka.podPlitkoy(odna, 0), Raskladka.podPlitkoy(odna, 0) >= 70f)
+        val dve = Raskladka.plitki(2, 2)
+        org.junit.Assert.assertTrue("" + Raskladka.podPlitkoy(dve, 0), Raskladka.podPlitkoy(dve, 0) < 30f)
+    }
 }

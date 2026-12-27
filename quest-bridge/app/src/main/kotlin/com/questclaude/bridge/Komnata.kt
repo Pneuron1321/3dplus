@@ -49,6 +49,8 @@ class Komnata(
         @Volatile var vnutriMs = 0L
         @Volatile var igra = IGRA                    // громкость игры в его смеси, 0–1
         @Volatile var prevyu = true                  // хочет картинку эфира
+        /** 2.8.45: смотрит Twitch — звук игры в его смеси придержан на столько же, мс (голоса — сразу). */
+        @Volatile var zadMs = 0
         @Volatile var raciya = false                 // 2.5.3: рация — слышно, только пока держит кнопку (видно модератору)
         // 2.8.8 «⚡ Лайт»: в его смеси только Александр и Плюс (без игры и других гостей), каждый — своей кнопкой
         @Volatile var lait = false
@@ -146,6 +148,13 @@ class Komnata(
     /** Идёт ли эфир — гостям в «привет» и при смене. */
     @Volatile var efir = false
         set(v) { if (field != v) { field = v; vsem("{\"t\":\"efir\",\"idyot\":$v}") } }
+    /** 2.8.45 (Александр 27.12: «как для гостей сделать качественную картинку как на твиче… задержка по видео — ок, главное
+     *  что голос в реальном времени»): канал Twitch — страница гостя показывает его плеер вместо маленькой картинки. */
+    @Volatile var twitch: String? = null
+        set(v0) {
+            val v = v0?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { KANAL.matches(it) }
+            if (field != v) { field = v; vsem("{\"t\":\"twitch\",\"kanal\":${js(v)}}") }
+        }
 
     // ---------- вход и выход ----------
 
@@ -322,13 +331,14 @@ class Komnata(
 
     /** Участник сам: камера, микрофон, громкость игры, картинка эфира, рация; «⚡ Лайт» — слышит ли Александра, Плюса. */
     fun sam(u: Uchastnik, kamera: Boolean?, mikrofon: Boolean?, igra: Double?, prevyu: Boolean?,
-            raciya: Boolean? = null, lait: Boolean? = null, aleks: Boolean? = null, plus: Boolean? = null): Unit = synchronized(zamok) {
+            raciya: Boolean? = null, lait: Boolean? = null, aleks: Boolean? = null, plus: Boolean? = null, zad: Int? = null): Unit = synchronized(zamok) {
         if (!lyudi.containsKey(u.id) || u.rol == "hozyain") return
         lait?.let { u.lait = it }
         aleks?.let { u.slyshuAleks = it }
         plus?.let { u.slyshuPlus = it }
         igra?.takeIf { !it.isNaN() }?.let { u.igra = it.toFloat().coerceIn(0f, 1f) }
         prevyu?.let { u.prevyu = it }
+        zad?.let { u.zadMs = it.coerceIn(0, Mikser.ZAD_MAKS_MS) }
         raciya?.let { u.raciya = it }
         val bylo = u.media
         val k = kamera ?: u.kamera
@@ -377,7 +387,7 @@ class Komnata(
 
     /** Состояние для /gosti (без ключей и адреса). */
     fun status(): String = synchronized(zamok) {
-        "{\"mest\":$mest,\"vpusk\":\"${if (vpuskAvto) "avto" else "ruchnoy"}\",\"tunnel\":${adres != null}," +
+        "{\"mest\":$mest,\"vpusk\":\"${if (vpuskAvto) "avto" else "ruchnoy"}\",\"tunnel\":${adres != null},\"twitch\":${js(twitch)}," +
             "\"lyudi\":[" + lyudi.values.joinToString(",") { chelovek(it) } + "]}"
     }
 
@@ -425,7 +435,7 @@ class Komnata(
         u.svyaz.tekst("{\"t\":\"privet\",\"id\":${u.id},\"rol\":\"${u.rol}\",\"sost\":\"${u.sost}\",\"imya\":${js(u.imya)}," +
             "\"zheton\":\"${u.zheton}\"," +
             "\"cvet\":${u.cvet},\"kamera\":${u.kamera},\"mikrofon\":${u.mikrofon},\"efir\":$efir,\"mest\":$mest," +
-            "\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen},\"uho\":${u.tolkoUho},\"kamera_zapret\":${u.kameraZapret}}")
+            "\"skryt\":${u.skryt},\"zaglushen\":${u.zaglushen},\"uho\":${u.tolkoUho},\"kamera_zapret\":${u.kameraZapret},\"twitch\":${js(twitch)}}")
         if (u.upravlyaet && u.vnutri) ssylkiDlya(u)
     }
 
@@ -522,6 +532,8 @@ class Komnata(
             return t.take(MAKS_IMYA).trim()
         }
 
+        /** Имя канала Twitch: идёт в адрес плеера на странице гостя. */
+        private val KANAL = Regex("[a-z0-9_]{3,25}")
         fun js(s: String?) = if (s == null) "null" else FrameServer.json(s)
     }
 }
