@@ -288,22 +288,28 @@ def rasskaz_temp():
         return RASSKAZ_TEMP
 
 
+MP3_VYHOD = ('-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '128k', '-reservoir', '0')      # каждый кадр сам по себе: можно резать и клеить
+
+
 def rasskaz_zamedlit(put):
-    """Темп готового звука, высота голоса та же; не вышло — остаётся как есть."""
+    """Темп готового звука (высота голоса та же) и тишина перед первым словом — долой. Возвращает, сколько секунд срезано в начале;
+    None — не вышло, звук как есть."""
     p, ff, syroy = rasskaz_temp(), shutil.which('ffmpeg'), put + '.temp.mp3'
-    if p == 100 or not ff:
-        return
+    if not ff:
+        return None
     try:
-        r = subprocess.run([ff, '-v', 'error', '-y', '-i', put, '-af', 'atempo=%.3f' % (p / 100), '-c:a', 'libmp3lame', '-b:a', '128k', syroy],
+        bylo = dlitelnost(put)
+        r = subprocess.run([ff, '-v', 'error', '-y', '-i', put, '-af', 'silenceremove=start_periods=1:start_threshold=-55dB:start_silence=0.01,atempo=%.3f' % (p / 100), *MP3_VYHOD, syroy],
                            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         if r.returncode == 0 and os.path.getsize(syroy) > 0:
             os.replace(syroy, put)
-            return True
+            return max(0.0, bylo * 100 / p - dlitelnost(put))
     except (OSError, subprocess.SubprocessError):
         pass
     log('живой голос: темп не изменился — звучит с обычной скоростью')
     if os.path.exists(syroy):
         os.remove(syroy)
+    return None
 
 
 class RasskazOshibka(Exception):
@@ -423,9 +429,10 @@ def rasskaz_sintez(tekst, put, golos_id):
         rasskaz_schyot(len(tekst))
         with open(put, 'wb') as f:
             f.write(zvuk)
-        if rasskaz_zamedlit(put) and _rasskaz_tl.znaki:
+        srez = rasskaz_zamedlit(put)
+        if srez is not None and _rasskaz_tl.znaki:
             n = 100 / rasskaz_temp()
-            _rasskaz_tl.znaki = [(c, a * n, b * n) for c, a, b in _rasskaz_tl.znaki]
+            _rasskaz_tl.znaki = [(c, max(0.0, a * n - srez), max(0.0, b * n - srez)) for c, a, b in _rasskaz_tl.znaki]
         return True
     except Exception as e:
         otdyh = ELEVEN_PAUZA if getattr(e, 'navsegda', False) else 60
@@ -648,9 +655,9 @@ def zvuki_mezhdu_slovami(put, tekst, slova):
 def vyrezat(put, kuda, ot, po):
     """Кусок между двумя тишинами — с запасом в саму тишину, чтобы не срезать ни начала, ни хвоста."""
     try:
-        d = po - ot + 0.04
+        d = po - ot + 0.02
         return subprocess.run([shutil.which('ffmpeg') or 'ffmpeg', '-v', 'error', '-y', '-i', put, '-af', 'atrim=%.3f:%.3f,asetpts=PTS-STARTPTS,afade=t=in:d=0.008,afade=t=out:st=%.3f:d=0.015'
-                               % (max(0.0, ot - 0.02), po + 0.02, max(0.0, d - 0.015)), '-c:a', 'libmp3lame', '-b:a', '128k', kuda],
+                               % (max(0.0, ot - 0.01), po + 0.01, max(0.0, d - 0.015)), *MP3_VYHOD, '-write_xing', '0', kuda],
                               stdin=subprocess.DEVNULL, timeout=30).returncode == 0 and os.path.getsize(kuda) > 500
     except (OSError, subprocess.SubprocessError):
         return False
@@ -1159,23 +1166,50 @@ def porcii(t, pervyy=100, fraza=False, predely=None):
 MP3_KBIT = ((0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0), (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0))
 
 
-def dlitelnost(put):
-    """Секунды звука — по кадрам MP3: у edge-tts 48 кбит/с, у живого голоса 128, и по весу файла он казался бы почти втрое длиннее.
-    Кадров не нашли — по весу, как раньше."""
-    with open(put, 'rb') as f:
-        b = f.read()
+def kadry_mp3(b):
+    """[(с байта, по байт, секунд)] — звуковые кадры; служебный первый (Xing/Info) — не звук."""
     i = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | b[9] & 127) if b[:3] == b'ID3' and len(b) > 10 else 0
-    sek, n = 0.0, 0
+    out = []
     while i < len(b) - 4:
         v, br, hz = (b[i + 1] >> 3) & 3, b[i + 2] >> 4, (b[i + 2] >> 2) & 3
         if b[i] != 0xFF or b[i + 1] & 0xE6 != 0xE2 or v == 1 or hz == 3 or br in (0, 15):
             i += 1
             continue
         chast = (44100, 48000, 32000)[hz] // {3: 1, 2: 2, 0: 4}[v]
-        i += (144 if v == 3 else 72) * MP3_KBIT[v != 3][br] * 1000 // chast + ((b[i + 2] >> 1) & 1)
-        sek += (1152 if v == 3 else 576) / chast
-        n += 1
-    return sek if n > 2 else len(b) / BAJT_SEK
+        n = i + (144 if v == 3 else 72) * MP3_KBIT[v != 3][br] * 1000 // chast + ((b[i + 2] >> 1) & 1)
+        if out or not (b'Xing' in b[i:i + 48] or b'Info' in b[i:i + 48]):
+            out.append((i, min(n, len(b)), (1152 if v == 3 else 576) / chast))
+        i = n
+    return out
+
+
+def dlitelnost(put):
+    """Секунды звука — по кадрам MP3: у edge-tts 48 кбит/с, у живого голоса 128, и по весу файла он казался бы почти втрое длиннее.
+    Кадров не нашли — по весу, как раньше."""
+    with open(put, 'rb') as f:
+        b = f.read()
+    K = kadry_mp3(b)
+    return sum(x[2] for x in K) if len(K) > 2 else len(b) / BAJT_SEK
+
+
+def skleit_mp3(golova, telo, kuda):
+    """Реакция и сразу за ней рассказ — одним файлом, без паузы (28.12, он: «совсем, пусть будет слитно»). Кадры просто переписываются
+    подряд, без перекодирования: миллисекунды и ноль нагрузки. Оба звука записаны кадрами, не зависящими друг от друга (MP3_VYHOD).
+    Сколько секунд заняла реакция; 0 — не склеилось."""
+    try:
+        with open(golova, 'rb') as f:
+            a = f.read()
+        with open(telo, 'rb') as f:
+            b = f.read()
+        A, B = kadry_mp3(a), kadry_mp3(b)
+        if len(A) < 5 or len(B) < 5 or A[0][2] != B[0][2] or a[A[0][0] + 3] >> 6 != b[B[0][0] + 3] >> 6:
+            return 0.0                                        # разные частота или число каналов — вместе не сыграют
+        A, B = A[1:-1], B[1:]                                 # первый кадр кодера и последний — тишина разгона и добивки
+        with open(kuda, 'wb') as f:
+            f.write(b''.join(a[x:y] for x, y, _ in A) + b''.join(b[x:y] for x, y, _ in B))
+        return sum(x[2] for x in A)
+    except OSError:
+        return 0.0
 
 
 def razmetka(predl, sobytiya, dlit):
@@ -1787,7 +1821,7 @@ class Kusok:
         self.nachalo = False      # первая порция рассказа: здесь работает «перебили на первой секунде»
         self.tochno = False       # начала предложений — от сервиса, а не на глаз: остаток можно отрезать от готового звука
         self.seyf = None          # (рассказ, номер порции) в сейфе — отметить, когда прозвучит
-        self.reak = False         # записанная реакция на то, что её перебили
+        self.golova, self.chisto = 0.0, None      # перебили: сколько секунд реакции приклеено в начало; чистый звук (файл, начала, длина)
 
     def ostatok(self, predl):
         """Та же порция без сказанного: чья, кому, каким темпом, чей перевод — прежнее. (24.12: у оборванного перевода терялось, чей он, — и
@@ -1812,7 +1846,7 @@ class Kusok:
     def temp(self):
         if self.vid == 'sufler':
             return SUFLER_TEMP         # подсказка суфлёра — чуть медленнее: её повторяют
-        if self.zhiv or self.reak:
+        if self.zhiv:
             return TEMP                # живой голос темпа не меняет: второй раз синтезировать — второй раз платить
         if self.pct:
             return rate_iz_procenta(self.pct)
@@ -2894,7 +2928,7 @@ class Golos:
             self.cv.notify_all()
 
     def ubrat_mp3(self, k):
-        for p in k.mp3.values():
+        for p in set(k.mp3.values()) | ({k.chisto[0]} if k.chisto else set()):
             if p:
                 try:
                     os.remove(p)
@@ -2956,45 +2990,48 @@ class Golos:
             log('продолжу с места обрыва (%s): осталось %d из %d' % (kak, len(ost), len(k.predl)))
 
     def perebita_srazu(self, k):
-        """Он заговорил на первой секунде её рассказа: замолчать сразу и начать заново со своей реакции — не больше двух раз."""
+        """Он заговорил на первой секунде её рассказа: замолчать сразу и начать заново — слитно с одной живой реакцией, не больше двух раз.
+        Озвучка одна: меняется только файл, который сыграет эта порция, а чистый звук ждёт рядом."""
         igrok = self.igrok
         proshlo = time.time() - getattr(igrok, 't0', time.time())
-        if not (k.reak or k.nachalo and proshlo <= REAK_SRAZU + self.perebit_sek() + LAT_ZVUKA):
+        if not k.nachalo or proshlo > k.golova + REAK_SRAZU + self.perebit_sek() + LAT_ZVUKA:
             return False
-        n = self.perebita.get(k.uid, 0)
+        n, t = self.perebita.get(k.uid, 0), k.temp
         gotovy = reakcii_gotovy() if n < REAK_RAZ else []
-        if not k.reak and (n > REAK_RAZ or not n and not gotovy):
-            return False                                      # уже ждала своего момента (или записей ещё нет) — дальше как обычно
-        R, svezhie = [], [x for x in gotovy[:max(4, len(gotovy) // 2)] if x['id'] not in self.reak_posl] or gotovy
-        for x in random.sample(svezhie, min(len(svezhie), 1)):      # 28.12, он: одна реакция, не 1–3
-            put = os.path.join(MP3, 'reak-%d.mp3' % time.time_ns())
-            try:
-                shutil.copyfile(x['f'], put)
-                os.utime(x['f'])
-                r = Kusok('Ah', k.uid, k.t, False)
-                r.golos, r.vid, r.uho, r.reak, r.otvet = k.golos, k.vid, k.uho, True, k.otvet
-                r.mp3[r.temp], r.dlit[r.temp], r.nachala[r.temp] = put, self.dlit_f(put), [0.0]
-                R.append(r)
-                self.reak_posl = (self.reak_posl + [x['id']])[-4:]
-                podpis = x['t']
-            except OSError:
-                pass
+        if n > REAK_RAZ or not n and not gotovy or not k.mp3.get(t):
+            return False                                      # уже ждала своего момента (или реакций ещё нет) — дальше как обычно
+        k.chisto = k.chisto or (k.mp3[t], list(k.nachala.get(t) or [0.0]), k.dlit.get(t) or 0.0)
         self.stop_igrok()
         self.zhdu_dosluh = False
+        x, put, golova = None, k.chisto[0], 0.0
+        if gotovy:
+            x = random.choice([y for y in gotovy[:max(4, len(gotovy) // 2)] if y['id'] not in self.reak_posl] or gotovy)
+            self.reak_posl = (self.reak_posl + [x['id']])[-4:]
+            skl = os.path.join(MP3, 'reak-%d.mp3' % time.time_ns())
+            golova = skleit_mp3(x['f'], k.chisto[0], skl)
+            if golova:
+                put = skl
+                try:
+                    os.utime(x['f'])
+                except OSError:
+                    pass
         with self.cv:
             if not self.q or self.q[0] is not k:
                 return True
-            for x in [x for x in self.q if x.reak and x.uid == k.uid]:
-                self.q.remove(x)
-                self.ubrat_mp3(x)
-            self.q[:0] = R
+            if k.mp3[t] not in (k.chisto[0], put):
+                try:
+                    os.remove(k.mp3[t])
+                except OSError:
+                    pass
+            k.mp3[t], k.golova = put, golova
+            k.nachala[t], k.dlit[t] = [v + golova for v in k.chisto[1]], k.chisto[2] + golova
             self.cv.notify_all()
         self.perebita[k.uid] = n + 1
         for u in list(self.perebita)[:-100]:
             del self.perebita[u]
-        self.ved_ostatok = None if R else k.uid
+        self.ved_ostatok = k.uid if n >= REAK_RAZ else None
         self.ved_zhdu, self.srez_ved = None, 0.0
-        log('перебили на первой секунде (%d-й раз) — %s' % (n + 1, 'заново, сперва: ' + podpis if R else 'больше не лезет: дождётся тишины и начнёт с начала'))
+        log('перебили на первой секунде (%d-й раз) — %s' % (n + 1, 'больше не лезет: дождётся тишины и начнёт с начала' if n >= REAK_RAZ else 'заново, слитно с реакцией ' + x['t'] if golova else 'заново'))
         return True
 
     @staticmethod
@@ -3203,9 +3240,6 @@ class Golos:
                 if k.sboev < SBOEV_MAKS:
                     self.posle_sboya = time.time() + 1.0
                     return                 # порция осталась первой: через секунду ещё раз
-                if k.reak:                 # реакция не сыграла — рассказ из-за неё не теряем
-                    self.vybrosit(lambda x: x is k)
-                    return
                 log('ПОТЕРЯНО: не сыграл %d раза: «%s»' % (k.sboev, k.tekst[:80]))
                 self.vybrosit(lambda x: x.uid == uid)   # реплику не мучаем кусками
         if derzhit() or time.time() < self.posle_sboya:
@@ -3292,7 +3326,7 @@ class Golos:
             kuda = 'termux'
         self.zapisat_kuda(kuda)
         self.igrok.kusok, self.igrok.temp, self.igrok.mimo = k, temp, mimo
-        if not uho and not k.chat and not k.vzdoh and not k.reak:  # субтитр — только вслух: «в ухо» зрители не слышат; чат — и так в кадре
+        if not uho and not k.chat and not k.vzdoh:  # субтитр — только вслух: «в ухо» зрители не слышат; чат — и так в кадре
             # упрямая: субтитр чуть позже голоса — обрыв в первую секунду не выдаёт зрителям всю шутку раньше времени
             self.titry.pokazat(k, getattr(self.igrok, 't0', time.time()) + (min(1.2, 0.5 * (k.dlit.get(temp) or 0)) if k.upr else 0), k.nachala.get(temp) or [0.0],
                                k.dlit.get(temp) or 0.0)
@@ -3455,7 +3489,7 @@ class Golos:
             log('ответ ему: тишины не дождалась за %g с — говорит' % OTVET_PAUZA_MAKS)
             self.ved_zhdu = None
             return True                    # 27.12: он сам спросил, а игра шумит в микрофон — ждал по 39 с
-        tishina = VED_DOGOVOR if k.uid == self.ved_ostatok else REAK_TISHINA if k.reak or self.perebita.get(k.uid) and k.nachalo else VED_TISHINA
+        tishina = VED_DOGOVOR if k.uid == self.ved_ostatok else REAK_TISHINA if self.perebita.get(k.uid) and k.nachalo else VED_TISHINA
         if ot is not None and now - max(ot, self.mik_gromko) >= tishina:
             if now - self.ved_zhdu[1] > tishina + 0.5:
                 log('соведущая дождалась паузы: %.1f с' % (now - self.ved_zhdu[1]))
