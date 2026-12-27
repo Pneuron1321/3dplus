@@ -209,6 +209,9 @@ def perevod_mnogo(frazy, ved=False):
     return [perevod(f, ved) for f in frazy]
 
 
+_BEZ_VED = [0.0]
+
+
 def pokazat(kto, tekst, perevod_=None, sek=None):
     q = {'kto': kto, 't': tekst}
     if perevod_:
@@ -217,7 +220,13 @@ def pokazat(kto, tekst, perevod_=None, sek=None):
             q['t'], q['t2'] = perevod_, tekst          # 22.12 (Александр): английский — сверху и крупно, русский — снизу
     if sek:
         q['sek'] = '%.1f' % sek
-    get('/titr?' + urllib.parse.urlencode(q, quote_via=urllib.parse.quote))
+    if kto == 'ved' and time.time() < _BEZ_VED[0]:
+        q['kto'] = 'plus'
+    otvet = get('/titr?' + urllib.parse.urlencode(q, quote_via=urllib.parse.quote))
+    if q['kto'] == 'ved' and re.search(r'"ok"\s*:\s*false', otvet or ''):           # мост до 2.8.45 соведущую отдельно не знает — как раньше, под PLUS
+        _BEZ_VED[0] = time.time() + 300
+        q['kto'] = 'plus'
+        get('/titr?' + urllib.parse.urlencode(q, quote_via=urllib.parse.quote))
 
 
 def subtitr(kto, tekst, perevod_=None, sek=None):
@@ -229,7 +238,7 @@ def subtitr(kto, tekst, perevod_=None, sek=None):
         log('приложение:', type(e).__name__, str(e)[:80])
     try:
         with open(ISTORIYA, 'a') as f:
-            f.write('%s %s | %s | %s\n' % (time.strftime('%H:%M:%S'), {'plus': 'Плюс', 'joy': 'Джой'}.get(kto, 'Александр'),
+            f.write('%s %s | %s | %s\n' % (time.strftime('%H:%M:%S'), {'plus': 'Плюс', 'joy': 'Джой', 'ved': 'Плюс'}.get(kto, 'Александр'),
                                           tekst, perevod_ or ''))
     except OSError:
         pass

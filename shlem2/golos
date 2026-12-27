@@ -1533,7 +1533,8 @@ class Titry:
             for j, f in enumerate(k.predl):
                 konec = nachala[j + 1] if j + 1 < len(nachala) else dlit
                 heapq.heappush(self.plan, (t0 + nachala[j], self.gen, f, k.uid, max(1.0, konec - nachala[j]) + 0.8,
-                                           'joy' if getattr(k, 'vid', None) in JOY_VIDY else 'plus', getattr(k, 'polya', False)))
+                                           'joy' if getattr(k, 'vid', None) in JOY_VIDY else 'ved' if getattr(k, 'vid', None) in ('ved', 'vedu') else 'plus',      # 27.12: у соведущей своя подпись
+                                           getattr(k, 'polya', False)))
             self.cv.notify_all()
 
     def otmena(self):
