@@ -2163,6 +2163,45 @@ def spisok_zapisat(f, L):
         pass
 
 
+KOSTI_ZHURNAL = os.path.join(PAPKA, 'kosti-zhurnal.jsonl')
+_KOSTI_SLED = {}                                            # бросок и варианты текущего шага, до записи в журнал
+
+
+def kosti_sled_vybor(V, out):
+    """28.12, он: «данные нигде не видны». Варианты шага с тем, что им выпало, и решением судьи."""
+    try:
+        if not _KOSTI_SLED:
+            return
+        B, P = _KOSTI_SLED['broski'], []
+        for i, x in enumerate(V):
+            y = next((y for y in out if y[1] is x), None)
+            P.append({'variant': i + 1, 'chuvstva': B[i] if i < len(B) else [], 'rech': x.get('rech') if isinstance(x, dict) else None,
+                      'sila': y[0] if y else None, 'oshibki': y[3] if y else ['пусто или не разобрать']})
+        _KOSTI_SLED.setdefault('popytki', []).append(P)
+    except Exception as e:
+        log('журнал бросков:', type(e).__name__)
+
+
+def kosti_sled_zapisat(n, vid, o, rech, prichina, bolshoy):
+    """Одна строка журнала на шаг и строка в летопись. Ошибка здесь шагу не мешает."""
+    try:
+        if not _KOSTI_SLED:
+            return
+        z = dict(_KOSTI_SLED)
+        _KOSTI_SLED.clear()
+        P = (z.get('popytki') or [[]])[-1]
+        v = 1 if bolshoy else next((p['variant'] for p in P if p['rech'] and p['rech'] == o.get('rech')), None)
+        zvuk = bool(rech) and not prichina
+        ch = z['broski'][v - 1] if v and v <= len(z['broski']) else []
+        z.update(shag=n, vid=vid, vybran=v, chuvstva=ch, prozvuchal=zvuk, prichina=prichina or '', tekst=' '.join(t for _, t in rech) if rech else '')
+        with open(KOSTI_ZHURNAL, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(z, ensure_ascii=False) + '\n')
+        letopis('- арсенал: %s%s; выпало: %s' % ('прозвучал вариант %d (%s)' % (v, ', '.join(ch)) if zvuk and v else 'не прозвучало', ' — ' + prichina if prichina else '',
+                                               ' | '.join('%d: %s' % (i, ', '.join(x)) for i, x in enumerate(z['broski'], 1))))
+    except Exception as e:
+        log('журнал бросков:', type(e).__name__)
+
+
 def brosit_kosti(n, ot, do):
     """Что напало на рассказчицу в каждом из n шагов: одно в начале, одно-два дальше. Недавнее не повторяется. Ей — только имена (27.12, он: «пусть сама
     сориентируется с этими названиями, описания сделают её жёсткой… одно в начале и одно-две где-то в основе»); описания — для него, в списке."""
@@ -2172,14 +2211,17 @@ def brosit_kosti(n, ot, do):
     est = [i for i in vse if i not in byli]
     random.shuffle(est)
     est += random.sample([i for i in vse if i in byli], len(vse) - len(est))      # свежих мало — добираем из прежних
-    out, vypalo = [], []
+    out, vypalo, broski = [], [], []
     for k, m in enumerate(kolk):
         X, est = est[:m], est[m:] or random.sample(vse, len(vse))
         vypalo += X
+        broski.append([ARSENAL[i][0] for i in X])
         I = ['«%s»' % ARSENAL[i][0] for i in X]
         out.append('%sв начале — %s; дальше, где-то в середине, — %s; около %d слов' % (
             'шаг %d: ' % (k + 1) if n > 1 else '', I[0], ' и '.join(I[1:]) or I[0], round(ot * (max(do, ot + 1) / ot) ** random.random())))
     spisok_zapisat(KOSTI_BYLI, (byli + vypalo)[-60:])
+    _KOSTI_SLED.clear()
+    _KOSTI_SLED.update(t=round(time.time()), broski=broski)
     return ('\n\nНАПАЛО НА РАССКАЗЧИЦУ, никто не выбирал:\n' + '\n'.join(out) + '\nЭто только имена чувств; что они такое в эту минуту и что делают с её голосом, решается в ней самой. '
             'Она держится за рассказ и борется с ними. '
             'Имя — не пометка: переводит его в свою вставку живому голосу — одно-два английских слова в скобках, понятные горлу, ровно там, где голос переламывается; одной-двух, редко трёх, на реплику довольно. '
@@ -6323,7 +6365,11 @@ def bez_chuzhih_poley(r, ru):
     return [(g, t) for g, t in r if g != 'поля' or bool(KIRILL.search(t)) == bool(ru)] if any(g != 'поля' for g, _ in r) else r
 
 
-def vybrat_shag(V, z, ru=None):
+# 27.12, эфир: «the screen says Brian», зелёный крест, табличка DANGER — она видела это на картинке, а сверка читала одни строки и браковала как выдумку.
+SUDYA_VIDIT = 'Картинка: что было на экране, когда она собиралась говорить; это тоже опора. Видно на картинке — не ошибка, даже если в строках этого нет; чего нет ни там, ни там — ошибка.\n'
+
+
+def vybrat_shag(V, z, ru=None, kadr=None):
     """Перед ней три возможных шага целиком; какой прозвучит, решает отдельный взгляд: верно ли сказанное и нужно ли оно. Возвращает [(сила, шаг, его речь, ошибки)], лучший первым;
     сила −1 — в сказанном неправда. Взгляд не ответил — как есть."""
     R = [(x, razobrat_rech(x.get('rech'))) for x in V if isinstance(x, dict)]
@@ -6331,7 +6377,7 @@ def vybrat_shag(V, z, ru=None):
     if not R:
         return []
     slovo = '\n\nСЛОВО, КОТОРОЕ ОНА ЕМУ ДАЛА:\n%s\nЕсли минута такая, реплика, сделанная по этому слову, не слабее из-за того, что коротка или проще обычной: он сам так просил.' % z.slovo_tekst if getattr(z, 'slovo_tekst', '') else ''
-    w = beg_model(VYBOR, '\n'.join(z.tekst).split('\nКОМУ:')[0] + slovo + '\n\nРЕПЛИКИ:\n' + '\n'.join('%d. «%s»' % (i, ' '.join(t for _, t in r)) for i, (_, r) in enumerate(R, 1)) + (SUDIT + nit() if os.path.exists(RASSKAZCHIK) else ''), (), beg_modeli()[0], 'pered-zvukom')
+    w = beg_model(VYBOR, (SUDYA_VIDIT if kadr else '') + '\n'.join(z.tekst).split('\nКОМУ:')[0] + slovo + '\n\nРЕПЛИКИ:\n' + '\n'.join('%d. «%s»' % (i, ' '.join(t for _, t in r)) for i, (_, r) in enumerate(R, 1)) + (SUDIT + nit() if os.path.exists(RASSKAZCHIK) else ''), [kadr] if kadr else [], beg_modeli()[0], 'pered-zvukom')
     w = w if isinstance(w, dict) else {}
     out = []
     for i, (x, r) in enumerate(R, 1):
@@ -6342,6 +6388,7 @@ def vybrat_shag(V, z, ru=None):
         except (TypeError, ValueError):
             sila = 2
         out.append((-1 if osh else sila, x, r, osh))
+    kosti_sled_vybor(V, out)
     return sorted(out, key=lambda a: -a[0])
 
 
@@ -6452,6 +6499,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
     sistema = ROL + ('' if ru else ROL_EN + '\n' + rol_golosa()) + (ROL_BOLSHOY if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else ROL_OTVET)
     sila = nakal(beg_chitat(), now)
     lad = os.path.exists(RASSKAZCHIK) and not pro
+    _KOSTI_SLED.clear()
     if lad:
         sistema += remeslo_rol()
         dop = prezhde_slov(beg_chitat(), stroki, now)
@@ -6482,14 +6530,14 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
     malyy = not bolshoy and not pro and vid != 'миг'
     if malyy:                                                 # совершение: из трёх возможных — один, верный и нужный; нет такого — тишина
         molchu = o.get('molchu')
-        L = vybrat_shag(shagi_iz(o), z, ru)
+        L = vybrat_shag(shagi_iz(o), z, ru, kadr)
         if L and L[0][0] < 0:                                 # во всём неправда: один раз собрать заново, зная, в чём
             letopis('- %s сверка перед звуком: %s' % (time.strftime('%d.%m.%Y %H:%M:%S'), '; '.join(L[0][3])))
             z.zagolovok('ОНА СОБРАЛАСЬ СКАЗАТЬ «%s», НО СВЕРКА ПЕРЕД ЗВУКОМ НАШЛА: %s. Сказать верно, шагнуть от другого — туда, где есть что сказать, — или промолчать.' % (' '.join(t for _, t in L[0][2])[:400], '; '.join(L[0][3])))
             zapros = '\n'.join(z.tekst) + dop
             o = beg_model(sistema, zapros, [kadr] if kadr else [])
             molchu = o.get('molchu') if isinstance(o, dict) else ''
-            L = vybrat_shag(shagi_iz(o), z, ru) or [(-1, {}, [], [])]
+            L = vybrat_shag(shagi_iz(o), z, ru, kadr) or [(-1, {}, [], [])]
         if L and not seychas:
             with beg_pisat() as d2:
                 pohodka_zapisat(d2, zemlya_, vid, 1.0 if L[0][0] >= 2 else 0.5 if L[0][0] == 1 else 0.0)
@@ -6512,7 +6560,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
             o = dict(o, **shagi_iz(o)[0])
         rech = bez_chuzhih_poley(razobrat_rech(o.get('rech')), ru)
     if rech and (bolshoy or vid == 'миг'):                    # большому шагу и мигу — та же сверка: каждое слово о случившемся
-        sv = beg_model(PERED_ZVUKOM, '\n'.join(z.tekst).split('\nКОМУ:')[0] + '\n\nРЕПЛИКА: «%s»' % ' '.join(t for _, t in rech) + (SUDIT.replace(': 0.', ': pusto.') + nit() if os.path.exists(RASSKAZCHIK) else ''), (), beg_modeli()[0], 'pered-zvukom')
+        sv = beg_model(PERED_ZVUKOM, (SUDYA_VIDIT if kadr else '') + '\n'.join(z.tekst).split('\nКОМУ:')[0] + '\n\nРЕПЛИКА: «%s»' % ' '.join(t for _, t in rech) + (SUDIT.replace(': 0.', ': pusto.') + nit() if os.path.exists(RASSKAZCHIK) else ''), [kadr] if kadr else [], beg_modeli()[0], 'pered-zvukom')
         sv = sv if isinstance(sv, dict) else {}
         oshibki = [ne_pusto(x)[:200] for x in (sv.get('oshibki') if isinstance(sv.get('oshibki'), list) else []) if ne_pusto(x)]
         if not oshibki and sv.get('pusto') is True and vid != 'миг':
@@ -6545,6 +6593,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
         prichina = 'эфир кончился'                            # репетиция: думала минуту, а говорила уже в пустоту
     itog_ot = razmer_f(UPR_ITOG)
     n = zapisat_shag(o, rech, z, vid, None, zemlya_, po, soshlos, prichina, itog_ot, dumala)
+    kosti_sled_zapisat(n, vid, o, rech, prichina, bolshoy)
     if prichina:
         if pro:                                               # прощался не со зрителями — настоящее прощание ещё впереди
             with beg_pisat() as d:
@@ -7236,7 +7285,7 @@ def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None)
     itog_ot, rech, dumala, otsev, t_golosu = razmer_f(UPR_ITOG), [], 0.0, '', 0.0
     if zg.sprosit(('Картинка: то, что сейчас видят зрители.\n' if kadr else '') + zapros, [kadr] if kadr else []):
         for g, t, dalshe in zg.chasti():
-            if skazal_tiho(t0):                               # остановил посреди ответа — остальное не звучит
+            if skazal_tiho(t0) or not emu and slova_sledom(t0):      # остановил посреди ответа — остальное не звучит
                 break
             t = snyat_pometki(t, bool(rech) and g != 'поля')       # первая фраза — ответ ему: всегда прежним голосом
             if not re.search(r'\w', t):
@@ -7249,6 +7298,8 @@ def otvetit(emu, rus=None, mozhet_ne_ey=False, kadr=None, zg=None, t_frazy=None)
             skazat_chast(g, t, emu, dalshe=dalshe)
             rech.append((g, t))
     o = zg.polnyy()
+    if not emu and not rech and slova_sledom(t0):
+        return 'слова пришли следом — отвечает на них'
     if zg.sboy == 'сбой' and not rech:                        # модель недоступна — запасная, обычным путём
         o = beg_model(sistema_otveta(ru, mozhet_ne_ey), zapros) or {}
         rech = [(g, t) for g, t in razobrat_rech(o.get('rech')) if not proverit(t, zapros, d, False, ru)]
@@ -7512,7 +7563,8 @@ def kul(tekst):
         except (OSError, ValueError):
             p = {}
         a, b = set(slova(p.get('tekst', ''))), set(slova(t))
-        if now - p.get('t', 0) < 20 and (not a or not b or len(a & b) * 2 >= min(len(a), len(b))):
+        # 27.12, 23:52 и 00:00: сперва пришёл голый зов, через 5–14 с — сами слова («отвечай от своей роли», «рассказчица, продолжай»), и они пропали как «уже слышала»
+        if now - p.get('t', 0) < 20 and (not b or a and len(a & b) * 2 >= min(len(a), len(b))):
             return 'уже слышала'                              # второй путь принёс ту же фразу
         _zapisat_json(KUL_POSL, {'t': now, 'tekst': t})
     vklyuchena = beg_minut() is not None and not os.path.exists(OFF)
@@ -7575,6 +7627,15 @@ def kul(tekst):
     if gotovoy(kak_est, rus, float(os.environ.get('VED_FRAZA_T') or 0) or now):
         return 'отвечает готовая'
     return otvetit(kak_est, rus, t_frazy=float(os.environ.get('VED_FRAZA_T') or 0) or now)
+
+
+def slova_sledom(t0):
+    """Позвал — и следом пришли сами слова: на них ответит другой ответ, а этому («да, я тут») звучать уже незачем."""
+    try:
+        p = json.load(open(KUL_POSL))
+        return p.get('t', 0) > t0 and bool(slova(p.get('tekst', '')))
+    except (OSError, ValueError):
+        return False
 
 
 def vklyuchit():

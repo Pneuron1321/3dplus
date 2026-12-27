@@ -50,7 +50,7 @@ GOLOS_Q = os.environ.get('GOLOS_Q', '/tmp/golos/q')
 NAZAD_MS = 45000                                      # фраза клипа, сказанная вместе с просьбой, — до 45 с назад
 KLIP_SNYAT = KLIP_KALIBR + '.snyat'                  # «сними калибровку» — вшитое правило само не возвращается
 # 20.12: его фраза уже услышана в шлеме (15:38:30, «кс кс кс кс кс») — правило вшито, калибровать не нужно
-KLIP_VSHITO = {'fraza': 'кс кс кс кс кс', 'uverennost': [0.76, 0.6, 0.67, 0.91, 0.69], 'min_slov': 4, 'porog': 0.5,
+KLIP_VSHITO = {'fraza': 'кс кс кс кс кс', 'uverennost': [0.76, 0.6, 0.67, 0.91, 0.69], 'min_slov': 2, 'min_vsego': 3, 'porog': 0.5,
                'bylo': {'slovo': 'oba', 'porog': 0.45, 'varianty': 'vse'}, 'kogda': '20.12 15:38 (вшито)'}
 
 
@@ -74,7 +74,8 @@ def kalibr_pravilo(t, confs):
     if len(moi) < 2:
         return None
     # 20.12: его «кс-кс-кс-кс» уши услышали как 5 «кс» — на одно меньше тоже он (уши иногда сливают два в одно)
-    return {'fraza': t, 'uverennost': [round(x, 2) for _, x in moi], 'min_slov': max(3, len(moi) - 1) if len(moi) >= 3 else 2,
+    vsego = sum(2 if w == 'скс' else 1 for w, _ in moi)      # зовёт тремя — два из трёх уверенно (27.12)
+    return {'fraza': t, 'uverennost': [round(x, 2) for _, x in moi], 'min_slov': len(moi) - 1 if len(moi) > 3 else 2, 'min_vsego': min(3, vsego),
             'porog': round(min(0.9, max(0.3, min(x for _, x in moi) - 0.10)), 2)}
 
 
@@ -181,7 +182,9 @@ def klip_strazh_shag(U, sost):
         sost['ms'] = i['ms']
         sl, c = i.get('t', '').split(), i.get('c') or []
         n = sum(1 for k, w in enumerate(sl) if w in ('скс', 'кс') and (c[k] if k < len(c) else 1.0) >= pr.get('porog', 0.5))
-        if n >= pr.get('min_slov', 3) and time.time() - sost.get('bylo', 0) > 15:
+        # 27.12, Александр: «чтобы два из трёх понял с уверенностью… всегда вызываю по три; если сказал два — это что-то другое». «скс» — это два «кс»
+        vsego = sum(2 if w == 'скс' else 1 for w in sl if w in ('скс', 'кс'))
+        if n >= pr.get('min_slov', 3) and vsego >= pr.get('min_vsego', 0) and time.time() - sost.get('bylo', 0) > 15:
             sost['bylo'] = time.time()
             r = zapros(U, '/klip', 150)
             return r[1] if r else '{}'
