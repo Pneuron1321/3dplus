@@ -155,9 +155,29 @@ def klip_kalibr(U, a):
                    ('%g' % pravilo['porog']).replace('.', ','))]
 
 
+KLIPY_ZAKRYTY = os.environ.get('KLIPY_ZAKRYTY', '/root/.klipy-zakryty')      # «klipy zakryt» — не открывать, пока сам не попросит
+
+
+def klipy_derzhat(U, sost):
+    """28.12 (Александр: «ссылка на клипы была постоянно открыта, когда запущен мост 2… постоянная, без переменных символов»): страница живёт 15 минут —
+    раз в 2 минуты смотрим и продлеваем заранее. Ключ внутри при продлении тот же: скачивание не рвётся. Подбирали ключ — сама не открывается."""
+    if time.monotonic() < sost.get('klipy_t', 0) or os.path.exists(KLIPY_ZAKRYTY):
+        return False
+    sost['klipy_t'] = time.monotonic() + 120
+    r = zapros(U, '/klipy', 5)
+    d = (razobrat(r[1]) or {}) if r and r[0] == 200 else {}
+    if r is None:
+        sost['klipy_t'] = time.monotonic() + 20              # моста ещё нет — открыть вскоре после запуска
+    if 'otkryta' not in d or d.get('podbor'):
+        return False
+    r = zapros(U, '/klipy/otkryt', 8)                         # продлевает и саму страницу, и постоянный адрес
+    return bool(r and (razobrat(r[1]) or {}).get('ok'))
+
+
 def klip_strazh_shag(U, sost):
     """Шаг ушей (раз в ~0,4 с): калибровка есть — новые итоги грамматики; «кс/скс» в одном итоге не меньше, чем он
     сказал, и уверенно — клип (/klip). Ответ — JSON клипа (уши скажут, что сохранил) или None."""
+    klipy_derzhat(U, sost)
     try:
         pr = json.load(open(KLIP_KALIBR))
     except (OSError, ValueError):
@@ -1697,7 +1717,16 @@ def klipy(a):
     if d.get('oshibka'):
         return 1, ['Клипы: ' + str(d['oshibka'])], None
     if put == '/klipy/zakryt':
-        return 0, ['Страница клипов закрыта: старый адрес больше не открывается.'], None
+        try:
+            open(KLIPY_ZAKRYTY, 'w').close()
+        except OSError:
+            pass
+        return 0, ['Страница клипов закрыта: старый адрес больше не открывается. Сама больше не откроется, пока не скажешь klipy.'], None
+    if put == '/klipy/otkryt':
+        try:
+            os.remove(KLIPY_ZAKRYTY)
+        except OSError:
+            pass
     n = d.get('klipov')
     skolko = (' Клипов: %d.' % n) if isinstance(n, int) and n >= 0 else ''
     igra = '' if d.get('igra_vidna', True) else (' Клипы игры (Мост 3) пока не видны: в приложении 2 нажми «КЛИПЫ» '
@@ -1711,7 +1740,7 @@ def klipy(a):
         return 0, ['Страница клипов открыта, ещё %d мин %02d с.%s Адрес (%s) — на экране моста.' % (
             sek // 60, sek % 60, skolko, kak) + igra], None
     zn = (' Или значок «Клипы Плюса» на айфоне — %s (тот же список, без ключа в адресе).' % d['znachok']) if d.get('znachok') else ''
-    return 0, ['Страница клипов открыта на %d минут.%s На айфоне в Safari открой адрес с экрана моста (приложение 2): '
+    return 0, ['Страница клипов открыта на %d минут.%s Дальше продлевается сама, пока работают мост и уши. На айфоне в Safari открой адрес с экрана моста (приложение 2): '
                '%s — ключ в нём только на экране, вслух его не называй.' % ((sek + 59) // 60, skolko, kak) + zn + igra], None
 
 
