@@ -40,6 +40,7 @@
 #
 #   golos          — демон (второй не запустится: замок /tmp/golos-demon.lock)
 #   golos proba    — синтез одной фразы с замером, без демона
+import base64
 import fcntl
 import hashlib
 import heapq
@@ -51,11 +52,14 @@ import queue
 import random
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ME = os.path.abspath(__file__)
@@ -211,9 +215,9 @@ def eleven_sintez(tekst, temp, put, golos_id):
 RASSKAZ_F = os.environ.get('GOLOS_RASSKAZ', '/root/.golos-rasskaz')
 RASSKAZ_SCHYOT = os.environ.get('GOLOS_RASSKAZ_SCHYOT', '/root/.golos-rasskaz-schyot')      # {"potolok_znakov": N, "dni": {"2026-12-27": кредитов}}
 RASSKAZ_ID = 'vgY2u4uMeJ27m87AxkPi'                      # выбрал он, 27.12
-RASSKAZ_MODEL = os.environ.get('GOLOS_RASSKAZ_MODEL', 'eleven_v4_turbo')
+RASSKAZ_MODEL_F = os.environ.get('GOLOS_RASSKAZ_MODEL', '/root/.golos-rasskaz-model')      # turbo (по умолчанию) или v4: `golos rasskaz model v4`
+RASSKAZ_MODELI = {'turbo': ('eleven_v4_turbo', 0.04), 'v4': ('eleven_v4', 0.08)}      # $ за тысячу знаков через API
 RASSKAZ_POTOLOK = 90000                                  # знаков за вечер (он, 28.12): по 0,04 $ за тысячу — 3,6 $
-RASSKAZ_CENA = 0.04 if re.search('turbo|flash', RASSKAZ_MODEL) else 0.08      # $ за тысячу знаков через API
 RASSKAZ_PORCIYA = 300
 RASSKAZ_TEMP_F = os.environ.get('GOLOS_RASSKAZ_TEMP', '/root/.golos-rasskaz-temp')      # % от скорости оригинала; `golos rasskaz temp N`
 RASSKAZ_TEMP = 85                                        # 27.12, он: «медленнее, чем оригинал, процентов на 15»
@@ -245,7 +249,7 @@ def rasskaz_schyot(plyus=0, potolok=None):
 
 
 def rasskaz_dollary(znakov):
-    return ('%.2f $' % (znakov * RASSKAZ_CENA / 1000)).replace('.', ',')
+    return ('%.2f $' % (znakov * RASSKAZ_MODELI[rasskaz_model()][1] / 1000)).replace('.', ',')
 
 
 def rasskaz_golos(tekst=''):
@@ -261,6 +265,14 @@ def rasskaz_golos(tekst=''):
         log('живой голос: потолок вечера %d — эта фраза прежним голосом' % predel)
         return None
     return g
+
+
+def rasskaz_model():
+    try:
+        m = open(RASSKAZ_MODEL_F).read().strip()
+    except OSError:
+        m = ''
+    return m if m in RASSKAZ_MODELI else 'turbo'
 
 
 def rasskaz_temp():
@@ -288,33 +300,120 @@ def rasskaz_zamedlit(put):
         os.remove(syroy)
 
 
+class RasskazOshibka(Exception):
+    """Сервис ответил отказом; navsegda — ключ, кредиты, тариф: повторять сейчас незачем."""
+    def __init__(self, tekst, navsegda=False):
+        super().__init__(tekst)
+        self.navsegda = navsegda
+
+
+RASSKAZ_NELZYA_RE = re.compile(r'quota|credit|unauthor|authenticat|api.?key|permission|payment|subscription|free|not.?allowed|forbidden|401|402|403|429', re.I)
+
+
+def rasskaz_ws(tekst, golos_id, model, klyuch, srok=15):
+    """v4 Turbo отдаёт звук только через WebSocket (их документация, 28.12.2026). Весь MP3; оборвалось раньше конца — ошибка, а не полфразы."""
+    a = urllib.parse.urlsplit(ELEVEN_URL)
+    do = time.monotonic() + srok
+    s = socket.create_connection((a.hostname, a.port or (443 if a.scheme == 'https' else 80)), timeout=6)
+    try:
+        if a.scheme == 'https':
+            s = ssl.create_default_context().wrap_socket(s, server_hostname=a.hostname)
+        s.sendall(('GET /v1/text-to-dialogue/stream-input?model_id=%s&output_format=mp3_44100_128 HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n'
+                   'Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nxi-api-key: %s\r\n\r\n'
+                   % (model, a.hostname, base64.b64encode(os.urandom(16)).decode(), klyuch)).encode())
+        buf = bytearray()
+
+        def chitat():
+            ost = do - time.monotonic()
+            if ost <= 0:
+                raise TimeoutError()
+            s.settimeout(ost)
+            k = s.recv(65536)
+            if not k:
+                raise ConnectionError('оборвалось')
+            buf.extend(k)
+
+        def vzyat(n):
+            while len(buf) < n:
+                chitat()
+            x = bytes(buf[:n])
+            del buf[:n]
+            return x
+
+        def poslat(op, d):
+            m = os.urandom(4)
+            n = len(d)
+            s.sendall(bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else b'\xfe' + n.to_bytes(2, 'big') if n < 65536 else b'\xff' + n.to_bytes(8, 'big'))
+                      + m + bytes(b ^ m[i % 4] for i, b in enumerate(d)))
+        while b'\r\n\r\n' not in buf:
+            chitat()
+        shapka = vzyat(buf.index(b'\r\n\r\n') + 4).decode('latin-1').split('\r\n')[0]
+        if ' 101' not in shapka:
+            raise RasskazOshibka('ответ ' + shapka[:60], bool(RASSKAZ_NELZYA_RE.search(shapka)))
+        for d in ({'voices': [golos_id]}, {'inputs': [{'text': tekst, 'voice_id': golos_id, 'new_turn': False}]}, {'close_socket': True}):
+            poslat(1, json.dumps(d).encode())
+        zvuk, soob = bytearray(), bytearray()
+        while True:
+            b0, b1 = vzyat(2)
+            n = b1 & 127
+            n = int.from_bytes(vzyat(2), 'big') if n == 126 else int.from_bytes(vzyat(8), 'big') if n == 127 else n
+            d, op = vzyat(n), b0 & 15
+            if op == 9:
+                poslat(10, d)
+            elif op == 8:
+                prichina = d[2:].decode('utf-8', 'replace')
+                raise RasskazOshibka('закрыл: %s %s' % (int.from_bytes(d[:2], 'big'), prichina[:120]), bool(RASSKAZ_NELZYA_RE.search(prichina)))
+            elif op in (0, 1, 2):
+                soob += d
+                if not b0 & 0x80:
+                    continue
+                x = json.loads(soob)
+                soob.clear()
+                if x.get('error') or x.get('detail'):
+                    prichina = json.dumps({k: x[k] for k in ('error', 'message', 'code', 'detail') if k in x}, ensure_ascii=False)
+                    raise RasskazOshibka(prichina[:160], bool(RASSKAZ_NELZYA_RE.search(prichina)))
+                if x.get('audio'):
+                    zvuk += base64.b64decode(x['audio'])
+                if x.get('is_final'):
+                    return bytes(zvuk)
+    finally:
+        s.close()
+
+
+def rasskaz_http(tekst, golos_id, model, klyuch):
+    """Полная v4 — обычным запросом."""
+    req = urllib.request.Request(ELEVEN_URL + '/v1/text-to-dialogue?output_format=mp3_44100_128', method='POST',
+                                 data=json.dumps({'inputs': [{'text': tekst, 'voice_id': golos_id}], 'model_id': model}).encode(),
+                                 headers={'xi-api-key': klyuch, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg'})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            d = json.loads(e.read()[:4000]).get('detail')
+            prichina = str(d.get('status') or d.get('code') or '') if isinstance(d, dict) else ''
+        except (ValueError, AttributeError, OSError):
+            prichina = ''
+        raise RasskazOshibka('HTTP %d %s' % (e.code, prichina[:80]), e.code in (401, 402, 403, 429))
+
+
 def rasskaz_sintez(tekst, put, golos_id):
     """Живой голос с пометками. Настройки не шлём — звучит так, как он слышал на сайте. True — вышло."""
-    req = urllib.request.Request('%s/v1/text-to-speech/%s?output_format=mp3_44100_128' % (ELEVEN_URL, golos_id),
-                                 data=json.dumps({'text': tekst, 'model_id': RASSKAZ_MODEL}).encode(), method='POST',
-                                 headers={'xi-api-key': open(ELEVEN_KEY).read().strip(),
-                                          'Content-Type': 'application/json', 'Accept': 'audio/mpeg'})
+    model = rasskaz_model()
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
-            zvuk = r.read()
-        rasskaz_schyot(len(tekst))
+        klyuch = open(ELEVEN_KEY).read().strip()
+        zvuk = (rasskaz_ws if model == 'turbo' else rasskaz_http)(tekst, golos_id, RASSKAZ_MODELI[model][0], klyuch)
         if not zvuk:
-            return False
+            raise RasskazOshibka('пустой звук')
+        rasskaz_schyot(len(tekst))
         with open(put, 'wb') as f:
             f.write(zvuk)
         rasskaz_zamedlit(put)
         return True
-    except urllib.error.HTTPError as e:
-        try:
-            prichina = str((json.loads(e.read()[:4000]).get('detail') or {}).get('status') or '')[:60]
-        except (ValueError, AttributeError, OSError):
-            prichina = ''
-        otdyh = ELEVEN_PAUZA if e.code in (401, 402, 403, 429) else 60
-        _rasskaz_otdyh[0] = time.time() + otdyh
-        log('живой голос: HTTP %d %s — прежним голосом, отдыхает %d с' % (e.code, prichina, otdyh))
     except Exception as e:
-        _rasskaz_otdyh[0] = time.time() + 60
-        log('живой голос: %s — прежним голосом, отдыхает 60 с' % type(e).__name__)
+        otdyh = ELEVEN_PAUZA if getattr(e, 'navsegda', False) else 60
+        _rasskaz_otdyh[0] = time.time() + otdyh
+        log('живой голос: %s %s — прежним голосом, отдыхает %d с' % (type(e).__name__, e if isinstance(e, RasskazOshibka) else '', otdyh))
     return False
 
 
@@ -3152,6 +3251,9 @@ if __name__ == '__main__':
                 os.remove(RASSKAZ_F)
         elif len(b) == 2 and b[0] == 'potolok' and b[1].isdigit():
             rasskaz_schyot(potolok=int(b[1]))
+        elif len(b) == 2 and b[0] == 'model' and b[1] in RASSKAZ_MODELI:
+            with open(RASSKAZ_MODEL_F, 'w') as f:
+                f.write(b[1])
         elif len(b) == 2 and b[0] == 'temp' and b[1].isdigit() and 60 <= int(b[1]) <= 130:
             with open(RASSKAZ_TEMP_F, 'w') as f:
                 f.write(b[1])
@@ -3162,13 +3264,13 @@ if __name__ == '__main__':
             ok = bool(g) and rasskaz_sintez(t, put, g)
             if ok:
                 subprocess.run([PLAY, put], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            print('Живой голос ответил.' if ok else 'Не вышло — причина в /tmp/golos.log.')
+            print('Живой голос ответил.' if ok else 'Не вышло: причина строкой выше.' if g else 'Живой голос выключен, нет ключа или потолок вечера.')
         elif b:
-            print('golos rasskaz vkl [ID] | vykl | temp 60–130 | potolok N | proba — живой голос её рассказа')
+            print('golos rasskaz vkl [ID] | vykl | model turbo|v4 | temp 60–130 | potolok N | proba — живой голос её рассказа')
             sys.exit(1)
         v, p, m = rasskaz_schyot()
-        print('Живой голос рассказчицы: %s, темп %d%%. За этот вечер %d знаков из %d (%s), за месяц %d (%s).' % (
-            'выключен' if not os.path.exists(RASSKAZ_F) else 'включён' if os.path.exists(ELEVEN_KEY) else 'включён, но нет ключа (`! kluch eleven`)', rasskaz_temp(), v, p, rasskaz_dollary(v), m, rasskaz_dollary(m)))
+        print('Живой голос рассказчицы: %s, модель %s, темп %d%%. За этот вечер %d знаков из %d (%s), за месяц %d (%s).' % (
+            'выключен' if not os.path.exists(RASSKAZ_F) else 'включён' if os.path.exists(ELEVEN_KEY) else 'включён, но нет ключа (`! kluch eleven`)', rasskaz_model(), rasskaz_temp(), v, p, rasskaz_dollary(v), m, rasskaz_dollary(m)))
         o = rasskaz_ostalos() if os.path.exists(ELEVEN_KEY) else None
         if o:
             print('Счётчик ElevenLabs: потрачено %d кредитов из %d, осталось %d.' % (o[0], o[1], max(0, o[1] - o[0])))
