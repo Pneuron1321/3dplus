@@ -3719,7 +3719,19 @@ def json_iz(t):
     try:
         return json.loads(m.group(0), strict=False) if m else None
     except ValueError:
-        return None
+        pass
+    # 28.12: лишняя скобка между двумя шагами («}],{…}]}») — и пропадал весь ответ с готовой репликой, каждый четвёртый. Целое берём и из сломанного
+    chitat, shagi, pervoe, i = json.JSONDecoder(strict=False), [], None, t.find('{')
+    while i >= 0:
+        try:
+            o, k = chitat.raw_decode(t, i)
+        except ValueError:
+            o, k = None, i + 1
+        if isinstance(o, dict):
+            pervoe = pervoe or o
+            shagi += o['shagi'] if isinstance(o.get('shagi'), list) else [o] if 'rech' in o else []
+        i = t.find('{', k)
+    return {'shagi': shagi} if shagi else pervoe
 
 
 def beg_model(sistema, zapros, kartinki=(), model=None, kto='beg'):
