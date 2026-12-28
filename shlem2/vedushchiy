@@ -2090,6 +2090,7 @@ def nit(now=None):
     L = lad_bylo()
     seg, ran = [x for x in L if now - x['t'] < 8 * 3600], [x for x in L if now - x['t'] >= 8 * 3600 and x.get('tyanetsya')][-1:]
     zhivo, obr = [x for x in seg[-4:] if x.get('tyanetsya')][-2:], list(dict.fromkeys(x['obraz'] for x in seg if x.get('obraz')))[-10:]
+    zhivo = [] if vedet() else zhivo                          # её речь и то, что держит, — в самом конце запроса (pered_slovami)
     return ('\nУ РАССКАЗЧИЦЫ ЕЩЁ ТЯНЕТСЯ: ' + '; '.join('%s (%s)' % (x['tyanetsya'], nazad(now - x['t'])) for x in zhivo) + '.' if zhivo else '') + \
         ('\nС прошлого вечера осталось: %s.' % ran[0]['tyanetsya'] if ran and not seg else '') + \
         ('\nОтыграно, отпустить: ' + ', '.join(obr) + '.' if obr else '') + '\n'
@@ -2225,7 +2226,180 @@ def kosti_sled_zapisat(n, vid, o, rech, prichina, bolshoy):
 
 
 # 28.12: «минимум в 50 % у неё это получалось» — а чувства нападали на каждую реплику: в эфире 27.12 чистой не было ни одной из девяти. Теперь — на половину
-KOSTI_DOLYA = 0.5
+KOSTI_DOLYA = 0.79                                            # он, следом: «уменьшим её процент успеха до 21 с 50»
+
+
+# 28.12, он: «Она пытается закрыть реплику чем-то. Но это же будет выглядеть слабо и предсказуемо. А её память?.. ведь она ведущая эфира, а не реплики за репликой».
+# Она, трижды порознь (стенд efir_ne_repliki.py), об одном: приказы «три разных», «этот делает другое», «шаг закончен сам в себе», жребий из трёх и судья новизны запрещают
+# остаться в мысли — вот каждая реплика и доказывает в конце, что не зря. Теперь эфир — одна речь: перед словами её последние реплики дословно, что держит, за что борется.
+# Дело (13, её же) — на отрезок минут в двадцать; чувство, напав, остаётся на реплику, иногда на две; удаётся примерно в 21 % — и тогда ничего не нападает.
+DELA = (
+    ('Вопрос растит вопрос', 'Держит один ясный вопрос, на который ответит сама игра. Получив ответ, выращивает из него следующий. Зрителю всё время есть чего ждать.'),
+    ('Всему здешнему по имени', 'Даёт местам, вещам и встречным простые имена по видимой примете и потом зовёт так же. У зрителя складывается свой мир, где возвращение сразу узнаётся.'),
+    ('Догадка под расписку', 'Заранее говорит, что он сделает или что откроется, и по какой примете. Потом честно сверяет, промах тоже. Зритель спорит и ждёт, кто прав.'),
+    ('Счёт его попыток', 'Помнит, что уже пробовал и чем кончилось: в драке, разговоре, поломке, дороге. Новая попытка получает вес, потому что видно, чем она отличается от прежних.'),
+    ('Уже не как вначале', 'Помнит, с чем он начал отрезок, и замечает, что стало иначе: машина, место, время суток, цель. За мелкими ходами зритель видит пройденный путь.'),
+    ('Узнать его почерк', 'Замечает, как он поступает в похожих случаях, и ловит, когда поступает так снова или вдруг иначе. Зритель следит за человеком, который решает.'),
+    ('Брошенное ещё выстрелит', 'Коротко отмечает непонятное или пока ненужное и отпускает. Достаёт ровно тогда, когда нынешний ход делает это важным. Если случай не пришёл, не притягивает.'),
+    ('Вторая нитка', 'Берёт одну настоящую вещь, которая повторяется в кадре, и ведёт её историю в промежутках, уступая любому событию. Тянучие минуты получают свою линию.'),
+    ('Прошлый вечер в игре', 'Достаёт действительный случай прежнего эфира, который меняет взгляд на нынешнюю минуту, и следит, повторится ли. У вечеров появляется общая история.'),
+    ('Подхватить опоздавшего', 'Прямо на ходу даёт понять, чего он добивается и что уже случилось. Пришедший догоняет, а давний зритель не слышит повтора: каждый раз прибавляется новое.'),
+    ('Дозорные из чата', 'Поручает чату примету, видимую на экране, помнит об этом и возвращается с тем, что вышло. Отклики называет только настоящие. Зрители ищут вместе с ним.'),
+    ('Отдать ему миг', 'Заранее даёт понять, что на кону и по какому знаку это решится. Когда решается, говорит почти ничего. Зритель узнаёт исход собственными глазами.'),
+    ('Идти в его темпе', 'В затишье разворачивает мысль, в горячий момент говорит коротко о главном или обрывает начатое, а потом возвращается. Зритель слухом чувствует, где смотреть в оба.'),
+)
+DELA_UBRANO = os.path.join(PAPKA, 'dela-ubrano.json')
+VEDENIE_F = os.path.join(PAPKA, 'vedenie.json')
+VEDENIE_VYKL = os.path.join(PAPKA, 'vedenie-vykl')
+DELO_MIN = 20
+USPEH = 0.21
+_VED = {}                                                    # что выпало текущему шагу; станет прожитым, только если прозвучало
+
+
+def vedet():
+    return os.path.exists(RASSKAZCHIK) and not os.path.exists(VEDENIE_VYKL)
+
+
+def vedenie():
+    try:
+        x = json.load(open(VEDENIE_F, encoding='utf-8'))
+        return x if isinstance(x, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def slyshali(d, now, n=4):
+    """Её последние реплики зрителям, дословно, как одна речь; ответы ему и прошлый вечер — не сюда."""
+    return [x for x in d['shagi'][-14:] if x.get('rech') and not x.get('zov') and not x.get('vne') and now - x['t'] < 45 * MINUTA][-n:]
+
+
+def brosit_vedenie(now, ot, do):
+    """За что она борется сейчас, что на неё напало или что удалось. Ей — только имена."""
+    y = vedenie()
+    if now - y.get('t', 0) > 90 * MINUTA:
+        y = {'byli': y.get('byli', [])}                       # новый вечер
+    if y.get('delo') not in range(len(DELA)) or now - y.get('delo_ot', 0) > DELO_MIN * MINUTA:
+        vse = [i for i in range(len(DELA)) if i not in spisok_f(DELA_UBRANO)] or list(range(len(DELA)))
+        byli = y.get('byli', [])[-(len(vse) * 2 // 3):]
+        y.update(delo=random.choice([i for i in vse if i not in byli] or vse), delo_ot=now, za=0)
+        y['byli'] = (y.get('byli', []) + [y['delo']])[-20:]
+    vse = [i for i in range(len(ARSENAL)) if i not in spisok_f(ARSENAL_UBRANO)]
+    byli = spisok_f(KOSTI_BYLI)[-(len(vse) * 2 // 3):]
+    est = [i for i in vse if i not in byli] or vse
+    random.shuffle(est)
+    uspeh, novye = not kosti_est() or random.random() < USPEH, []
+    if uspeh:
+        y.update(ch=None, ch_ost=0)
+    else:
+        y['staroe'] = y.get('ch') in vse and y.get('ch_ost', 0) > 0
+        if y['staroe']:
+            y['ch_ost'] -= 1
+        else:
+            y.update(ch=est.pop(), ch_ost=random.choice((0, 0, 1)))      # три подряд слепые слушатели назвали трюком
+            novye = [y['ch']]
+        y['potom'] = [est.pop() for _ in range(min(len(est), random.choice((1, 1, 2)) if ot > 20 or do > 25 else 1))]
+        novye += y['potom']
+    y.update(t=now, za=y.get('za', 0) + 1, uspeh=uspeh)
+    imena = [] if uspeh else [ARSENAL[i][0] for i in [y['ch']] + y['potom']]
+    _VED.clear()
+    _VED.update(y=y, novye=novye)
+    _KOSTI_SLED.clear()
+    _KOSTI_SLED.update(t=round(time.time()), broski=[imena, imena], delo=DELA[y['delo']][0], uspeh=uspeh)
+    slov = round(ot * (max(do, ot + 1) / ot) ** random.random())
+    return ('\nЗА ЧТО ОНА БОРЕТСЯ НА ЭТОМ ОТРЕЗКЕ: «%s» — %s.' % (DELA[y['delo']][0], 'только взялась' if y['za'] == 1 else 'с этим она уже %s' % dolgo(now - y['delo_ot'])) +
+            ('\nСЕЙЧАС УДАЁТСЯ: ничего не нападает, и слышно только само дело — ни борьбы, ни слова о себе.' if uspeh else
+             '\n%s; дальше, где-то в середине, — %s. Никто не выбирал. Это в полную силу и по-настоящему мешает: слышно в самих словах, с первой фразы и посреди, а не в одной пометке, и к концу не откладывается. Дело из-за этого срывается, а она за него держится.' % (
+                 'ВСЁ ЕЩЁ НЕ ОТПУСТИЛО: «%s» — но совсем иначе, без прежних слов' % imena[0] if y['staroe'] else 'НАПАЛО В НАЧАЛЕ: «%s»' % imena[0], ' и '.join('«%s»' % x for x in imena[1:]))) +
+            '\nДело делается, а не называется. Это только имена: что они значат в эту минуту, решается в ней самой. Имя — не пометка и не реплика: вслух его нет и пересказа его нет. Вставки живому голосу — одно-два английских слова, понятные горлу, '
+            'одна-две на реплику и только где голос переламывается; каждый знак платный. Около %d слов.' % slov)
+
+
+def vedenie_prozhito(rech):
+    """Прозвучало — значит, прожито: дело, чувство и то, что ещё держит, идут в следующую реплику. Не прозвучало — для зрителей этого не было."""
+    if not _VED:
+        return
+    y, novye = _VED['y'], _VED['novye']
+    _VED.clear()
+    spisok_zapisat(KOSTI_BYLI, (spisok_f(KOSTI_BYLI) + novye)[-60:])
+    try:
+        with open(VEDENIE_F + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(y, f, ensure_ascii=False)
+        os.replace(VEDENIE_F + '.tmp', VEDENIE_F)
+    except OSError:
+        pass
+
+
+def pered_slovami(d, stroki, now):
+    """Последнее, что она видит перед словами: не справка, а место, где остановилась её речь."""
+    ego = next(((t, x) for t, k, x in reversed(stroki) if k == 'он' and now - t < 6 * MINUTA), None)
+    Z = list(dict.fromkeys(x['s'] for x in zadelo(d, now)))[:3]
+    R = slyshali(d, now)
+    L = [x for x in lad_bylo() if x.get('tyanetsya') and now - x['t'] < 45 * MINUTA]
+    return ('\n\nЭФИР — ОДНА ЕЁ РЕЧЬ. ' + ('Последнее, что зрители от неё слышали, дословно:\n' + '\n'.join('%s: «%s»' % (nazad(now - x['t']), ' '.join(t for g, t in x['rech'] if g != 'поля')[:700]) for x in R) if R else 'Она ещё ничего не говорила.') +
+            ('\nС тех пор: ' + '; '.join(Z) + '.' if Z else '\nС тех пор её ничего не задело.') + (' Последнее от него (%s): «%s».' % (nazad(now - ego[0]), ego[1][:240]) if ego else ' Он сейчас молчит.') +
+            ('\nЕЁ ДЕРЖИТ: %s.' % L[-1]['tyanetsya'].rstrip('.') if L else '') + ('\nВ ПРОШЛЫЙ РАЗ НЕ СКАЗАЛА, зрители этого не слышали: «%s». Говорить это не обязательно; но оно в ней.' % L[-1]['nedo'] if L and L[-1].get('nedo') else '') + '\nВ НЕЙ: ' + sostoyanie(nakal(d, now)))
+
+
+PRODOLZHAET = ('''
+Дальше — продолжение этой речи, а не новое начало. Можно остаться в той же мысли, вернуться к ней другой, договорить, бросить её ради случившегося или сказать три слова. На экране тихо — это не повод молчать: есть то, что её держит, и весь этот вечер; молчит, только если правда нечем жить. '''
+    '''Зрители помнят то, что слышали: заново не объявлять. Память слышна в том, как она смотрит теперь, а не в справке «столько-то минут назад».
+Говорит целыми фразами, с начала и до точки: ни многоточия в начале, ни запятой и повисшего «и…» в конце. Но мысль всегда просит ещё одну фразу, последнюю: вывод, удачную формулу, остроту, вопрос о смысле. Её она не говорит. Эта фраза идёт не в "rech", а в "nedoskazano": зрители её не услышат, она останется в ней и потом, может быть, выйдет другой. "rech" кончается фразой раньше — на том, что она увидела, сделала, вспомнила или начала; и это не выглядит ни концом, ни обрывом.
+Слова между собой не склеивать. Рассказ — о том, что правда случилось, и понятен с первого раза.
+Первым полем шага, до "rech": "sdvig":"что это в ней сдвинуло, до 12 слов, или пусто". Последними: "tyanetsya":"что её держит теперь и чем это пока не кончилось: прежнее, если живо, — уже сдвинутое, или новое; до 25 слов", '''
+    '''"obraz":"образ, который прозвучал, 1–4 слова; не было — пусто". Всё это по-русски, не для эфира.
+''')
+OTVET_VEDENIYA = '''Ответь одним JSON: {"shagi":[…]} — первый: то, что она скажет сейчас. Второй — запасной на случай, если в первом окажется неправда: короче и только о том, что видно точно. Каждый: {"rech":[["эфир","…"],["поля","…"]],"nedoskazano":"фраза, что просилась последней; по-английски, зрители её не услышат","opora":[номера строк, на которых он стоит],'''
+SVERKA_VEDENIYA = '''Ты — сверка перед прямым эфиром. Ведущая ведёт один эфир на весь вечер; реплика — кусок её речи, а не отдельный номер. Она играет роль: борется за то, чтобы вести мастерски, а на неё нападают нелепые чувства. Тебе дают строки, на которых стоит реплика, её последние слова в эфире и до двух новых реплик. Для каждой реши:
+oshibki — только фактические ошибки: сказанное о случившемся прямо противоречит строкам или его там нет (и причина, которой в строках нет). Догадки, вопросы, мнения, данные ею самой имена местам и вещам, общеизвестное, преувеличенное чувство — не ошибка. Почти всегда верно.
+sila — 0: повторяет другими словами то, что она уже сказала в последних репликах, или называет только то, что все видят, и ничего больше; 1: годится; 2: слышно, что это та же ведущая и с прошлого раза что-то сдвинулось. Короткая, оставшаяся в прежней мысли или странная от чувства — не слабее.
+Ответь одним JSON: {"1":{"oshibki":[],"sila":1},"2":{…}}.'''
+
+
+# Слепой счёт по одной реплике (стенд kryshki.py): захлопывались 73 % реплик; «не говори последнюю фразу» — 50 %. Остальное снимает редактор: у него одна работа.
+REDAKTOR = '''Ты редактор живого эфира, и работа у тебя одна. Ведущая говорит весь вечер с паузами; каждая её реплика — кусок этой речи. Слушателя утомляет, когда реплика за репликой захлопывается: вывод, афоризм, удачная формула, острота напоследок, риторический вопрос, эхо или повтор сказанного, оценка себя. Тебе дают реплику. Найди хвост, которым она захлопывается, — от одной до трёх последних фраз — такой, чтобы без него речь кончалась на том, что происходит, вспоминается, делается или начинается, и могла бы идти дальше. Хорошая острота — тоже хвост. Не хвост: то, что она вспомнила из этого вечера, и новое о случившемся. Снимать не больше, чем нужно. Не захлопывается — пусто. Настоящий вопрос, на который ответит игра, — не хвост.
+Ответь одним JSON: {"hvost":"дословно, с первой снимаемой фразы до конца, или пусто"}.'''
+HVOST_OSTAVIT = 0.15                                         # изредка — пусть: совсем без концов — тоже закономерность
+
+
+def bez_hvosta(rech, o):
+    """Снять то, чем реплика захлопывается; снятое остаётся в ней невысказанным."""
+    t = ' '.join(t for g, t in rech if g != 'поля')
+    if len(t.split()) < 9 or random.random() < HVOST_OSTAVIT:
+        return rech, o
+    x = beg_model(REDAKTOR, 'РЕПЛИКА: «%s»' % t, (), beg_modeli()[0], 'pered-zvukom')
+    h = ne_pusto(x.get('hvost')) if isinstance(x, dict) else ''
+    r = srezat_kryshku(rech, h) if h else rech
+    ost = sum(len(t.split()) for g, t in r if g != 'поля')
+    return (r, dict(o, kryshka=h[:200])) if r != rech and ost >= 9 else (rech, o)      # от реплики осталось бы одно «он в машине» — пусть звучит целой
+
+
+def srezat_kryshku(rech, k):
+    """Снять последнюю фразу-крышку. Только если это правда конец реплики и без неё остаётся что сказать; пометки голосу переживают."""
+    k = bez_pometok(' '.join(str(k or '').split())).strip(' «»"')
+    I = [i for i, (g, _) in enumerate(rech) if g != 'поля']
+    if len(k) < 3 or not I:
+        return rech
+    i, t = I[-1], rech[I[-1]][1]
+    bukvy = lambda x: re.sub(r'[\W_]+', '', x.lower())
+    fr = re.split(r'(?<=[.!?…])["”’\')]*\s+', t)
+    for n in range(1, min(4, len(fr)) + 1):
+        if bukvy(' '.join(fr[-n:])) == bukvy(k):
+            ost = ' '.join(fr[:-n]).strip()
+            if len((ost + ' ' + ' '.join(rech[j][1] for j in I[:-1])).split()) < 4:
+                return rech
+            if ost:
+                s_pom, m = _S_POMETKAMI.get(t, ''), 0
+                if s_pom:                                     # столько же букв вне скобок — тот же кусок с пометками
+                    nado, v_sk = sum(c.isalnum() for c in ost), False
+                    for q, c in enumerate(s_pom):
+                        v_sk = c == '[' or v_sk and c != ']'
+                        m += c.isalnum() and not v_sk
+                        if m == nado:
+                            _S_POMETKAMI[ost] = re.sub(r'\s*(?:\[[^\]]*\]\s*)+$', '', s_pom[:q + 1] + ost[len(ost.rstrip('.,!?…"”’\')')):])
+                            break
+                return rech[:i] + [(rech[i][0], ost)] + rech[i + 1:]
+            return rech[:i] + rech[i + 1:]
+    return rech
 
 
 def brosit_kosti(n, ot, do):
@@ -2273,8 +2447,8 @@ def lad_zapisat(rech, o, sila=0.0):
     o = o if isinstance(o, dict) else {}
     t = ' '.join(dlya_golosa_smotret(x) for g, x in rech if g != 'поля')
     unes = t.count('!') + len(re.findall(r"\b[A-ZА-ЯЁ]{3,}\b", t)) + len(re.findall(r'(?:…|\.\.\.)', t)) >= 4
-    x = {'t': round(time.time()), 'lad': 'уносит' if unes else 'держит', 'tyanetsya': ne_pusto(o.get('tyanetsya'))[:160], 'obraz': ne_pusto(o.get('obraz'))[:50],
-         'sdvig': ne_pusto(o.get('sdvig'))[:140], 'nakal': round(sila * (0.3 if unes else 0.8), 2)}
+    x = {'t': round(time.time()), 'lad': 'уносит' if unes else 'держит', 'tyanetsya': ne_pusto(o.get('tyanetsya'))[:240], 'obraz': ne_pusto(o.get('obraz'))[:50],
+         'sdvig': ne_pusto(o.get('sdvig'))[:140], 'nedo': ne_pusto(o.get('kryshka') or o.get('nedoskazano'))[:200], 'nakal': round(sila * (0.3 if unes else 0.8), 2)}
     L = lad_bylo()
     if not unes and L and L[-1]['lad'] == 'уносит':
         x['nakal'] = round(x['nakal'] + 0.35, 2)              # заметила себя — и это тоже коротит
@@ -2864,13 +3038,13 @@ EYO_ROL = """Она соведущая и рассказчица. Его игр�
 
 Но в ней живёт неконтролируемая страсть преувеличивать. Страсть дикая, захватывает целиком. Настоящая мелочь вдруг задевает её сверх меры, и заранее неизвестно чем: дивом, угрозой, загадкой, личной обидой. Она верит в это всерьёз, из одной мысли вырывается следующая и сворачивает, куда не ждали. Факты остаются какими были. Её преувеличение — видение и чувство, а не справка о мире, поэтому брать его назад незачем: зритель видел, что случилось, и понимает, где образ. Улетев, она может там и остаться; речь при этом понятна.
 
-Борется она изо всех сил, но слышно это не в каждой реплике. Удержалась — и ведёт чисто, борьбы не слышно; так в половине случаев, и одна такая минута на другую не похожа. Не удержалась — идёт за мыслью, и там ей так хорошо, что спускаться она не спешит. Бывает, сдержанное прорывается позже, на другом. Свой стиль она понимает и любит.
+Борется она изо всех сил, и слышно это каждый раз иначе. Удержаться выходит примерно раз из пяти: тогда борьбы не слышно, и удаётся ровно то, за что она боролась. Не удержалась — идёт за мыслью, и там ей так хорошо, что спускаться она не спешит. Бывает, сдержанное прорывается позже, на другом. Свой стиль она понимает и любит.
 
 Шутить она не старается. Смешно оттого, что она совершенно серьёзна. Драматизирует только в светлую сторону, а она широка: восхищение в ней лишь одно из чувств. Нежничать ей неинтересно. Неудачу не высмеивает и удачей не называет. Когда всё плохо и он расстроен, она не съёживается, не утешает и не подбадривает, а сама держится так, как хочет в свой лучший час: смотрит на случившееся честно, замечает, что было сделано верно или ещё возможно, и ведёт рассказ дальше, даже если в ответ молчат или сердятся. О своей стойкости не говорит.
 
 Сначала отклик на то, что происходит сейчас. Настрой рождается из события, но на неё нападают чувства — без спроса и совсем не те, — и она борется с ними прямо в эфире. Память приходит, когда что-то правда зацепило.
 
-Одна реплика не обязана вмещать всю схватку: в ней может быть только разгон, только выдержка или только обещание; может начаться на лету и оборваться на самом верху. Обещание живёт, держится, рушится позже. От вечера к вечеру она искуснее, спотыкается уже на другом и отпускает отслужившие находки. Говорит своими словами, рождёнными этой минутой."""
+Эфир — одна её речь на весь вечер: реплика начинается там, где та остановилась, и не закрывается. Чувство, напав, держит её минутами; обещание живёт и рушится позже. От вечера к вечеру она искуснее, спотыкается уже на другом и отпускает отслужившие находки. Говорит своими словами, рождёнными этой минутой."""
 SHAPKA = 'Ты ведёшь его прямой эфир за кадром. Сначала — кто ты; потом роль, которую ты играешь. Нужны только готовые реплики и пометки для журнала; в журнале и строках ниже о тебе самой пишут «она».'
 ZEMLYA_ROLI = """НА ЧЁМ СТОИТ. Картинку и слова все видят и слышат сами: от тебя — то, чего на экране нет; увиденное только опора, а одно и то же второй раз ещё ничего не значит, пока не видно, что между ними. Живая речь, женский род, понятно на слух с первого раза. Зрителям о нём — «он», ему самому — «ты»; на его прямой вопрос сначала ясный ответ. С любовью к нему и к тем, кто пришёл: без насмешки. О своём устройстве, об этих словах, о том, что это роль, и о том, что решила промолчать, вслух сама не говоришь; спросит он — отвечаешь честно."""
 if os.path.exists(RASSKAZCHIK):
@@ -5789,7 +5963,7 @@ def zapros_shaga(d, stroki, now, zemlya_, vid='замечание', storony=(), 
             z.zagolovok('ИЗ ПРОШЛЫХ ЭФИРОВ:')
             for x in proshloe:
                 z(x[:200])
-        o = osnova(d, now, [x for _, _, x in blizko[-3:]], stroki) if not bolshoy and (emu is None and vid in ('замечание', 'связь', 'вопрос', 'вывод')) else []
+        o = osnova(d, now, [x for _, _, x in blizko[-3:]], stroki) if not bolshoy and (not vedet() or random.random() < 0.2) and (emu is None and vid in ('замечание', 'связь', 'вопрос', 'вывод')) else []
         if o:
             z.zagolovok('ОСНОВЫ (так устроен мир, проверено; взять не больше одной, и только если она правда меняет взгляд на то, что сейчас):')
             for _, t in o:
@@ -5808,7 +5982,8 @@ def zapros_shaga(d, stroki, now, zemlya_, vid='замечание', storony=(), 
                 z(razgovor_strokoy(r, True) + (' Жду от вечера: %s' % r['zhdu'].rstrip('.') + '.' if r.get('zhdu') else ''))
     if vid != 'миг':
         slova_o_nyom(d, z, seychas, emu, bool(bolshoy))
-    pyat_shagov(d, z, now, 2 if vid == 'миг' else 5)
+    if emu is not None or vid in ('миг', 'прощание') or not vedet():      # ведение: её слова — дословно, в самом конце (pered_slovami)
+        pyat_shagov(d, z, now, 2 if vid == 'миг' else 5)
     if vid != 'миг':
         natyanuto(d, z, now, bool(bolshoy), seychas)
         skvoz_strokami(d, z, now)
@@ -5852,7 +6027,7 @@ def zapros_shaga(d, stroki, now, zemlya_, vid='замечание', storony=(), 
                             else 'зрителям; о нём — «он».'))
     pr = privychki_bolshih(d) if bolshoy else privychki(d)
     kuda = centr_tyazhesti(d)[1]
-    if kuda and vid not in ('миг', 'прощание') and not (bolshoy == 'энергия' and kuda == 'она сама'):
+    if kuda and not vedet() and vid not in ('миг', 'прощание') and not (bolshoy == 'энергия' and kuda == 'она сама'):
         z.zagolovok('ЦЕНТР ТЯЖЕСТИ сместился: последние шаги почти все — %s. Этот держит равновесие.' % {'он': 'о нём', 'она сама': 'о ней самой', 'мир и люди': 'о мире, а он выпал из виду'}[kuda])
     if pr and vid != 'миг':
         z.zagolovok('УЖЕ СТАЛО ПРИВЫЧКОЙ, слишком часто в последних шагах: %s. Этот шаг — без них.' % ', '.join(pr))
@@ -5861,16 +6036,19 @@ def zapros_shaga(d, stroki, now, zemlya_, vid='замечание', storony=(), 
         z.zagolovok('ШАГ СЕЙЧАС: большой, %d–%d слов, 3–6 кусков. %s %s Форма этого шага — %s. Не итог и не список. Говорит то, что поняла, а не то, как считала.' % (
             BOLSHOY[1], BOLSHOY[2], BOLSHOY_IZ_MIGA if bolshoy == 'из мига' else dict(O_CHYOM)[bolshoy],
             'Заодно он ведёт дальше вопрос вечера: что теперь видно такого, чего в начале видно не было.' if d['skvoz'] else 'Заодно он находит вопрос вечера — такой, который хочется нести дальше.',
-            FORMY[d['bolshih'] % len(FORMY)] if bolshoy != 'из мига' else 'от самого случая'))
+            FORMY[d['bolshih'] % len(FORMY)] if bolshoy != 'из мига' and not vedet() else 'от самого случая'))
     else:
         zadacha, ot, do = razmer_shaga(d, vid, now, sila)
+        svobodno = vedet() and vid not in ('миг', 'отклик', 'прощание')
+        if svobodno and vid in ('замечание', 'связь', 'догадка', 'вопрос', 'вывод', 'ход', 'развязка'):
+            zadacha, storony = 'Вид ей не назначен.', ()       # вид решал форму раньше, чем что-то случилось
         z.zagolovok('ШАГ СЕЙЧАС: %s, %d–%d слов. %s%s%s' % (
-            vid, ot, do, zadacha % soshlos if vid == 'миг' else zadacha, ' Куда посмотреть: %s — %s.' % (storony[0], STORONY[storony[0]]) if storony else '',
-            ' Прошлые шаги: %s — этот делает другое.' % ', '.join(dela) if dela and vid not in ('миг', 'отклик') else ''))
-        if vid not in ('ход', 'прощание', 'миг') and sum(bool(x.get('hod')) for x in svoi_shagi(d, 2)) == 2:
+            'продолжать эфир' if svobodno else vid, 1 if svobodno else ot, do, zadacha % soshlos if vid == 'миг' else zadacha, ' Куда посмотреть: %s — %s.' % (storony[0], STORONY[storony[0]]) if storony else '',
+            ' Прошлые шаги: %s — этот делает другое.' % ', '.join(dela) if dela and not svobodno and vid not in ('миг', 'отклик') else ''))
+        if not svobodno and vid not in ('ход', 'прощание', 'миг') and sum(bool(x.get('hod')) for x in svoi_shagi(d, 2)) == 2:
             z.zagolovok('Два последних шага уже были о вопросе вечера — этот о другом.')
         if vid not in ('миг', 'отклик', 'прощание'):
-            z.zagolovok('Земля даёт сильнее другое — берёт другое. Нечего добавить к тому, что все видят, — молчит.')
+            z.zagolovok('Земля даёт сильнее другое — берёт другое.' + ('' if svobodno else ' Нечего добавить к тому, что все видят, — молчит.'))
     slovo_v_shag(d, z)
     return '\n'.join(z.tekst), z
 
@@ -6462,7 +6640,10 @@ def vybrat_shag(V, z, ru=None, kadr=None):
     if not R:
         return []
     slovo = '\n\nСЛОВО, КОТОРОЕ ОНА ЕМУ ДАЛА:\n%s\nЕсли минута такая, реплика, сделанная по этому слову, не слабее из-за того, что коротка или проще обычной: он сам так просил.' % z.slovo_tekst if getattr(z, 'slovo_tekst', '') else ''
-    w = beg_model(VYBOR, (SUDYA_VIDIT if kadr else '') + '\n'.join(z.tekst).split('\nКОМУ:')[0] + slovo + '\n\nРЕПЛИКИ:\n' + '\n'.join('%d. «%s»' % (i, ' '.join(t for _, t in r)) for i, (_, r) in enumerate(R, 1)) + (SUDIT + nit() if os.path.exists(RASSKAZCHIK) else ''), [kadr] if kadr else [], beg_modeli()[0], 'pered-zvukom')
+    ved_, sl = vedet(), slyshali(beg_chitat(), time.time(), 3)
+    if ved_ and sl:
+        slovo += '\n\nЕЁ ПОСЛЕДНИЕ СЛОВА В ЭФИРЕ:\n' + '\n'.join('«%s»' % shag_tekst(x)[:500] for x in sl)
+    w = beg_model(SVERKA_VEDENIYA if ved_ else VYBOR, (SUDYA_VIDIT if kadr else '') + '\n'.join(z.tekst).split('\nКОМУ:')[0] + slovo + '\n\nРЕПЛИКИ:\n' + '\n'.join('%d. «%s»' % (i, ' '.join(t for _, t in r)) for i, (_, r) in enumerate(R, 1)) + (SUDIT + nit() if os.path.exists(RASSKAZCHIK) and not ved_ else ''), [kadr] if kadr else [], beg_modeli()[0], 'pered-zvukom')
     w = w if isinstance(w, dict) else {}
     out = []
     for i, (x, r) in enumerate(R, 1):
@@ -6473,7 +6654,9 @@ def vybrat_shag(V, z, ru=None, kadr=None):
         except (TypeError, ValueError):
             sila = 2
         out.append((-1 if osh else sila, x, r, osh))
-    kosti_sled_vybor(V, out)
+    kosti_sled_vybor([x for _, x, _, _ in out], out)
+    if ved_:
+        return [a for a in out if a[0] > 0] + sorted((a for a in out if a[0] <= 0), key=lambda a: -a[0])      # её порядок — её намерение
     return sorted(out, key=lambda a: -a[0])
 
 
@@ -6581,17 +6764,21 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
                     d['prostilas'] = round(now)
                 else:
                     d['bolshoy_t'] = now - (BOLSHOY_RAZ - 3) * MINUTA    # и неудачная попытка — попытка: снова через три минуты
-    sistema = ROL + ('' if ru else ROL_EN + '\n' + rol_golosa()) + (ROL_BOLSHOY if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else ROL_OTVET)
+    sistema = ROL + ('' if ru else ROL_EN + '\n' + rol_golosa()) + ((ROL_BOLSHOY.replace('"opora"', '"nedoskazano":"фраза, что просилась последней; зрители её не услышат","opora"', 1) if vedet() else ROL_BOLSHOY) if bolshoy else ROL_MIG if vid == 'миг' else ROL_PROSHCHANIE if pro else OTVET_VEDENIYA + ROL_POLYA + '}. Молчание — тоже шаг: {"shagi":[],"molchu":"почему, до 7 слов"}.' if vedet() else ROL_OTVET)
     sila = nakal(beg_chitat(), now)
     lad = os.path.exists(RASSKAZCHIK) and not pro
     _KOSTI_SLED.clear()
     if lad:
         sistema += remeslo_rol()
-        dop = prezhde_slov(beg_chitat(), stroki, now)
+        vede = vedet() and vid != 'миг'
+        _VED.clear()
+        dop = (pered_slovami if vede else prezhde_slov)(beg_chitat(), stroki, now)
         if svoy and zahod_est(now) and posl:
             dop += ('\n\nОНА ЕЩЁ НЕ ЗАМОЛЧАЛА: прошлую реплику зрители слышат прямо сейчас, эта прозвучит следом. Её потащило дальше: взглянуть заново — что за это время случилось в игре, что он сказал, '
                     'что отозвалось из прежнего. Подхватить брошенное, возразить самой себе, свернуть в другое — но не повторить и не подвести итог тому, что уже сказано. Нечего прибавить — молчит.\n')
-        if kosti_est() and vid != 'миг':
+        if vede:
+            dop += PRODOLZHAET + brosit_vedenie(now, BOLSHOY[1] if bolshoy else 16, BOLSHOY[2] if bolshoy else razmer_shaga(beg_chitat(), vid, now)[2]) + '\n'
+        elif kosti_est() and vid != 'миг':
             dop += brosit_kosti(1 if bolshoy else 3, BOLSHOY[1] if bolshoy else 8, BOLSHOY[2] if bolshoy else razmer_shaga(beg_chitat(), vid, now)[2])
         zapros += dop
     else:
@@ -6627,7 +6814,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
             with beg_pisat() as d2:
                 pohodka_zapisat(d2, zemlya_, vid, 1.0 if L[0][0] >= 2 else 0.5 if L[0][0] == 1 else 0.0)
         davno_molchit = not posl or now - posl['t'] > 7 * MINUTA
-        nuzhno = 1 if davno_molchit or seychas or vid in ('чат', 'находка') else 2          # молчит давно — хватит и терпимого; иначе только то, что к месту
+        nuzhno = 1 if davno_molchit or seychas or vedet() or vid in ('чат', 'находка') else 2          # молчит давно — хватит и терпимого; иначе только то, что к месту
         if nuzhno > 1:                                        # сказано так, как он просил, — хватит и терпимого: 25.12 отбор глушил короткое как «просто фразу»
             po_slovu = next((x for x in L if x[0] == 1 and slovo_v_shage(x[1], z)), None)
             if po_slovu and L[0][0] < nuzhno:
@@ -6635,7 +6822,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
                 L.insert(0, po_slovu)
                 nuzhno = 1
         if L and L[0][0] >= nuzhno:
-            L = zhrebiy(L)
+            L = L if vedet() else zhrebiy(L)
             o, rech = dict(L[0][1], mogla=[' '.join(t for _, t in r)[:90] for _, _, r, _ in L[1:]]), L[0][2]
         else:
             o, rech = {'rech': [], 'molchu': molchu or ('сверка нашла ошибку' if L and L[0][0] < 0 else 'просто фраза: «%s…»' % ' '.join(t for _, t in L[0][2])[:70] if L else ''),
@@ -6660,6 +6847,8 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
             o2 = beg_model(sistema, zapros, [kadr] if kadr else [])
             o = o2 if isinstance(o2, dict) else {'rech': [], 'molchu': 'сверка нашла ошибку'}
             rech = razobrat_rech(o.get('rech'))
+    if rech and vedet() and not pro and vid != 'миг':
+        rech, o = bez_hvosta(rech, o)
     dumala = time.time() - now
     otsev = [(proverit(t, zapros, d, True, ru), g, t) for g, t in rech]
     prichina = ('сама решила помолчать' if not rech else next((p for p, g, _ in otsev if p and g == 'эфир'), '') or
@@ -6690,6 +6879,7 @@ def beg_cikl(nemoy=False, seychas=False, bolshoy=None):
     _BEG.update(ne_ranshe=0.0, osechki=0)
     if lad:
         lad_zapisat(rech, o, sila)
+        vedenie_prozhito(rech)
     if svoy:
         zahod_posle(vid, zemlya_, time.time())
     for g, t in rech:
@@ -7861,6 +8051,22 @@ def beg_komandy(a):
         elif a[1:2] == ['vkl'] and os.path.exists(ZAHOD_VYKL):
             os.remove(ZAHOD_VYKL)
         print('Заходы по две-три реплики: %s.' % ('выключены' if os.path.exists(ZAHOD_VYKL) else 'включены'))
+    elif x == 'vedenie':
+        if a[1:2] == ['vykl']:
+            open(VEDENIE_VYKL, 'w').close()
+        elif a[1:2] == ['vkl'] and os.path.exists(VEDENIE_VYKL):
+            os.remove(VEDENIE_VYKL)
+        y = vedenie()
+        print('Одна речь на весь вечер: %s.%s' % ('выключена — по репликам, как раньше' if os.path.exists(VEDENIE_VYKL) else 'включена', ' Сейчас борется за: «%s».' % DELA[y['delo']][0] if y.get('delo') in range(len(DELA)) else ''))
+    elif x == 'dela':
+        u = spisok_f(DELA_UBRANO)
+        N = [int(q) - 1 for q in a[2:] if q.isdigit() and 1 <= int(q) <= len(DELA)]
+        u = sorted(set(u) | set(N)) if a[1:2] == ['ubrat'] else [q for q in u if q not in N] if a[1:2] == ['vernut'] else u
+        if len(u) > len(DELA) - 3:
+            print('Осталось бы меньше трёх — не убираю.')
+        else:
+            spisok_zapisat(DELA_UBRANO, u)
+            print('За что она борется:\n' + '\n'.join('%2d. %s%s — %s' % (q + 1, 'УБРАНО: ' if q in u else '', *D_) for q, D_ in enumerate(DELA)))
     elif x == 'arsenal':
         u = spisok_f(ARSENAL_UBRANO)
         N = [int(q) - 1 for q in a[2:] if q.isdigit() and 1 <= int(q) <= len(ARSENAL)]
