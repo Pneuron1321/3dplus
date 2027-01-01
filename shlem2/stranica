@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+# stranica — страница из интернета в эфир (мост 2.8.30; Александр 09.12: «чтобы Плюс по моему запросу мог открыть любую
+# страницу в интернете и показать в эфир на весь экран или в правом углу, там где Плюс, при этом делая его меньше на 85 %»).
+#   stranica                          — что сейчас (адрес, заголовок, где, загрузка)
+#   stranica otkryt АДРЕС|СЛОВА [ves|ugol] — открыть: адрес («twitch.tv/…», «https://…») или слова (поиск DuckDuckGo);
+#                                        ugol (по умолчанию) — в углу, где Плюс; ves — весь кадр вместо игры
+#   stranica ves | stranica ugol [pv|pn|lv|ln|avto] — где показывать (avto — угол, где Плюс)
+#   stranica plus N                   — Плюс, пока страница видна, — N % своего размера (15 — «меньше на 85 %»; 100 — как был)
+#   stranica razmer N                 — страница в углу шириной N % кадра (25–70; по умолчанию 42)
+#   stranica masshtab N               — шрифт страницы крупнее/мельче, % (50–200)
+#   stranica vniz|vverh|nazad|vpered|obnovit — листать, назад, вперёд, обновить
+#   stranica klik X Y                 — нажать в точке страницы (проценты слева и сверху; «Принять» куки и т. п.)
+#   stranica skryt|pokazat            — убрать из кадра / вернуть (страница остаётся открытой)
+#   stranica zakryt                   — закрыть: Плюс снова своего размера
+# Только в эфире (эфир кончился — страница закрыта). В шлеме Александр страницы не видит — только зрители.
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+MOST = os.environ.get('GOLOS_MOST', 'http://localhost:8766')
+UGLY = {'pv': 'справа вверху', 'pn': 'справа внизу', 'lv': 'слева вверху', 'ln': 'слева внизу'}
+STARYJ = 'Страница в эфире — с моста 2.8.30; этот старее (обнови приложение 2).'
+
+
+def zapros(q):
+    try:
+        with urllib.request.urlopen(MOST + '/stranica?' + urllib.parse.urlencode(q), timeout=15) as r:
+            return json.loads(r.read().decode() or '{}')
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {'ok': False, 'oshibka': STARYJ}
+        try:
+            return json.loads(e.read().decode() or '{}')
+        except Exception:
+            return {'ok': False, 'oshibka': 'мост ответил %d' % e.code}
+    except Exception as e:
+        return {'ok': False, 'oshibka': 'мост не отвечает (%s)' % e}
+
+
+def opisat(d):
+    if not d.get('otkryta'):
+        return 'Страницы в эфире нет.' + ('' if d.get('efir') else ' Эфира нет — страница показывается только в эфире.')
+    gde = 'во весь кадр' if d.get('rezhim') == 'ves' else ('в углу ' + UGLY[d['ugol']] if d.get('ugol') in UGLY else 'в углу, где Плюс')
+    t = 'Страница %s: %s%s' % (gde, d.get('zagolovok') or d.get('url'), '' if d.get('zagruzka', 100) >= 100 else
+                               ' (грузится, %d %%)' % d.get('zagruzka', 0))
+    if d.get('skryta'):
+        t += '; сейчас убрана из кадра'
+    elif not d.get('v_kadre'):
+        t += '; в кадре появится, как нарисуется'
+    t += '. Плюс — %d %% размера' % d.get('plus', 15) if not d.get('skryta') else ''
+    return t + '.'
+
+
+def main(a):
+    cmd = a[0] if a else ''
+    rest = a[1:]
+    q = {}
+    if cmd in ('', 'status'):
+        pass
+    elif cmd in ('otkryt', 'pokazhi', 'open'):
+        if not rest:
+            print('stranica otkryt АДРЕС или СЛОВА [ves|ugol]')
+            return 1
+        if rest[-1] in ('ves', 'ugol'):
+            q['rezhim'] = rest[-1]
+            rest = rest[:-1]
+        q['u'] = ' '.join(rest)
+    elif cmd in ('ves', 'ugol'):
+        q['rezhim'] = cmd
+        if cmd == 'ugol' and rest:
+            if rest[0] not in list(UGLY) + ['avto']:
+                print('Угол: pv, pn, lv, ln или avto (где Плюс).')
+                return 1
+            q['ugol'] = rest[0]
+    elif cmd in ('plus', 'razmer', 'masshtab'):
+        if not rest or not rest[0].rstrip('%').isdigit():
+            print('stranica %s N (проценты)' % cmd)
+            return 1
+        q[cmd] = rest[0].rstrip('%')
+    elif cmd in ('vniz', 'vverh', 'nazad', 'vpered', 'obnovit', 'skryt', 'pokazat', 'zakryt'):
+        q['k'] = cmd
+    elif cmd == 'klik':
+        if len(rest) != 2:
+            print('stranica klik X Y — проценты страницы слева и сверху')
+            return 1
+        q['klik'] = '%s,%s' % (rest[0], rest[1])
+    else:
+        print(open(__file__, encoding='utf-8').read().split('\nimport')[0].split('\n', 1)[1].replace('# ', ''))
+        return 1
+    d = zapros(q)
+    if d.get('oshibka') and 'otkryta' not in d:
+        print('Не вышло: %s.' % d['oshibka'].rstrip('.'))
+        return 1
+    soob = d.get('soobshchenie') or ''
+    print(((soob[:1].upper() + soob[1:] + '. ') if soob else '') + opisat(d) +
+          (' Ошибка: %s.' % d['oshibka'] if d.get('oshibka') else ''))
+    return 0 if d.get('ok', True) and not soob.startswith(('этот адрес', 'эфира нет')) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

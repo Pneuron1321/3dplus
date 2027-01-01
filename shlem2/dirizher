@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""dirizher — ДИРИЖЁР моста (2.8.32): три студии S1–S3 из клипов, всё точно по тактам (Александр 14–15.12: «три студии и
+дирижёр… части не должны съедаться»). В каждой студии 4 листа; лист — дорожки одной части трека (ударные, бас, гармония,
+мелодия, FX), они играют вместе и по кругу. Звук листов считаешь ты сам (свой код, студия, razbor kopiya) — мост только
+играет, точно до отсчёта. Пульт: вкладка «ДИРИЖЁР».
+
+  dirizher                       — что играет, листы, такт, что ждёт
+  dirizher polozhi S1 2 ФАЙЛ [ФАЙЛ…] [bpm 130] [imya ИМЯ] — лист 2 студии S1 из дорожек (до 8, до 3 мин каждая);
+                                   ФАЙЛ — путь или часть имени (/root/muzyka, «Plus-treki», /root/plus-svoe, записи пульта).
+                                   bpm — под какой темп считан (другой у дирижёра — играется быстрее/медленнее, как винил)
+  dirizher igraj S1 2 [takt|fraza|fraza8|srazu] — играть лист с ближайшего такта (фраза — 4 такта; всё молчит — сразу)
+  dirizher perehod S2 [ТАКТОВ] [kross|filtr|obryv|eho|udarnye|sloy] [list N] [takt|fraza] — переход на S2, остальные уходят
+                                   (kross — плавно; filtr — уходящие гаснут фильтром, S2 открывается снизу; obryv — сразу;
+                                   eho — эхо-хвост; udarnye — сначала одни ударные (первая дорожка); sloy — поверх, потом стоп)
+  dirizher scena N [kvant]       — сцена из плана (что где звучит; чего нет в сцене — молчит)
+  dirizher plan ФАЙЛ.json        — план: листы, сцены и шаги по тактам — ставятся все сразу, точно по отсчётам
+  dirizher stop [S1|vse] [kvant] — стоп (с такта)
+  dirizher temp 130              — темп (играет — с ближайшего такта)
+  dirizher grom [S1] 0.8         — громкость студии (без студии — всего дирижёра), 0…1.5
+  dirizher filtr S1 -0.5         — фильтр студии: − срез верха, + срез низа, 0 — выкл
+  dirizher doroga S1 2 3 vykl|vkl — дорожку 3 листа 2 заглушить / вернуть
+  dirizher ubrat S1 2            — убрать лист (освободить память)
+  dirizher otmena                — отменить всё, что ждёт (и план)
+
+План (JSON): {"imya":"trek-02","bpm":130,
+  "listy":{"S1":{"1":{"imya":"интро","bpm":130,"dorogi":["/root/plus-svoe/muzyka/trek2/intro-drums.wav","…-pad.wav"]}}},
+  "sceny":{"1":{"S1":1},"2":{"S1":2,"S2":1}},
+  "shagi":[{"takt":1,"scena":1},{"takt":9,"perehod":"S2","taktov":4,"vid":"filtr","list":1},{"takt":41,"stop":"vse"}]}
+Такты — с 1; такт 1 — ближайшая граница (всё молчит — сразу). Шаги: scena, perehod (+taktov, vid, list), igraj (+list),
+stop, grom/filtr (+studiya).
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+MOST = os.environ.get('DIRIZHER_MOST', 'http://localhost:8766')
+PAPKI = [p for p in os.environ.get('DIRIZHER_PAPKI', '/root/muzyka:/sdcard/Music/Plus-treki:/root/plus-svoe:'
+                                   '/sdcard/Download/Plus-miksy').split(':') if p]
+AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a', '.opus')
+MAKS_SEK = 180
+VIDY = ('kross', 'filtr', 'obryv', 'eho', 'udarnye', 'sloy')
+VIDY_RU = {'кросс': 'kross', 'фильтр': 'filtr', 'обрыв': 'obryv', 'эхо': 'eho', 'ударные': 'udarnye', 'слой': 'sloy', 'слоем': 'sloy'}
+KVANT = {'takt': 'takt', 'такт': 'takt', 'fraza': 'fraza', 'фраза': 'fraza', 'fraza8': '8', 'srazu': 'srazu',
+         'сразу': 'srazu'}
+
+
+def most(put='/dirizher', q=None, telo=None, tajmaut=20):
+    url = MOST + put + ('?' + urllib.parse.urlencode(q) if q else '')
+    try:
+        r = urllib.request.Request(url, data=telo, method='POST' if telo is not None else 'GET')
+        with urllib.request.urlopen(r, timeout=tajmaut) as o:
+            return json.loads(o.read().decode('utf-8') or '{}')
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {'ok': False, 'zamechaniya': ['мост старый — дирижёр с моста 2.8.32']}
+        return {'ok': False, 'zamechaniya': ['мост ответил %d' % e.code]}
+    except (OSError, ValueError) as e:
+        return {'ok': False, 'zamechaniya': ['мост не отвечает (%s)' % (getattr(e, 'reason', None) or e)]}
+
+
+def studiya(s):
+    s = (s or '').strip().lower().lstrip('sс')
+    return 'S' + s if s in ('1', '2', '3') else None
+
+
+def najti(imya):
+    """Файл по пути или части имени: (путь, None) или (None, почему). Учёба (чужие ноты, 16.12) — в эфир не идёт."""
+    if '/ucheba/' in os.path.abspath(imya) + '/':
+        return None, 'это учёба (/root/plus-svoe/ucheba) — чужие ноты в эфир не идут, только тебе в ухо'
+    if os.path.isfile(imya):
+        return imya, None
+    k = imya.lower()
+    naideno = []
+    for p in PAPKI:
+        for kor, papki, fajly in os.walk(p):
+            if kor[len(p):].count(os.sep) >= 4:
+                papki[:] = []
+            papki[:] = [x for x in papki if not x.startswith('.')]
+            naideno += [os.path.join(kor, f) for f in fajly if f.lower().endswith(AUDIO) and k in f.lower()
+                        and '/ucheba/' not in kor + '/']
+    if not naideno:
+        return None, 'нет файла «%s» (путь или часть имени в %s)' % (imya, ', '.join(PAPKI))
+    tochno = [f for f in naideno if os.path.splitext(os.path.basename(f))[0].lower() == k]
+    return (tochno or sorted(naideno, key=lambda f: len(os.path.basename(f))))[0], None
+
+
+def syroj(put):
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', put, '-t', str(MAKS_SEK), '-ac', '2', '-ar', '48000',
+                        '-f', 's16le', 'pipe:1'], capture_output=True, timeout=300)
+    if r.returncode != 0 or not r.stdout:
+        raise OSError('ffmpeg не прочитал «%s»: %s' % (os.path.basename(put), r.stderr.decode('utf-8', 'ignore').strip()[-150:]))
+    return r.stdout
+
+
+def polozhit(s, l, fajly, bpm=None, imya=None):
+    """Лист [l] студии [s] из файлов: (ok, текст)."""
+    puti = []
+    for f in fajly:
+        p, osh = najti(f)
+        if not p:
+            return False, osh
+        puti.append(p)
+    if not puti:
+        return False, 'какие файлы?'
+    if len(puti) > 8:
+        return False, 'дорожек больше 8'
+    imya = imya or os.path.splitext(os.path.basename(puti[0]))[0]
+    for i, p in enumerate(puti):
+        try:
+            telo = syroj(p)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)
+        q = {'studiya': s, 'list': str(l), 'doroga': str(i + 1), 'imya': imya, 'imya_dorogi': os.path.splitext(os.path.basename(p))[0]}
+        if i == 0:
+            q['novyj'] = '1'
+        if bpm:
+            q['bpm'] = str(bpm)
+        r = most('/dirizher/zagruzit', q, telo, tajmaut=120)
+        if not r.get('ok'):
+            return False, '; '.join(r.get('zamechaniya') or ['не принял'])
+    st = next((x for x in most().get('studii', []) if x.get('imya') == s), {})
+    li = (st.get('listy') or [None] * 4)[int(l) - 1] or {}
+    return True, '%s, лист %s — «%s»: дорожек %d, %s тактов%s.' % (s, l, imya, len(puti), li.get('taktov', '?'),
+                                                                  (', под %s BPM' % bpm) if bpm else '')
+
+
+def opis(r):
+    if r.get('zamechaniya') and r.get('ok') is False and 'studii' not in r:
+        return '; '.join(r['zamechaniya'])
+    t = ['Дирижёр: %s BPM' % r.get('bpm')]
+    if r.get('takt'):
+        t[0] += ', такт %s' % r['takt']
+    if r.get('plan'):
+        t[0] += ', план «%s»' % r['plan']
+    for s in r.get('studii', []):
+        ig = s.get('igraet', 0)
+        listy = ['%d «%s» %s т.%s' % (i + 1, x['imya'], x['taktov'], ' (%d дор.)' % len(x.get('dorogi', [])))
+                 for i, x in enumerate(s.get('listy') or []) if x]
+        dop = []
+        if abs(float(s.get('filtr', 0))) > 0.02:
+            dop.append('фильтр %+.2f' % float(s['filtr']))
+        if abs(float(s.get('grom', 1)) - 1) > 0.01:
+            dop.append('громкость %d %%' % round(float(s['grom']) * 100))
+        t.append('%s: %s%s; листы: %s' % (s['imya'], ('играет лист %d' % ig) if ig else 'тихо', (' (' + ', '.join(dop) + ')') if dop else '',
+                                          ', '.join(listy) or 'пусто'))
+    if r.get('ozhidaet'):
+        t.append('Ждёт: ' + '; '.join(r['ozhidaet']))
+    if r.get('sceny'):
+        t.append('Сцены: ' + ', '.join(str(x) for x in r['sceny']))
+    if r.get('zamechaniya'):
+        t.append('Замечания: ' + '; '.join(r['zamechaniya']))
+    return '. '.join(t) + '.'
+
+
+def kvant(slova):
+    for w in slova:
+        if w.lower() in KVANT:
+            return KVANT[w.lower()]
+    return 'takt'
+
+
+def plan(put):
+    try:
+        p = json.load(open(put, encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        return 1, 'План не прочитал: %s' % e
+    if not isinstance(p, dict):
+        return 1, 'План — JSON-объект.'
+    otchet = []
+    for s0, listy in (p.get('listy') or {}).items():
+        s = studiya(s0)
+        if not s or not isinstance(listy, dict):
+            return 1, 'listy: «%s» — нужно S1…S3 и {"1": {"dorogi": […]}}' % s0
+        for l, opisanie in listy.items():
+            if str(l) not in ('1', '2', '3', '4') or not isinstance(opisanie, dict):
+                return 1, 'лист «%s» у %s — 1…4' % (l, s)
+            ok, t = polozhit(s, l, opisanie.get('dorogi') or [], opisanie.get('bpm') or p.get('bpm'), opisanie.get('imya'))
+            if not ok:
+                return 1, 'Лист %s %s: %s' % (s, l, t)
+            otchet.append(t)
+    bez = {k: v for k, v in p.items() if k != 'listy'}
+    r = most('/dirizher/plan', {'kvant': p.get('kvant', 'takt')}, json.dumps(bez, ensure_ascii=False).encode('utf-8'))
+    if not r.get('ok'):
+        return 1, 'План не принят: ' + '; '.join(r.get('zamechaniya') or ['?'])
+    return 0, ' '.join(otchet + ['План «%s» стоит: шагов %d.' % (p.get('imya', 'план'), len(p.get('shagi') or [])), opis(r)])
+
+
+def glavnaya(a):
+    if not a or a[0] in ('status', 'sostoyanie'):
+        r = most()
+        return (0 if 'studii' in r else 1), opis(r)
+    if a[0] in ('-h', '--help', 'pomosh'):
+        return 0, __doc__.strip()
+    k, r = a[0].lower(), a[1:]
+    if k in ('polozhi', 'polozhit', 'zagruzi'):
+        if len(r) < 3 or not studiya(r[0]) or r[1] not in ('1', '2', '3', '4'):
+            return 1, 'dirizher polozhi S1 2 ФАЙЛ [ФАЙЛ…] [bpm 130] [imya ИМЯ]'
+        fajly, bpm, imya, i = [], None, None, 2
+        while i < len(r):
+            if r[i] == 'bpm' and i + 1 < len(r):
+                bpm = r[i + 1].replace(',', '.'); i += 2
+            elif r[i] == 'imya' and i + 1 < len(r):
+                imya = r[i + 1]; i += 2
+            else:
+                fajly.append(r[i]); i += 1
+        ok, t = polozhit(studiya(r[0]), r[1], fajly, bpm, imya)
+        return (0 if ok else 1), t
+    if k == 'plan':
+        return plan(r[0]) if r else (1, 'dirizher plan ФАЙЛ.json')
+    q = {}
+    if k in ('igraj', 'igrat', 'pusk'):
+        if not r or not studiya(r[0]):
+            return 1, 'dirizher igraj S1 2 [takt|fraza|srazu]'
+        q = {'igraj': studiya(r[0]), 'list': next((x for x in r[1:] if x in ('1', '2', '3', '4')), '1'), 'kvant': kvant(r[1:])}
+    elif k == 'stop':
+        q = {'stop': studiya(r[0]) if r and studiya(r[0]) else 'vse', 'kvant': kvant(r)}
+    elif k == 'perehod':
+        if not r or not studiya(r[0]):
+            return 1, 'dirizher perehod S2 [ТАКТОВ] [%s] [list N] [takt|fraza]' % '|'.join(VIDY)
+        q = {'perehod': studiya(r[0]), 'kvant': kvant(r[1:]), 'vid': 'kross', 'taktov': '4'}
+        i = 1
+        while i < len(r):
+            w = r[i].lower()
+            if w in VIDY or w in VIDY_RU:
+                q['vid'] = VIDY_RU.get(w, w)
+            elif w == 'list' and i + 1 < len(r):
+                q['list'] = r[i + 1]; i += 1
+            elif w.isdigit():
+                q['taktov'] = w
+            i += 1
+    elif k == 'scena':
+        if not r or not r[0].isdigit():
+            return 1, 'dirizher scena N'
+        q = {'scena': r[0], 'kvant': kvant(r[1:])}
+    elif k in ('temp', 'bpm'):
+        if not r:
+            return 1, 'dirizher temp 130'
+        q = {'bpm': r[0].replace(',', '.'), 'kvant': kvant(r[1:])}
+    elif k == 'grom':
+        if not r:
+            return 1, 'dirizher grom [S1] 0.8'
+        s = studiya(r[0]) if len(r) > 1 else None
+        q = {'grom': s or 'vse', 'v': r[-1].replace(',', '.')}
+    elif k == 'filtr':
+        if len(r) < 2 or not studiya(r[0]):
+            return 1, 'dirizher filtr S1 -0.5'
+        q = {'filtr': studiya(r[0]), 'v': r[1].replace(',', '.')}
+    elif k == 'doroga':
+        if len(r) < 4 or not studiya(r[0]):
+            return 1, 'dirizher doroga S1 2 3 vykl|vkl'
+        q = {'doroga': studiya(r[0]), 'list': r[1], 'n': r[2], 'vykl': '1' if r[3].lower() in ('vykl', 'выкл', '1', 'off') else '0'}
+    elif k == 'ubrat':
+        if len(r) < 2 or not studiya(r[0]):
+            return 1, 'dirizher ubrat S1 2'
+        q = {'ubrat': studiya(r[0]), 'list': r[1]}
+    elif k == 'otmena':
+        q = {'otmena': '1'}
+    else:
+        return 1, __doc__.strip()
+    o = most('/dirizher', q)
+    return (0 if o.get('ok') else 1), opis(o)
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# prilozhenie — приложения Quest через мост (мост 2.8.29; Александр 08.12: «сделай так, чтобы ты мог поставить себе в
+# мосту… открыть такие приложения»; повод — CSVR 1.0.6 в «Загрузках»).
+#   prilozhenie spisok             — что стоит (имя, пакет, версия)
+#   prilozhenie postavit ФАЙЛ      — APK только из /sdcard/Download или /root/plus-svoe (имя или часть имени): мост
+#                                    откроет установщик Quest, ставит Александр кнопкой «Установить»
+#   prilozhenie otkryt ИМЯ|ПАКЕТ   — открыть
+#   prilozhenie udalit ИМЯ|ПАКЕТ   — окно удаления Quest (только по его слову; решает он кнопкой)
+# Перед установкой скажи вслух: имя файла, размер, откуда (это печатается первой строкой).
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+MOST = os.environ.get('GOLOS_MOST', 'http://localhost:8766')
+PAPKI = [p for p in os.environ.get('PRILOZHENIE_PAPKI', '/sdcard/Download:/root/plus-svoe').split(':') if p]
+IMENA_PAPOK = {'/sdcard/Download': 'Загрузки', '/root/plus-svoe': 'plus-svoe'}
+
+
+def zapros(put, telo=None, dlina=0, timeout=20):
+    req = urllib.request.Request(MOST + put, data=telo, method='POST' if telo is not None else 'GET')
+    if telo is not None:
+        req.add_header('Content-Length', str(dlina))
+        req.add_header('Content-Type', 'application/vnd.android.package-archive')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode() or '{}')
+    except urllib.error.HTTPError as e:
+        return {'ok': False, 'oshibka': 'мост ответил %d — нужен мост 2.8.29' % e.code if e.code == 404 else 'мост ответил %d' % e.code}
+    except Exception as e:
+        return {'ok': False, 'oshibka': 'мост не отвечает (%s)' % e}
+
+
+def najti_apk(slova):
+    """APK по имени/части имени/пути — только в разрешённых папках. (путь, None) или (None, почему)."""
+    s = slova.strip()
+    if s.startswith('/'):
+        p = os.path.realpath(s)
+        if not any(p == os.path.realpath(d) or p.startswith(os.path.realpath(d) + '/') for d in PAPKI):
+            return None, 'ставлю только из %s' % ' и '.join(PAPKI)
+        return (p, None) if os.path.isfile(p) and p.lower().endswith('.apk') else (None, 'нет такого APK: %s' % s)
+    vse = []
+    for d in PAPKI:
+        try:
+            vse += [os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith('.apk')]
+        except OSError:
+            pass
+    q = s.lower()
+    tochno = [p for p in vse if os.path.basename(p).lower() in (q, q + '.apk')]
+    nashli = tochno or [p for p in vse if all(w in os.path.basename(p).lower() for w in q.split())]
+    if not nashli:
+        return None, 'APK «%s» нет в %s (есть: %s)' % (s, ' и '.join(PAPKI), ', '.join(os.path.basename(p) for p in vse[:10]) or 'ничего')
+    if len(nashli) > 1:
+        return None, 'подходят несколько — скажи точнее: ' + ', '.join(os.path.basename(p) for p in nashli[:10])
+    return nashli[0], None
+
+
+def main(a):
+    cmd = a[0] if a else 'spisok'
+    rest = ' '.join(a[1:]).strip()
+    if cmd == 'spisok':
+        d = zapros('/prilozhenie/spisok')
+        if not d.get('ok'):
+            print('Список не вышел: %s.' % d.get('oshibka'))
+            return 1
+        print('Приложений %d: %s.' % (d.get('vsego', 0), '; '.join('%s (%s %s)' % (x['imya'], x['paket'], x.get('versiya') or '')
+                                                                   for x in d.get('prilozheniya') or [])))
+        return 0
+    if cmd in ('postavit', 'ustanovit'):
+        p, pochemu = najti_apk(rest)
+        if not p:
+            print(pochemu[:1].upper() + pochemu[1:] + '.')
+            return 1
+        mb = os.path.getsize(p) / 1048576
+        otkuda = next((IMENA_PAPOK.get(d, d) for d in PAPKI if p.startswith(os.path.realpath(d))), os.path.dirname(p))
+        print('Ставлю: %s, %.0f МБ, из «%s» (%s).' % (os.path.basename(p), mb, otkuda, os.path.dirname(p)))
+        with open(p, 'rb') as f:
+            d = zapros('/prilozhenie/postavit?imya=' + urllib.parse.quote(os.path.basename(p)), f, os.path.getsize(p), timeout=600)
+        if not d.get('ok'):
+            print('Не вышло: %s.' % d.get('oshibka'))
+            return 1
+        print('%s %s %s. %s.' % (d.get('paket', ''), d.get('versiya', ''), ('(было %s)' % d['bylo']) if d.get('bylo') else '(новое)',
+                                 (d.get('soobshchenie') or '')[:1].upper() + (d.get('soobshchenie') or '')[1:]))
+        return 0
+    if cmd in ('otkryt', 'udalit') and rest:
+        d = zapros('/prilozhenie/%s?imya=%s' % (cmd, urllib.parse.quote(rest)))
+        if not d.get('ok'):
+            print('Не вышло: %s.' % d.get('oshibka'))
+            return 1
+        print('%s: %s.' % (d.get('paket'), d.get('soobshchenie')))
+        return 0
+    print(open(__file__, encoding='utf-8').read().split('\n# Перед')[0].split('\n', 1)[1].replace('# ', ''))
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""vkus — ВКУС Александра (15.12, docs/MUZYKA-PLAN.md, часть 2): слепое сравнение двух версий на дирижёре и журнал выборов.
+Главный предел Плюса — «я не слышу»: числа есть (razbor sravnit), а вкус приходил одним битом на трек. Здесь — бит на
+каждое сравнение, привязанный к версиям, и память о нём.
+
+  vkus ab A B [taktov 8] [krugov 2] [bpm 130] [imya ЧАСТЬ] — A и B (файлы версий одной части) — на дирижёр: S1 и S2, лист 4,
+                     порядок СЛУЧАЙНЫЙ и скрыт; играют по очереди «первый — второй» по taktov тактов, krugov кругов. Скажи
+                     ему: «сначала первый, потом второй — какой лучше?»
+  vkus vybor 1|2|ravno [СЛОВА…] — его ответ (и что сказал) — в журнал; какой файл был каким — раскроется здесь
+  vkus itog              — сколько сравнений, кто выигрывал; последние выборы со словами
+Журнал — /root/plus-svoe/muzyka/vkus.jsonl (строка JSON на выбор). Перед новой версией читай его: что он выбирал и почему.
+"""
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+
+DIR = os.environ.get('VKUS_DIR', '/root/plus-svoe/muzyka')
+ZHURNAL = os.path.join(DIR, 'vkus.jsonl')
+SEJCHAS = os.path.join(DIR, '.vkus-ab.json')
+DIRIZHER = os.environ.get('VKUS_DIRIZHER', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dirizher'))
+LIST = '4'
+
+
+def dz(*a):
+    r = subprocess.run([sys.executable, DIRIZHER] + list(a), capture_output=True, text=True, timeout=600)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def ab(a):
+    fajly, opc, i = [], {'taktov': '8', 'krugov': '2', 'bpm': None, 'imya': ''}, 0
+    while i < len(a):
+        if a[i] in opc and i + 1 < len(a):
+            opc[a[i]] = a[i + 1]; i += 2
+        else:
+            fajly.append(a[i]); i += 1
+    if len(fajly) != 2:
+        return 1, 'vkus ab A B [taktov 8] [krugov 2] [bpm 130] [imya ЧАСТЬ]'
+    try:
+        taktov, krugov = max(1, min(32, int(opc['taktov']))), max(1, min(8, int(opc['krugov'])))
+    except ValueError:
+        return 1, 'taktov и krugov — числа'
+    poryadok = fajly[:] if random.random() < 0.5 else fajly[::-1]          # порядок скрыт и от него, и в ответе
+    for s, f in (('S1', poryadok[0]), ('S2', poryadok[1])):
+        k, t = dz('polozhi', s, LIST, f, *(['bpm', opc['bpm']] if opc['bpm'] else []), 'imya', 'vkus %s' % ('1' if s == 'S1' else '2'))
+        if k:
+            return 1, 'Не положил на дирижёр: %s' % t
+    shagi = []
+    for kr in range(krugov):
+        shagi.append({'takt': 1 + kr * 2 * taktov, 'scena': 1})
+        shagi.append({'takt': 1 + kr * 2 * taktov + taktov, 'scena': 2})
+    shagi.append({'takt': 1 + krugov * 2 * taktov, 'stop': 'vse'})
+    plan = {'imya': 'vkus: первый / второй', 'sceny': {'1': {'S1': int(LIST)}, '2': {'S2': int(LIST)}}, 'shagi': shagi}
+    if opc['bpm']:
+        plan['bpm'] = float(opc['bpm'])
+    os.makedirs(DIR, exist_ok=True)
+    put = os.path.join(DIR, '.vkus-plan.json')
+    json.dump(plan, open(put, 'w', encoding='utf-8'), ensure_ascii=False)
+    k, t = dz('plan', put)
+    if k:
+        return 1, 'План не встал: %s' % t
+    json.dump({'kogda': time.strftime('%Y-%m-%d %H:%M'), 'pervyj': poryadok[0], 'vtoroj': poryadok[1], 'imya': opc['imya'],
+               'taktov': taktov, 'krugov': krugov}, open(SEJCHAS, 'w', encoding='utf-8'), ensure_ascii=False)
+    return 0, ('Слепое сравнение готово: играют «первый» и «второй» по %d тактов, %d круга (какой — не скажу). Спроси Александра: '
+               '«какой лучше — первый или второй?» Его ответ — vkus vybor 1|2|ravno СЛОВА.') % (taktov, krugov)
+
+
+def vybor(a):
+    if not a or a[0].lower() not in ('1', '2', 'ravno', 'pervyj', 'vtoroj', 'первый', 'второй', 'равно', 'одинаково'):
+        return 1, 'vkus vybor 1|2|ravno [что сказал]'
+    try:
+        s = json.load(open(SEJCHAS, encoding='utf-8'))
+    except (OSError, ValueError):
+        return 1, 'Сравнения нет — сначала vkus ab A B.'
+    w = a[0].lower()
+    n = 1 if w in ('1', 'pervyj', 'первый') else 2 if w in ('2', 'vtoroj', 'второй') else 0
+    luchshe = s['pervyj'] if n == 1 else s['vtoroj'] if n == 2 else None
+    z = {'kogda': time.strftime('%Y-%m-%d %H:%M'), 'imya': s.get('imya', ''), 'pervyj': s['pervyj'], 'vtoroj': s['vtoroj'],
+         'vybor': n, 'luchshe': luchshe, 'slova': ' '.join(a[1:])}
+    with open(ZHURNAL, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(z, ensure_ascii=False) + '\n')
+    os.remove(SEJCHAS)
+    if n == 0:
+        return 0, 'Записал: одинаково (%s / %s).' % (os.path.basename(s['pervyj']), os.path.basename(s['vtoroj']))
+    return 0, 'Записал: лучше %s — это «%s» (другой — «%s»).' % (
+        'первый' if n == 1 else 'второй', os.path.basename(luchshe), os.path.basename(s['vtoroj'] if n == 1 else s['pervyj']))
+
+
+def itog(_a):
+    try:
+        z = [json.loads(x) for x in open(ZHURNAL, encoding='utf-8') if x.strip()]
+    except (OSError, ValueError):
+        z = []
+    if not z:
+        return 0, 'Сравнений ещё не было (vkus ab A B).'
+    pob = {}
+    for x in z:
+        for f in (x['pervyj'], x['vtoroj']):
+            pob.setdefault(os.path.basename(f), [0, 0])[1] += 1
+        if x.get('luchshe'):
+            pob[os.path.basename(x['luchshe'])][0] += 1
+    pervyj = sum(1 for x in z if x['vybor'] == 1); vtoroj = sum(1 for x in z if x['vybor'] == 2)
+    s = ['Сравнений %d (выбирал первый %d, второй %d, одинаково %d — если первый сильно чаще, порядок влияет).' % (
+        len(z), pervyj, vtoroj, len(z) - pervyj - vtoroj)]
+    s.append('Версии (побед из сравнений): ' + ', '.join('%s %d/%d' % (k, v[0], v[1]) for k, v in sorted(pob.items(), key=lambda kv: -kv[1][0])))
+    s.append('Последние: ' + '; '.join('%s: %s%s' % (x['kogda'], os.path.basename(x['luchshe']) if x.get('luchshe') else 'одинаково',
+                                                 (' — «%s»' % x['slova']) if x.get('slova') else '') for x in z[-5:]))
+    return 0, '\n'.join(s)
+
+
+def glavnaya(a):
+    if not a:
+        return itog(a)
+    k = a[0].lower()
+    if k == 'ab':
+        return ab(a[1:])
+    if k == 'vybor':
+        return vybor(a[1:])
+    if k == 'itog':
+        return itog(a[1:])
+    return 1, __doc__.strip()
+
+
+if __name__ == '__main__':
+    kod, tekst = glavnaya(sys.argv[1:])
+    print(tekst)
+    sys.exit(kod)
