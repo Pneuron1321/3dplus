@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.8.33: окно «Терминал» открывает ttyd шлема по http://127.0.0.1:7681 — незашифрованно можно ТОЛЬКО к себе (lo);
+     всё остальное — как по умолчанию (только https) -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
